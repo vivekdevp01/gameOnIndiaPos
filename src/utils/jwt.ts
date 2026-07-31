@@ -1,0 +1,31 @@
+import jwt, { SignOptions } from "jsonwebtoken";
+
+export interface AuthTokenPayload {
+  sub: string; // user id
+  tenantId: string | null;
+  role: string;
+  scopeLevel: "platform" | "tenant" | "location";
+  locationIds: string[]; // only populated for location-scoped roles
+}
+
+const SECRET = process.env.JWT_SECRET as string;
+
+// SignOptions["expiresIn"] only accepts a number (seconds) or a specific
+// template-literal string type like "8h"/"7d" - not a plain `string`,
+// which is what process.env values are always typed as. Cast once, here,
+// to the exact type jsonwebtoken expects. Do NOT use `+process.env...` -
+// that converts "8h" to NaN, it only works for pure numeric seconds.
+const EXPIRES_IN = (process.env.JWT_EXPIRES_IN || "8h") as SignOptions["expiresIn"];
+
+if (!SECRET) {
+  throw new Error("JWT_SECRET is not set - check your .env file");
+}
+
+export function signAuthToken(payload: AuthTokenPayload): string {
+  const options: SignOptions = { expiresIn: EXPIRES_IN };
+  return jwt.sign(payload, SECRET, options);
+}
+
+export function verifyAuthToken(token: string): AuthTokenPayload {
+  return jwt.verify(token, SECRET) as AuthTokenPayload;
+}

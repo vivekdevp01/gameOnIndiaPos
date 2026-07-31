@@ -1,0 +1,36 @@
+import express from "express";
+import {
+  createUserHandler,
+  listUsersHandler,
+  getUserByIdHandler,
+  deactivateUserHandler,
+  reactivateUserHandler,
+  deleteUserHandler,
+} from "../../controllers/user.controller";
+import { validateRequestBody } from "../../validators";
+import { createUserSchema } from "../../dto/user.dto";
+import { authenticate } from "../../middlewares/authenticate.middleware";
+import { authorize } from "../../middlewares/authorize.middleware";
+
+
+const userRouter = express.Router();
+
+userRouter.use(authenticate);
+
+// Coarse gate: a cashier can never reach ANY of these routes. Finer
+// rules (location_admin can only touch cashiers on their own branches,
+// can't create another admin, can't hard-delete anyone) are enforced
+// inside userService, not here.
+userRouter.use(authorize("tenant_super_admin", "location_admin"));
+
+userRouter.post("/", validateRequestBody(createUserSchema), createUserHandler);
+userRouter.get("/", listUsersHandler);
+userRouter.get("/:id", getUserByIdHandler);
+userRouter.post("/:id/deactivate", deactivateUserHandler);
+userRouter.post("/:id/reactivate", reactivateUserHandler);
+
+// Only tenant_super_admin should ever hard-delete a staff record -
+// gated a second time, at the route level, on top of userService's own check.
+userRouter.delete("/:id", authorize("tenant_super_admin"), deleteUserHandler);
+
+export default userRouter;

@@ -1,0 +1,111 @@
+import {
+  CreationOptional,
+  DataTypes,
+  InferAttributes,
+  InferCreationAttributes,
+  Model,
+} from "sequelize";
+import sequelize from "./sequelize";
+import Tenant from "./tenant";
+import Location from "./location";
+import User from "./user";
+
+class Customer extends Model<
+  InferAttributes<Customer>,
+  InferCreationAttributes<Customer>
+> {
+  declare id: CreationOptional<string>;
+  declare tenantId: string;
+  declare locationId: string;
+  declare name: string;
+  declare phone: string;
+  declare email: string | null;
+  declare dob: string | null; // DATEONLY comes back as a string, not a Date
+  declare createdBy: string | null;
+  declare legacyGuid: string | null; // old FunSquare GUID, for data-migration traceability
+  declare createdAt: CreationOptional<Date>;
+  declare updatedAt: CreationOptional<Date>;
+  declare deletedAt: CreationOptional<Date | null>;
+}
+
+Customer.init(
+  {
+    id: {
+      type: DataTypes.UUID,
+      defaultValue: DataTypes.UUIDV4,
+      primaryKey: true,
+    },
+    tenantId: {
+      type: DataTypes.UUID,
+      allowNull: false,
+      references: { model: Tenant, key: "id" },
+    },
+    locationId: {
+      type: DataTypes.UUID,
+      allowNull: false,
+      references: { model: Location, key: "id" },
+    },
+    name: {
+      type: DataTypes.STRING(150),
+      allowNull: false,
+    },
+    phone: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+    },
+    email: {
+      type: DataTypes.STRING(150),
+      allowNull: true,
+    },
+    dob: {
+      type: DataTypes.DATEONLY,
+      allowNull: true,
+    },
+    createdBy: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      references: { model: User, key: "id" },
+    },
+    legacyGuid: {
+      type: DataTypes.STRING(100),
+      allowNull: true,
+    },
+    createdAt: {
+      type: DataTypes.DATE,
+      defaultValue: DataTypes.NOW,
+    },
+    updatedAt: {
+      type: DataTypes.DATE,
+      defaultValue: DataTypes.NOW,
+    },
+    deletedAt: {
+      type: DataTypes.DATE,
+      defaultValue: null,
+    },
+  },
+  {
+    tableName: "customers",
+    sequelize,
+    underscored: true, // locationId -> location_id, legacyGuid -> legacy_guid, etc.
+    timestamps: true,
+  },
+);
+
+// Associations
+Tenant.hasMany(Customer, { foreignKey: "tenantId", onDelete: "RESTRICT" });
+Customer.belongsTo(Tenant, { foreignKey: "tenantId", onDelete: "RESTRICT" });
+
+Location.hasMany(Customer, { foreignKey: "locationId", onDelete: "RESTRICT" });
+Customer.belongsTo(Location, {
+  foreignKey: "locationId",
+  onDelete: "RESTRICT",
+});
+
+User.hasMany(Customer, { foreignKey: "createdBy", onDelete: "SET NULL" });
+Customer.belongsTo(User, {
+  foreignKey: "createdBy",
+  onDelete: "SET NULL",
+  as: "creator",
+});
+
+export default Customer;
