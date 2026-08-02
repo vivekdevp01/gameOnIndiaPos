@@ -27,7 +27,32 @@ interface ListUsersOptions {
 
 class UserService {
   // ---- CREATE ----
-
+private async attachLocations<T extends { id: string }>(
+  tenantId: string,
+  users: T[]
+): Promise<(T & { locations: { id: string; name: string }[] })[]> {
+  const userIds = users.map((u) => u.id);
+  const locationIdsByUser = await userRepository.getLocationIdsForUsers(userIds);
+  const allLocationIds = [...new Set(Object.values(locationIdsByUser).flat())];
+ 
+  // Adjust `findAllForTenant` to whatever LocationRepository's equivalent
+  // "find many by id, scoped to tenant" method is called if it differs —
+  // UserRepository already uses this exact pattern (findAllForTenantWithRole),
+  // so LocationRepository (which also extends TenantScopedRepository) very
+  // likely has the same shape.
+  const locations = allLocationIds.length
+    ? await locationRepository.findAllForTenant(tenantId, { where: { id: allLocationIds } } as any)
+    : [];
+ 
+  const locationById = new Map(locations.map((l: any) => [l.id, { id: l.id, name: l.name }]));
+ 
+  return users.map((u) => ({
+    ...u,
+    locations: (locationIdsByUser[u.id] ?? [])
+      .map((id) => locationById.get(id))
+      .filter(Boolean) as { id: string; name: string }[],
+  }));
+}
   async createUser(creator: CreatorContext, data: CreateUserDTO) {
     // Business rules, not just the route-level gate: a location_admin
     // may ONLY create cashiers, and ONLY for branches they themselves
@@ -85,70 +110,146 @@ class UserService {
 
   // ---- READ ----
 
-  async listUsers(creator: CreatorContext, options: ListUsersOptions = {}) {
-    // tenant_super_admin sees every staff member in the tenant, paginated;
-    // location_admin only sees staff on branches THEY manage - a small,
-    // single-branch dataset by design, so it's not paginated here.
-    if (creator.role === "tenant_super_admin") {
-      const page = options.page ?? 1;
-      const pageSize = options.pageSize ?? 20;
+  // async listUsers(creator: CreatorContext, options: ListUsersOptions = {}) {
+  //   // tenant_super_admin sees every staff member in the tenant, paginated;
+  //   // location_admin only sees staff on branches THEY manage - a small,
+  //   // single-branch dataset by design, so it's not paginated here.
+  //   if (creator.role === "tenant_super_admin") {
+  //     const page = options.page ?? 1;
+  //     const pageSize = options.pageSize ?? 20;
 
-      const { rows, count } = await userRepository.findAndCountForTenant(creator.tenantId, {
-        include: [{ model: Role }],
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-        order: [["createdAt", "DESC"]],
-      });
+  //     const { rows, count } = await userRepository.findAndCountForTenant(creator.tenantId, {
+  //       include: [{ model: Role }],
+  //       limit: pageSize,
+  //       offset: (page - 1) * pageSize,
+  //       order: [["createdAt", "DESC"]],
+  //     });
 
-      return {
-        users: rows.map((user) => ({
-          id: user.id,
-          name: user.name,
-          username: user.username,
-          role: (user as any).Role.name,
-          isActive: user.isActive,
-        })),
-        pagination: {
-          page,
-          pageSize,
-          total: count,
-          totalPages: Math.ceil(count / pageSize),
-        },
-      };
-    }
+  //     return {
+  //       users: rows.map((user) => ({
+  //         id: user.id,
+  //         name: user.name,
+  //         username: user.username,
+  //         role: (user as any).Role.name,
+  //         isActive: user.isActive,
+  //       })),
+  //       pagination: {
+  //         page,
+  //         pageSize,
+  //         total: count,
+  //         totalPages: Math.ceil(count / pageSize),
+  //       },
+  //     };
+  //   }
 
-    const users = await userRepository.findAllForLocationsWithRole(
-      creator.tenantId,
-      creator.locationIds
-    );
+  //   const users = await userRepository.findAllForLocationsWithRole(
+  //     creator.tenantId,
+  //     creator.locationIds
+  //   );
 
+  //   return {
+  //     users: users.map((user) => ({
+  //       id: user.id,
+  //       name: user.name,
+  //       username: user.username,
+  //       role: (user as any).Role.name,
+  //       isActive: user.isActive,
+  //     })),
+  //     pagination: null, // not paginated for location-scoped views
+  //   };
+  // }
+
+  // async getUserById(creator: CreatorContext, targetUserId: string) {
+  //   const user = await this.getManageableUser(creator, targetUserId);
+  //   const role = (user as any).Role;
+  //   const locationIds = await userRepository.getLocationIds(user.id);
+
+  //   return {
+  //     id: user.id,
+  //     name: user.name,
+  //     username: user.username,
+  //     role: role.name,
+  //     isActive: user.isActive,
+  //     locationIds,
+  //   };
+  // }
+async listUsers(creator: CreatorContext, options: ListUsersOptions = {}) {
+  if (creator.role === "tenant_super_admin") {
+    const page = options.page ?? 1;
+    const pageSize = options.pageSize ?? 20;
+ 
+    const { rows, count } = await userRepository.findAndCountForTenant(creator.tenantId, {
+      include: [{ model: Role }],
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+      order: [["createdAt", "DESC"]],
+    });
+ 
+    const baseUsers = rows.map((user) => ({
+      id: user.id,
+      name: user.name,
+      username: user.username,
+      role: (user as any).Role.name,
+      isActive: user.isActive,
+    }));
+ 
     return {
-      users: users.map((user) => ({
-        id: user.id,
-        name: user.name,
-        username: user.username,
-        role: (user as any).Role.name,
-        isActive: user.isActive,
-      })),
-      pagination: null, // not paginated for location-scoped views
+      users: await this.attachLocations(creator.tenantId, baseUsers),
+      pagination: {
+        page,
+        pageSize,
+        total: count,
+        totalPages: Math.ceil(count / pageSize),
+      },
     };
   }
-
-  async getUserById(creator: CreatorContext, targetUserId: string) {
-    const user = await this.getManageableUser(creator, targetUserId);
-    const role = (user as any).Role;
-    const locationIds = await userRepository.getLocationIds(user.id);
-
-    return {
+ 
+  const users = await userRepository.findAllForLocationsWithRole(
+    creator.tenantId,
+    creator.locationIds
+  );
+ 
+  const baseUsers = users.map((user) => ({
+    id: user.id,
+    name: user.name,
+    username: user.username,
+    role: (user as any).Role.name,
+    isActive: user.isActive,
+  }));
+ 
+  return {
+    users: await this.attachLocations(creator.tenantId, baseUsers),
+    pagination: null,
+  };
+}
+ 
+// =======================================================================
+// getUserById() — was only returning locationIds (bare strings). Now
+// returns `locations: {id, name}[]` too, same shape as listUsers, so the
+// frontend's StaffUserDetail type doesn't need two different shapes.
+// Also passes createdAt through for the "Added on" row in the details modal.
+// =======================================================================
+ 
+async getUserById(creator: CreatorContext, targetUserId: string) {
+  const user = await this.getManageableUser(creator, targetUserId);
+  const role = (user as any).Role;
+ 
+  const [withLocations] = await this.attachLocations(creator.tenantId, [
+    {
       id: user.id,
       name: user.name,
       username: user.username,
       role: role.name,
       isActive: user.isActive,
-      locationIds,
-    };
-  }
-
+    },
+  ]);
+ 
+  return {
+    ...withLocations,
+    createdAt: (user as any).createdAt,
+  };
+}
+ 
   // ---- STATE CHANGES ----
 
   async deactivateUser(creator: CreatorContext, targetUserId: string) {

@@ -6,6 +6,7 @@ import {
   RegisterCustomerWithCardDTO,
   ReissueCardDTO,
 } from "../dto/card.dto";
+import { RechargeCardDTO } from "../dto/wallet.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
 
 function requireCreatorContext(req: Request) {
@@ -66,6 +67,43 @@ export async function reissueCardHandler(
     message:
       "Card reissued successfully - balance carried over from the old card",
     data: card,
+    success: true,
+  });
+}
+
+export async function rechargeCardHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await cardService.recharge(
+    creator,
+    req.params.id,
+    req.body as RechargeCardDTO,
+  );
+
+  res.status(StatusCodes.OK).json({
+    message: "Card recharged successfully",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getTransactionHistoryHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const tenantId = requireCreatorContext(req).tenantId;
+  const history = await cardService.getTransactionHistory(
+    tenantId,
+    req.params.id,
+  );
+
+  res.status(StatusCodes.OK).json({
+    message: "Transaction history found successfully",
+    data: history,
     success: true,
   });
 }

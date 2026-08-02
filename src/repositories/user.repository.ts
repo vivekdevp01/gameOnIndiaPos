@@ -22,7 +22,19 @@ class UserRepository extends TenantScopedRepository<User> {
   async findById(id: string) {
     return User.findByPk(id);
   }
-
+  async getLocationIdsForUsers(
+    userIds: string[],
+  ): Promise<Record<string, string[]>> {
+    if (userIds.length === 0) return {};
+    const links = await UserLocation.findAll({
+      where: { userId: userIds } as any,
+    });
+    const map: Record<string, string[]> = {};
+    for (const link of links) {
+      (map[link.userId] ??= []).push(link.locationId);
+    }
+    return map;
+  }
   async findAllForTenantWithRole(tenantId: string) {
     return this.findAllForTenant(tenantId, { include: [{ model: Role }] });
   }
@@ -32,7 +44,9 @@ class UserRepository extends TenantScopedRepository<User> {
   // alias naming - more verbose, but far less brittle.
   async findAllForLocationsWithRole(tenantId: string, locationIds: string[]) {
     if (locationIds.length === 0) return [];
-    const links = await UserLocation.findAll({ where: { locationId: locationIds } as any });
+    const links = await UserLocation.findAll({
+      where: { locationId: locationIds } as any,
+    });
     const userIds = [...new Set(links.map((l) => l.userId))];
     if (userIds.length === 0) return [];
     return User.findAll({

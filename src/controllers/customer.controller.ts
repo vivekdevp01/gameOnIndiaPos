@@ -127,3 +127,31 @@ export async function deleteCustomerHandler(
     success: true,
   });
 }
+
+export async function listCustomersHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const tenantId = requireTenantId(req);
+  const page = req.query.page ? Number(req.query.page) : undefined;
+  const pageSize = req.query.pageSize ? Number(req.query.pageSize) : undefined;
+
+  const result = await customerService.listCustomers(
+    {
+      tenantId,
+      userId: req.user!.id,
+      role: req.user!.role,
+      locationIds: req.user!.locationIds,
+    },
+    page,
+    pageSize,
+  );
+
+  res.status(StatusCodes.OK).json({
+    message: "Customers found successfully",
+    data: result.customers,
+    pagination: result.pagination,
+    success: true,
+  });
+}

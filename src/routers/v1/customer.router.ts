@@ -6,6 +6,7 @@ import {
   getCustomerByIdHandler,
   updateCustomerHandler,
   deleteCustomerHandler,
+  listCustomersHandler,
 } from "../../controllers/customer.controller";
 import { validateRequestBody } from "../../validators";
 import {
@@ -26,8 +27,10 @@ customerRouter.post(
   validateRequestBody(createCustomerSchema),
   createCustomerHandler,
 );
+customerRouter.get("/", listCustomersHandler);
 customerRouter.get("/search", searchCustomersHandler);
 customerRouter.get("/phone/:phone", getCustomerByPhoneHandler);
+
 customerRouter.get("/:id", getCustomerByIdHandler);
 customerRouter.patch(
   "/:id",
