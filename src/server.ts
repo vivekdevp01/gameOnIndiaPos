@@ -5,19 +5,22 @@ import { serverConfig } from "./config";
 import cors from "cors";
 import v1Router from "./routers/v1/index.router";
 import v2Router from "./routers/v2/index.router";
+import swaggerUi from "swagger-ui-express";
 import {
   appErrorHandler,
   genericErrorHandler,
 } from "./middlewares/error.middleware";
 import logger from "./config/logger.config";
 import { attachCorrelationIdMiddleware } from "./middlewares/correlation.middleware";
+import { getMqttClient } from "./devices/mqtt.client";
+import { swaggerSpec } from "./config/swagger.config";
 const app = express();
 
 app.use(
   cors({
     origin: (process.env.CORS_ORIGINS || "http://localhost:3000").split(","),
     credentials: true,
-  })
+  }),
 );
 
 app.use(express.json());
@@ -27,6 +30,7 @@ app.use(express.json());
  */
 
 app.use(attachCorrelationIdMiddleware);
+app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.use("/api/v1", v1Router);
 app.use("/api/v2", v2Router);
 
@@ -42,4 +46,5 @@ app.listen(serverConfig.PORT, () => {
   logger.info(`Press Ctrl+C to stop the server.`);
   // await sequelize.authenticate(); // Test the connection to the database
   logger.info("Database connection has been established successfully.");
+  getMqttClient();
 });

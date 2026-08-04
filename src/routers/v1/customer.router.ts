@@ -20,25 +20,209 @@ const customerRouter = express.Router();
 
 customerRouter.use(authenticate);
 
-// Registering, searching, and correcting a customer's details is routine
-// day-to-day cashier work - every authenticated role can do this.
+/**
+ * @openapi
+ * /customers:
+ *   post:
+ *     summary: Register a new customer (without a card - see /cards/register-with-customer for the combined flow)
+ *     tags: [Customers]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [name, phone, locationId]
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 minLength: 2
+ *               phone:
+ *                 type: string
+ *                 example: "9876543210"
+ *               email:
+ *                 type: string
+ *               dob:
+ *                 type: string
+ *                 format: date
+ *               locationId:
+ *                 type: string
+ *                 format: uuid
+ *     responses:
+ *       201:
+ *         description: Customer created
+ *       403:
+ *         description: You can only register customers at your own branch
+ *       409:
+ *         description: A customer with this phone number is already registered
+ */
 customerRouter.post(
   "/",
   validateRequestBody(createCustomerSchema),
   createCustomerHandler,
 );
+
+/**
+ * @openapi
+ * /customers:
+ *   get:
+ *     summary: List customers, paginated - branch-scoped for admins/cashiers, tenant-wide for super admin
+ *     tags: [Customers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: page
+ *         schema:
+ *           type: integer
+ *           default: 1
+ *       - in: query
+ *         name: pageSize
+ *         schema:
+ *           type: integer
+ *           default: 20
+ *     responses:
+ *       200:
+ *         description: Paginated customer list, each including their card(s)
+ */
 customerRouter.get("/", listCustomersHandler);
+
+/**
+ * @openapi
+ * /customers/search:
+ *   get:
+ *     summary: Search customers by name or phone - tenant-wide, not branch-scoped (a card should be findable at any branch)
+ *     tags: [Customers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: q
+ *         required: true
+ *         schema:
+ *           type: string
+ *         example: "98765"
+ *     responses:
+ *       200:
+ *         description: Matching customers, each including their card(s)
+ */
 customerRouter.get("/search", searchCustomersHandler);
+
+/**
+ * @openapi
+ * /customers/phone/{phone}:
+ *   get:
+ *     summary: Get a customer by their exact phone number
+ *     tags: [Customers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: phone
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Customer found
+ *       404:
+ *         description: Customer not found
+ */
 customerRouter.get("/phone/:phone", getCustomerByPhoneHandler);
 
+/**
+ * @openapi
+ * /customers/{id}:
+ *   get:
+ *     summary: Get a customer by ID
+ *     tags: [Customers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Customer found
+ *       404:
+ *         description: Customer not found
+ */
 customerRouter.get("/:id", getCustomerByIdHandler);
+
+/**
+ * @openapi
+ * /customers/{id}:
+ *   patch:
+ *     summary: Update a customer's details (name, phone, email, dob - not their branch)
+ *     tags: [Customers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *               phone:
+ *                 type: string
+ *               email:
+ *                 type: string
+ *               dob:
+ *                 type: string
+ *                 format: date
+ *     responses:
+ *       200:
+ *         description: Customer updated
+ *       404:
+ *         description: Customer not found
+ *       409:
+ *         description: A customer with this phone number is already registered
+ */
 customerRouter.patch(
   "/:id",
   validateRequestBody(updateCustomerSchema),
   updateCustomerHandler,
 );
 
-// Removing a customer record entirely is not routine - restricted.
+/**
+ * @openapi
+ * /customers/{id}:
+ *   delete:
+ *     summary: Permanently remove a customer - tenant_super_admin or location_admin only
+ *     tags: [Customers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: uuid
+ *     responses:
+ *       200:
+ *         description: Customer deleted
+ *       403:
+ *         description: Not authorized (cashiers cannot delete customers)
+ *       404:
+ *         description: Customer not found
+ */
 customerRouter.delete(
   "/:id",
   authorize("tenant_super_admin", "location_admin"),
