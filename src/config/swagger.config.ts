@@ -10,6 +10,10 @@ const options: swaggerJsdoc.Options = {
     },
     servers: [
       { url: "http://localhost:3001/api/v1", description: "Local development" },
+      {
+        url: "https://gameonindiapos-production.up.railway.app/api/v1",
+        description: "Live (Railway)",
+      },
     ],
     components: {
       securitySchemes: {
