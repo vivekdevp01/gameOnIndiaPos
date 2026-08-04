@@ -3,9 +3,10 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "start": "ts-node src/server.ts",
+    "start": "npm run migrate && npm run seed && ts-node src/server.ts",
     "dev": "nodemon src/server.ts",
     "migrate": "sequelize-cli db:migrate",
+    "seed": "sequelize-cli db:seed:all",
     "rollback": "sequelize-cli db:migrate:undo",
     "seed:generate": "sequelize-cli seed:generate --name"
   },
@@ -23,8 +24,11 @@
     "mqtt": "^5.15.2",
     "mysql2": "^3.23.2",
     "sequelize": "^6.37.8",
+    "sequelize-cli": "^6.6.5",
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.8.3",
     "uuid": "^11.1.0",
     "winston": "^3.17.0",
     "winston-daily-rotate-file": "^5.0.0",
@@ -38,9 +42,6 @@
     "@types/node": "^22.14.0",
     "@types/swagger-jsdoc": "^6.0.4",
     "@types/swagger-ui-express": "^4.1.8",
-    "nodemon": "^3.1.9",
-    "sequelize-cli": "^6.6.5",
-    "ts-node": "^10.9.2",
-    "typescript": "^5.8.3"
+    "nodemon": "^3.1.9"
   }
 }
