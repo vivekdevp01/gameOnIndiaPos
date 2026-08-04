@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "start": "npm run migrate && npm run seed && ts-node src/server.ts",
+    "start": "npm run migrate && ts-node src/server.ts",
     "dev": "nodemon src/server.ts",
     "migrate": "sequelize-cli db:migrate",
     "seed": "sequelize-cli db:seed:all",
