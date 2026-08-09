@@ -1,0 +1,35 @@
+import { Request, Response, NextFunction } from "express";
+import { StatusCodes } from "http-status-codes";
+import prizeService from "../services/prize.service";
+import { CreatePrizeDTO, ReceiveStockDTO } from "../dto/prize.dto";
+import { UnauthorizedError } from "../utils/errors/app.error";
+
+function requireCreatorContext(req: Request) {
+  const tenantId = req.user?.tenantId;
+  if (!tenantId) throw new UnauthorizedError("No tenant context on this request");
+  return { tenantId, userId: req.user!.id, role: req.user!.role, locationIds: req.user!.locationIds };
+}
+
+export async function createPrizeHandler(req: Request, res: Response, next: NextFunction) {
+  const creator = requireCreatorContext(req);
+  const prize = await prizeService.createPrize(creator, req.body as CreatePrizeDTO);
+  res.status(StatusCodes.CREATED).json(prize);
+}
+
+export async function listPrizesHandler(req: Request, res: Response, next: NextFunction) {
+  const creator = requireCreatorContext(req);
+  const prizes = await prizeService.listPrizes(creator);
+  res.status(StatusCodes.OK).json(prizes);
+}
+
+export async function receiveStockHandler(req: Request, res: Response, next: NextFunction) {
+  const creator = requireCreatorContext(req);
+  const prize = await prizeService.receiveStock(creator, req.params.id, req.body as ReceiveStockDTO);
+  res.status(StatusCodes.OK).json(prize);
+}
+
+export async function deletePrizeHandler(req: Request, res: Response, next: NextFunction) {
+  const creator = requireCreatorContext(req);
+  await prizeService.deletePrize(creator, req.params.id);
+  res.status(StatusCodes.OK).json({ success: true });
+}

@@ -1,0 +1,112 @@
+import prizeRepository from "../repositories/prize.repository";
+import { LocationRepository } from "../repositories/location.repository";
+import { CreatePrizeDTO, ReceiveStockDTO } from "../dto/prize.dto";
+import { BadRequestError, ForbiddenError, NotFoundError } from "../utils/errors/app.error";
+import { Transaction } from "sequelize";
+import sequelize from "../db/models/sequelize";
+import Prize from "../db/models/prize";
+import InventoryItem from "../db/models/inventoryItem";
+
+interface CreatorContext {
+  tenantId: string;
+  userId: string;
+  role: string;
+  locationIds: string[];
+}
+
+const locationRepository = new LocationRepository();
+
+class PrizeService {
+  async createPrize(creator: CreatorContext, data: CreatePrizeDTO) {
+    if (creator.role !== "tenant_super_admin" && !creator.locationIds.includes(data.locationId)) {
+      throw new ForbiddenError("You can only add prizes for your own branch");
+    }
+    const location = await locationRepository.findByIdForTenant(creator.tenantId, data.locationId);
+    if (!location) {
+      throw new BadRequestError(`Location ${data.locationId} not found for this tenant`);
+    }
+
+    // If this prize is linked to a real Inventory item, that item must
+    // exist and belong to the SAME branch - linking a prize at Branch A
+    // to stock physically sitting at Branch B would let a redemption
+    // there deplete inventory it has no real access to.
+    if (data.inventory_item_id) {
+      const item = await InventoryItem.findOne({
+        where: { id: data.inventory_item_id, tenantId: creator.tenantId, locationId: data.locationId },
+      });
+      if (!item) {
+        throw new BadRequestError("inventory_item_id must reference an item at the same branch");
+      }
+    }
+
+    const prize = await prizeRepository.createForTenant(creator.tenantId, {
+      locationId: data.locationId,
+      inventoryItemId: data.inventory_item_id ?? null,
+      name: data.name,
+      category: data.category ?? "Toys",
+      ticketCost: data.ticket_cost,
+      stock: data.stock ?? 0,
+      minStock: data.min_stock ?? 10,
+      createdBy: creator.userId,
+    } as any);
+    return this.toSummary(prize);
+  }
+
+  async listPrizes(creator: CreatorContext) {
+    const where = creator.role === "tenant_super_admin" ? {} : { locationId: creator.locationIds };
+    const prizes = await prizeRepository.findAllForTenant(creator.tenantId, { where: where as any, order: [["name", "ASC"]] });
+    return prizes.map((p) => this.toSummary(p));
+  }
+
+  private async findAccessible(creator: CreatorContext, prizeId: string): Promise<Prize> {
+    const prize = await prizeRepository.findByIdForTenant(creator.tenantId, prizeId);
+    if (!prize) throw new NotFoundError("Prize not found");
+    if (creator.role !== "tenant_super_admin" && !creator.locationIds.includes(prize.locationId)) {
+      throw new ForbiddenError("You don't have access to this branch's prizes");
+    }
+    return prize;
+  }
+
+  // Receiving stock updates the prize count directly - it does NOT
+  // touch a linked inventory item, since "receiving new prize stock"
+  // and "receiving new sellable inventory" are different real-world
+  // events even for the same physical product (a vendor delivery might
+  // be earmarked entirely for redemption, not for sale). Only the
+  // DEPLETION side (a redemption happening) is kept in sync - see
+  // redemptionService.
+  async receiveStock(creator: CreatorContext, prizeId: string, data: ReceiveStockDTO) {
+    await this.findAccessible(creator, prizeId);
+
+    return sequelize.transaction(async (transaction: Transaction) => {
+      const prize = await Prize.findOne({
+        where: { id: prizeId, tenantId: creator.tenantId },
+        transaction,
+        lock: Transaction.LOCK.UPDATE,
+      });
+      if (!prize) throw new NotFoundError("Prize not found");
+
+      await prize.update({ stock: prize.stock + data.qty }, { transaction });
+      return this.toSummary(prize);
+    });
+  }
+
+  async deletePrize(creator: CreatorContext, prizeId: string) {
+    await this.findAccessible(creator, prizeId);
+    await prizeRepository.deleteForTenant(creator.tenantId, prizeId);
+  }
+
+  private toSummary(prize: Prize) {
+    return {
+      id: prize.id,
+      locationId: prize.locationId,
+      inventory_item_id: prize.inventoryItemId,
+      name: prize.name,
+      category: prize.category,
+      ticket_cost: prize.ticketCost,
+      stock: prize.stock,
+      min_stock: prize.minStock,
+    };
+  }
+}
+
+export default new PrizeService();

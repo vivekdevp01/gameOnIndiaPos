@@ -1,0 +1,216 @@
+import { Transaction } from "sequelize";
+import sequelize from "../db/models/sequelize";
+import Card from "../db/models/card";
+import Prize from "../db/models/prize";
+import RedemptionItem from "../db/models/redemptionItem";
+import InventoryItem from "../db/models/inventoryItem";
+import cardRepository from "../repositories/card.repository";
+import customerRepository from "../repositories/customer.repository";
+import redemptionRepository from "../repositories/redemption.repository";
+import inventoryMovementRepository from "../repositories/inventorymovement.repository";
+import { TapLookupDTO, CreateRedemptionDTO } from "../dto/prize.dto";
+import {
+  BadRequestError,
+  ForbiddenError,
+  NotFoundError,
+} from "../utils/errors/app.error";
+
+interface CreatorContext {
+  tenantId: string;
+  userId: string;
+  role: string;
+  locationIds: string[];
+}
+
+class RedemptionService {
+  // The "scan a card" step - card_uid maps onto the same RFID field
+  // used everywhere else (recharge, lookup). Returns the customer's
+  // ticket balance, which is just cards.points - the same field
+  // scoped out as "the ticket balance" back when this feature was
+  // first discussed, weeks before this actual build.
+  async tapLookup(tenantId: string, data: TapLookupDTO) {
+    const card = await cardRepository.findByRfidForTenant(
+      tenantId,
+      data.card_uid,
+    );
+    if (!card) {
+      throw new NotFoundError("No card registered for this ID");
+    }
+    if (card.status !== "active") {
+      throw new BadRequestError(`Card is ${card.status}, cannot redeem`);
+    }
+    const customer = await customerRepository.findByIdForTenant(
+      tenantId,
+      card.customerId,
+    );
+    if (!customer) {
+      throw new NotFoundError("Customer not found");
+    }
+    return { id: customer.id, name: customer.name, tickets: card.points };
+  }
+
+  // The actual transaction - locks the customer's card AND every prize
+  // in the cart (plus any LINKED inventory item), in a consistent order
+  // to avoid deadlocking against a second redemption happening at the
+  // same moment. Verifies ticket balance, prize stock, AND linked
+  // inventory stock BEFORE changing anything, so a half-completed
+  // redemption can never happen.
+  async confirmRedemption(creator: CreatorContext, data: CreateRedemptionDTO) {
+    return sequelize.transaction(async (transaction: Transaction) => {
+      const card = await Card.findOne({
+        where: {
+          tenantId: creator.tenantId,
+          customerId: data.customer_id,
+          status: "active",
+        },
+        transaction,
+        lock: Transaction.LOCK.UPDATE,
+      });
+      if (!card) {
+        throw new NotFoundError("No active card found for this customer");
+      }
+
+      const sortedItems = [...data.items].sort((a, b) =>
+        a.prize_id.localeCompare(b.prize_id),
+      );
+      const prizes: {
+        prize: Prize;
+        qty: number;
+        inventoryItem: InventoryItem | null;
+      }[] = [];
+
+      for (const item of sortedItems) {
+        const prize = await Prize.findOne({
+          where: { id: item.prize_id, tenantId: creator.tenantId },
+          transaction,
+          lock: Transaction.LOCK.UPDATE,
+        });
+        if (!prize) {
+          throw new NotFoundError(`Prize ${item.prize_id} not found`);
+        }
+        if (prize.stock < item.qty) {
+          throw new BadRequestError(
+            `Not enough stock for "${prize.name}" - only ${prize.stock} left`,
+          );
+        }
+
+        // If this prize is linked to a real Inventory item, lock and
+        // check THAT stock too - the redemption can't proceed if the
+        // shared physical shelf doesn't actually have enough units,
+        // even if the prize-counter's own count says it does.
+        let inventoryItem: InventoryItem | null = null;
+        if (prize.inventoryItemId) {
+          inventoryItem = await InventoryItem.findOne({
+            where: { id: prize.inventoryItemId, tenantId: creator.tenantId },
+            transaction,
+            lock: Transaction.LOCK.UPDATE,
+          });
+          if (!inventoryItem) {
+            throw new NotFoundError(
+              `Linked inventory item for "${prize.name}" no longer exists`,
+            );
+          }
+          if (inventoryItem.stockQty < item.qty) {
+            throw new BadRequestError(
+              `Not enough physical stock for "${prize.name}" - only ${inventoryItem.stockQty} left in inventory`,
+            );
+          }
+        }
+
+        prizes.push({ prize, qty: item.qty, inventoryItem });
+      }
+
+      const totalTickets = prizes.reduce(
+        (sum, p) => sum + p.prize.ticketCost * p.qty,
+        0,
+      );
+      if (card.points < totalTickets) {
+        throw new BadRequestError(
+          `Not enough tickets - customer has ${card.points}, this redemption needs ${totalTickets}`,
+        );
+      }
+
+      // A redemption happens at ONE physical counter - every prize in
+      // the cart must be stocked at that same branch. Mixing prizes
+      // from two different branches into one cart would mean deducting
+      // stock that isn't physically at the counter this is happening at.
+      const distinctLocations = new Set(prizes.map((p) => p.prize.locationId));
+      if (distinctLocations.size > 1) {
+        throw new BadRequestError(
+          "All prizes in one redemption must be from the same branch",
+        );
+      }
+      const redemptionLocationId = prizes[0].prize.locationId;
+      if (
+        creator.role !== "tenant_super_admin" &&
+        !creator.locationIds.includes(redemptionLocationId)
+      ) {
+        throw new ForbiddenError(
+          "You don't have access to this branch's prizes",
+        );
+      }
+
+      for (const { prize, qty, inventoryItem } of prizes) {
+        await prize.update({ stock: prize.stock - qty }, { transaction });
+
+        // Keep the shared physical stock in sync, logged the exact same
+        // way a manual Stock OUT would be - a manager reviewing
+        // inventory_movements later sees a real, explained entry, not a
+        // number that silently changed for no visible reason.
+        if (inventoryItem) {
+          const resultingQty = inventoryItem.stockQty - qty;
+          await inventoryItem.update(
+            { stockQty: resultingQty },
+            { transaction },
+          );
+          await inventoryMovementRepository.createWithinTransaction(
+            creator.tenantId,
+            {
+              itemId: inventoryItem.id,
+              changeQty: -qty,
+              reason: `Redeemed via prize counter (${qty} x "${prize.name}")`,
+              resultingQty,
+              operatorId: creator.userId,
+            },
+            transaction,
+          );
+        }
+      }
+
+      const remainingTickets = card.points - totalTickets;
+      await card.update({ points: remainingTickets }, { transaction });
+
+      const redemption = await redemptionRepository.createWithinTransaction(
+        creator.tenantId,
+        {
+          cardId: card.id,
+          locationId: redemptionLocationId,
+          totalTickets,
+          operatorId: creator.userId,
+        },
+        transaction,
+      );
+
+      for (const { prize, qty } of prizes) {
+        await RedemptionItem.create(
+          {
+            redemptionId: redemption.id,
+            prizeId: prize.id,
+            prizeName: prize.name,
+            qty,
+            ticketCost: prize.ticketCost,
+          },
+          { transaction },
+        );
+      }
+
+      return {
+        redemption_id: redemption.id,
+        total_tickets: totalTickets,
+        remaining_tickets: remainingTickets,
+      };
+    });
+  }
+}
+
+export default new RedemptionService();

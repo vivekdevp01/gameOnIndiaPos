@@ -10,6 +10,8 @@ import deviceRouter from "./device.router";
 import expenseRouter from "./expense.router";
 import couponRouter from "./coupon.router";
 import inventoryRouter from "./inventory.router";
+import prizeRouter from "./prize.router";
+import redemptionRouter from "./redemption.router";
 const v1Router = express.Router();
 
 v1Router.use("/ping", pingRouter);
@@ -23,5 +25,7 @@ v1Router.use("/devices", deviceRouter);
 v1Router.use("/expenses", expenseRouter);
 v1Router.use("/coupons", couponRouter);
 v1Router.use("/inventory", inventoryRouter);
+v1Router.use("/prizes", prizeRouter);
+v1Router.use("/redemptions", redemptionRouter);
 
 export default v1Router;
