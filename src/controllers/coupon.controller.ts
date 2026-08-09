@@ -1,0 +1,69 @@
+import { Request, Response, NextFunction } from "express";
+import { StatusCodes } from "http-status-codes";
+import couponService from "../services/coupon.service";
+import { CreateCouponDTO, UpdateCouponDTO } from "../dto/coupon.dto";
+import { UnauthorizedError } from "../utils/errors/app.error";
+
+function requireTenantContext(req: Request) {
+  const tenantId = req.user?.tenantId;
+  if (!tenantId)
+    throw new UnauthorizedError("No tenant context on this request");
+  return { tenantId, userId: req.user!.id };
+}
+
+export async function createCouponHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireTenantContext(req);
+  const coupon = await couponService.createCoupon(
+    creator,
+    req.body as CreateCouponDTO,
+  );
+  res.status(StatusCodes.CREATED).json(coupon);
+}
+
+export async function listCouponsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const { tenantId } = requireTenantContext(req);
+  const coupons = await couponService.listCoupons(tenantId);
+  res.status(StatusCodes.OK).json(coupons);
+}
+
+export async function getCouponByIdHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const { tenantId } = requireTenantContext(req);
+  const coupon = await couponService.getCouponById(tenantId, req.params.id);
+  res.status(StatusCodes.OK).json(coupon);
+}
+
+export async function updateCouponHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const { tenantId } = requireTenantContext(req);
+  const coupon = await couponService.updateCoupon(
+    tenantId,
+    req.params.id,
+    req.body as UpdateCouponDTO,
+  );
+  res.status(StatusCodes.OK).json(coupon);
+}
+
+export async function deleteCouponHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const { tenantId } = requireTenantContext(req);
+  await couponService.deleteCoupon(tenantId, req.params.id);
+  res.status(StatusCodes.OK).json({ success: true });
+}
