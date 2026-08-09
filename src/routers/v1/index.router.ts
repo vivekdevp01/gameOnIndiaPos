@@ -7,6 +7,7 @@ import userRouter from "./user.router";
 import customerRouter from "./customer.router";
 import cardRouter from "./card.router";
 import deviceRouter from "./device.router";
+import expenseRouter from "./expense.router";
 
 const v1Router = express.Router();
 
@@ -18,5 +19,6 @@ v1Router.use("/users", userRouter);
 v1Router.use("/customers", customerRouter);
 v1Router.use("/cards", cardRouter);
 v1Router.use("/devices", deviceRouter);
+v1Router.use("/expenses", expenseRouter);
 
 export default v1Router;
