@@ -93,6 +93,7 @@
 // export default new CardRepository();
 
 import Card from "../db/models/card";
+import Customer from "../db/models/customer";
 import TenantScopedRepository from "./tenant.scoped.repository";
 import { Transaction } from "sequelize";
 
@@ -105,6 +106,13 @@ class CardRepository extends TenantScopedRepository<Card> {
     return this.findOneForTenant(tenantId, { rfidUid } as any);
   }
 
+ async findByRfidForTenantWithCustomer(tenantId: string, rfidUid: string) {
+  return this.findOneForTenant(
+    tenantId,
+    { rfidUid } as any,
+    { include: [{ model: Customer }] },
+  );
+}
   async isRfidTaken(tenantId: string, rfidUid: string): Promise<boolean> {
     return this.existsForTenant(tenantId, { rfidUid } as any);
   }

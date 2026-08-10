@@ -1,3 +1,4 @@
+// src/services/redemption.service.ts
 import { Transaction } from "sequelize";
 import sequelize from "../db/models/sequelize";
 import Card from "../db/models/card";
@@ -23,11 +24,11 @@ interface CreatorContext {
 }
 
 class RedemptionService {
-  // The "scan a card" step - card_uid maps onto the same RFID field
+  // The "scan a card" step - card_uid maps onto the same rfidUid field
   // used everywhere else (recharge, lookup). Returns the customer's
-  // ticket balance, which is just cards.points - the same field
-  // scoped out as "the ticket balance" back when this feature was
-  // first discussed, weeks before this actual build.
+  // ticket balance from cards.ticket_balance - renamed from the
+  // original "points" column once the arcade-ticket vs. loyalty-points
+  // distinction was confirmed.
   async tapLookup(tenantId: string, data: TapLookupDTO) {
     const card = await cardRepository.findByRfidForTenant(
       tenantId,
@@ -46,7 +47,11 @@ class RedemptionService {
     if (!customer) {
       throw new NotFoundError("Customer not found");
     }
-    return { id: customer.id, name: customer.name, tickets: card.points };
+    return {
+      id: customer.id,
+      name: customer.name,
+      tickets: card.ticketBalance,
+    };
   }
 
   // The actual transaction - locks the customer's card AND every prize
@@ -124,9 +129,9 @@ class RedemptionService {
         (sum, p) => sum + p.prize.ticketCost * p.qty,
         0,
       );
-      if (card.points < totalTickets) {
+      if (card.ticketBalance < totalTickets) {
         throw new BadRequestError(
-          `Not enough tickets - customer has ${card.points}, this redemption needs ${totalTickets}`,
+          `Not enough tickets - customer has ${card.ticketBalance}, this redemption needs ${totalTickets}`,
         );
       }
 
@@ -153,10 +158,6 @@ class RedemptionService {
       for (const { prize, qty, inventoryItem } of prizes) {
         await prize.update({ stock: prize.stock - qty }, { transaction });
 
-        // Keep the shared physical stock in sync, logged the exact same
-        // way a manual Stock OUT would be - a manager reviewing
-        // inventory_movements later sees a real, explained entry, not a
-        // number that silently changed for no visible reason.
         if (inventoryItem) {
           const resultingQty = inventoryItem.stockQty - qty;
           await inventoryItem.update(
@@ -177,8 +178,8 @@ class RedemptionService {
         }
       }
 
-      const remainingTickets = card.points - totalTickets;
-      await card.update({ points: remainingTickets }, { transaction });
+      const remainingTickets = card.ticketBalance - totalTickets;
+      await card.update({ ticketBalance: remainingTickets }, { transaction });
 
       const redemption = await redemptionRepository.createWithinTransaction(
         creator.tenantId,

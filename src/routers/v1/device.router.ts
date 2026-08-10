@@ -1,9 +1,10 @@
+// src/routes/v1/device.route.ts
 import express from "express";
 import {
   listDevicesHandler,
   listUnlistedDevicesHandler,
   createDeviceHandler,
-  syncDeviceHandler,
+  updateDeviceHandler,
 } from "../../controllers/device.controller";
 import { authenticate } from "../../middlewares/authenticate.middleware";
 import { authorize } from "../../middlewares/authorize.middleware";
@@ -15,32 +16,24 @@ deviceRouter.use(authenticate);
  * @openapi
  * /devices/unlisted:
  *   get:
- *     summary: Devices seen on the network that aren't registered in GameOn yet
- *     description: Cross-references live network scan results against the devices table - anything found on the network but not yet registered shows up here, ready to be added with a name/price.
+ *     summary: Devices seen calling the reader-gateway that aren't registered yet
+ *     description: A reader with an unrecognized deviceId gets parked here (keyed by macAddress, when known) instead of erroring outright - ready to be claimed via POST /devices once you know its deviceId and give it a name/price.
  *     tags: [Devices]
  *     security:
  *       - bearerAuth: []
  *     responses:
  *       200:
- *         description: List of unregistered devices detected on the network
+ *         description: List of unregistered devices seen so far
  *         content:
  *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                 data:
- *                   type: array
- *                   items:
- *                     type: object
- *                     properties:
- *                       macAddress:
- *                         type: string
- *                         example: "24:D7:EB:F2:BE:BE"
- *                       ipAddress:
- *                         type: string
- *                         example: "192.168.3.117"
+ *             example:
+ *               message: Unlisted devices found successfully
+ *               success: true
+ *               data:
+ *                 - macAddress: "02-05-EF-51-18-74"
+ *                   deviceId: ABCDEF
+ *                   firstSeen: "2026-08-10T09:12:03.000Z"
+ *                   lastSeen: "2026-08-10T09:41:17.000Z"
  */
 // IMPORTANT: this must be registered before "/" and any "/:id"-style
 // routes below - Express matches routes in order, and "/:id" would
@@ -60,34 +53,26 @@ deviceRouter.get("/unlisted", listUnlistedDevicesHandler);
  *         description: List of registered devices
  *         content:
  *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                 data:
- *                   type: array
- *                   items:
- *                     type: object
- *                     properties:
- *                       id:
- *                         type: string
- *                         format: uuid
- *                       name:
- *                         type: string
- *                         example: Go Karting
- *                       macAddress:
- *                         type: string
- *                         example: "C4:D8:D5:20:5D:1E"
- *                       locationId:
- *                         type: string
- *                         format: uuid
- *                       price:
- *                         type: string
- *                         example: "449.00"
- *                       status:
- *                         type: string
- *                         enum: [active, inactive]
+ *             example:
+ *               message: Devices found successfully
+ *               success: true
+ *               data:
+ *                 - id: 3f6b2a10-1111-4444-8888-000000000001
+ *                   name: Card Reader - Front Counter
+ *                   macAddress: "02-05-EF-51-18-74"
+ *                   locationId: 5f9786dd-45d8-44dc-93e4-da6318c47529
+ *                   price: "2.50"
+ *                   status: active
+ *                   deviceId: ABCDEF
+ *                   balanceCheckDevice: 0
+ *                 - id: 7c1e9b40-2222-4444-8888-000000000002
+ *                   name: Go Karting
+ *                   macAddress: "C4:D8:D5:20:5D:1E"
+ *                   locationId: 5f9786dd-45d8-44dc-93e4-da6318c47529
+ *                   price: "449.00"
+ *                   status: active
+ *                   deviceId: KART01
+ *                   balanceCheckDevice: 0
  */
 deviceRouter.get("/", listDevicesHandler);
 
@@ -96,6 +81,7 @@ deviceRouter.get("/", listDevicesHandler);
  * /devices:
  *   post:
  *     summary: Register a new device - tenant_super_admin or location_admin only
+ *     description: For reader-protocol devices, deviceId must match the vendor's device identifier exactly (the value the physical reader sends as "deviceId" in every request) - this is how the reader-gateway looks the device up, separately from macAddress.
  *     tags: [Devices]
  *     security:
  *       - bearerAuth: []
@@ -105,25 +91,70 @@ deviceRouter.get("/", listDevicesHandler);
  *         application/json:
  *           schema:
  *             type: object
- *             required: [name, macAddress, locationId, price]
+ *             required: [name, macAddress, locationId, price, deviceId]
  *             properties:
  *               name:
  *                 type: string
- *                 example: Go Karting
+ *                 example: Card Reader - Front Counter
  *               macAddress:
  *                 type: string
- *                 example: "C4:D8:D5:20:5D:1E"
+ *                 example: "02-05-EF-51-18-74"
  *               locationId:
  *                 type: string
  *                 format: uuid
+ *                 example: 5f9786dd-45d8-44dc-93e4-da6318c47529
  *               price:
  *                 type: number
- *                 example: 449
+ *                 example: 2.5
+ *               deviceId:
+ *                 type: string
+ *                 description: Vendor's own device identifier - as sent by the reader itself, not our internal UUID
+ *                 example: ABCDEF
+ *               machineNo:
+ *                 type: string
+ *                 example: "50"
+ *               secretKey:
+ *                 type: string
+ *                 description: APIKEY used to verify/generate the reader's sign - configured into the device itself via its USB setup tool
+ *                 example: "9f8e7d6c5b4a3210"
+ *               balanceCheckDevice:
+ *                 type: integer
+ *                 enum: [0, 1, 2, 3]
+ *                 description: "0=normal pay-to-play, 1=balance-check-only kiosk, 2=ticket-deposit machine, 3=choose-option (Check Balance / Play Game buttons)"
+ *                 example: 0
+ *           example:
+ *             name: Card Reader - Front Counter
+ *             macAddress: "02-05-EF-51-18-74"
+ *             locationId: 5f9786dd-45d8-44dc-93e4-da6318c47529
+ *             price: 2.5
+ *             deviceId: ABCDEF
+ *             machineNo: "50"
+ *             secretKey: "9f8e7d6c5b4a3210"
+ *             balanceCheckDevice: 0
  *     responses:
  *       201:
  *         description: Device registered
+ *         content:
+ *           application/json:
+ *             example:
+ *               message: Device added successfully
+ *               success: true
+ *               data:
+ *                 id: 3f6b2a10-1111-4444-8888-000000000001
+ *                 name: Card Reader - Front Counter
+ *                 macAddress: "02-05-EF-51-18-74"
+ *                 locationId: 5f9786dd-45d8-44dc-93e4-da6318c47529
+ *                 price: "2.50"
+ *                 status: active
+ *                 deviceId: ABCDEF
+ *                 balanceCheckDevice: 0
  *       400:
- *         description: You can only add devices to your own branch
+ *         description: You can only add devices to your own branch, or this deviceId is already registered
+ *         content:
+ *           application/json:
+ *             example:
+ *               message: deviceId "ABCDEF" is already registered to another device
+ *               success: false
  *       403:
  *         description: Not authorized (cashiers cannot add devices)
  */
@@ -135,9 +166,10 @@ deviceRouter.post(
 
 /**
  * @openapi
- * /devices/{id}/sync:
- *   post:
- *     summary: Push this device's current config to the physical hardware over MQTT
+ * /devices/{id}:
+ *   patch:
+ *     summary: Update a device's price, status, or reader-protocol config
+ *     description: The reader-gateway protocol is pull-based - the physical reader polls GET_BPARAM/DEV_INFO on its own. There is no push/sync step; whatever you change here takes effect on the reader's next poll automatically.
  *     tags: [Devices]
  *     security:
  *       - bearerAuth: []
@@ -148,36 +180,62 @@ deviceRouter.post(
  *         schema:
  *           type: string
  *           format: uuid
+ *         example: 3f6b2a10-1111-4444-8888-000000000001
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               name:
+ *                 type: string
+ *               price:
+ *                 type: number
+ *               status:
+ *                 type: string
+ *                 enum: [active, inactive]
+ *               machineNo:
+ *                 type: string
+ *               secretKey:
+ *                 type: string
+ *               balanceCheckDevice:
+ *                 type: integer
+ *                 enum: [0, 1, 2, 3]
+ *           example:
+ *             price: 3.0
+ *             balanceCheckDevice: 1
  *     responses:
  *       200:
- *         description: Sync command published
+ *         description: Device updated - takes effect on the reader's next GET_BPARAM/DEV_INFO poll
  *         content:
  *           application/json:
- *             schema:
- *               type: object
- *               properties:
- *                 success:
- *                   type: boolean
- *                 data:
- *                   type: object
- *                   properties:
- *                     synced:
- *                       type: boolean
- *                     device:
- *                       type: string
- *                     topic:
- *                       type: string
- *                     payload:
- *                       type: string
+ *             example:
+ *               message: Device updated successfully
+ *               success: true
+ *               data:
+ *                 id: 3f6b2a10-1111-4444-8888-000000000001
+ *                 name: Card Reader - Front Counter
+ *                 macAddress: "02-05-EF-51-18-74"
+ *                 locationId: 5f9786dd-45d8-44dc-93e4-da6318c47529
+ *                 price: "3.00"
+ *                 status: active
+ *                 deviceId: ABCDEF
+ *                 balanceCheckDevice: 1
  *       403:
- *         description: Not authorized (cashiers cannot sync devices)
+ *         description: Not authorized (cashiers cannot update devices)
  *       404:
  *         description: Device not found
+ *         content:
+ *           application/json:
+ *             example:
+ *               message: Device not found
+ *               success: false
  */
-deviceRouter.post(
-  "/:id/sync",
+deviceRouter.patch(
+  "/:id",
   authorize("tenant_super_admin", "location_admin"),
-  syncDeviceHandler,
+  updateDeviceHandler,
 );
 
 export default deviceRouter;
