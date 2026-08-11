@@ -18,7 +18,6 @@ export const createCouponSchema = z.object({
   per_customer_limit: z.number().int().min(1).optional(),
   description: z.string().optional(),
 });
-
 export type CreateCouponDTO = z.infer<typeof createCouponSchema>;
 
 // Used for BOTH the full-edit PUT and the status-only PATCH toggle - the
@@ -42,5 +41,17 @@ export const updateCouponSchema = z.object({
   description: z.string().optional(),
   status: z.enum(["active", "inactive"]).optional(),
 });
-
 export type UpdateCouponDTO = z.infer<typeof updateCouponSchema>;
+
+// NEW - the dry-run check a cashier's checkout screen calls before
+// applying a code. Does NOT consume usage - see recordUsage() in the
+// service for the step that actually marks it used, called only after
+// a sale genuinely completes.
+export const validateCouponSchema = z.object({
+  code: z.string({ message: "code is required" }).min(1),
+  amount: z
+    .number({ message: "amount must be a number" })
+    .positive({ message: "amount must be greater than 0" }),
+  applies_to: z.enum(["recharge", "package", "deposit"]).optional(),
+});
+export type ValidateCouponDTO = z.infer<typeof validateCouponSchema>;

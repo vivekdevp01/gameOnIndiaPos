@@ -1,4 +1,4 @@
-import {LocationRepository} from "../repositories/location.repository";
+import { LocationRepository } from "../repositories/location.repository";
 import { CreateLocationDTO, UpdateLocationDTO } from "../dto/location.dto";
 import { BadRequestError, NotFoundError } from "../utils/errors/app.error";
 import Location from "../db/models/location";
@@ -6,7 +6,10 @@ import Location from "../db/models/location";
 const locationRepository = new LocationRepository();
 
 class LocationService {
-  async createLocation(tenantId: string, data: CreateLocationDTO): Promise<Location> {
+  async createLocation(
+    tenantId: string,
+    data: CreateLocationDTO,
+  ): Promise<Location> {
     return locationRepository.createForTenant(tenantId, data);
   }
 
@@ -26,10 +29,18 @@ class LocationService {
     return locationRepository.findActiveForTenant(tenantId);
   }
 
-  async updateLocation(tenantId: string, id: string, data: UpdateLocationDTO): Promise<Location> {
+  async updateLocation(
+    tenantId: string,
+    id: string,
+    data: UpdateLocationDTO,
+  ): Promise<Location> {
     // Confirms the location exists (and belongs to this tenant) before updating
     await this.getLocationById(tenantId, id);
-    return locationRepository.updateForTenant(tenantId, id, data as Partial<Location>);
+    return locationRepository.updateForTenant(
+      tenantId,
+      id,
+      data as Partial<Location>,
+    );
   }
 
   async deactivateLocation(tenantId: string, id: string): Promise<Location> {
@@ -37,7 +48,9 @@ class LocationService {
     if (location.status === "inactive") {
       throw new BadRequestError("Location is already inactive");
     }
-    return locationRepository.updateForTenant(tenantId, id, { status: "inactive" } as Partial<Location>);
+    return locationRepository.updateForTenant(tenantId, id, {
+      status: "inactive",
+    } as Partial<Location>);
   }
 
   async activateLocation(tenantId: string, id: string): Promise<Location> {
@@ -45,12 +58,31 @@ class LocationService {
     if (location.status === "active") {
       throw new BadRequestError("Location is already active");
     }
-    return locationRepository.updateForTenant(tenantId, id, { status: "active" } as Partial<Location>);
+    return locationRepository.updateForTenant(tenantId, id, {
+      status: "active",
+    } as Partial<Location>);
   }
 
+  // async deleteLocation(tenantId: string, id: string): Promise<void> {
+  //   await this.getLocationById(tenantId, id);
+  //   await locationRepository.deleteForTenant(tenantId, id);
+  // }
+  // The DB already enforces this via ON DELETE RESTRICT on customers,
+  // cards, devices, and expenses referencing this location - a raw SQL
+  // constraint error isn't a useful message on the Branches page, so
+  // this catches it and surfaces a clear, actionable reason instead.
   async deleteLocation(tenantId: string, id: string): Promise<void> {
     await this.getLocationById(tenantId, id);
-    await locationRepository.deleteForTenant(tenantId, id);
+    try {
+      await locationRepository.deleteForTenant(tenantId, id);
+    } catch (err: any) {
+      if (err?.name === "SequelizeForeignKeyConstraintError") {
+        throw new BadRequestError(
+          "This branch still has customers, devices, or expenses tied to it - deactivate it instead, or move/remove that data first.",
+        );
+      }
+      throw err;
+    }
   }
 }
 

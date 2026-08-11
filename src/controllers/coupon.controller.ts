@@ -1,7 +1,11 @@
 import { Request, Response, NextFunction } from "express";
 import { StatusCodes } from "http-status-codes";
 import couponService from "../services/coupon.service";
-import { CreateCouponDTO, UpdateCouponDTO } from "../dto/coupon.dto";
+import {
+  CreateCouponDTO,
+  UpdateCouponDTO,
+  ValidateCouponDTO,
+} from "../dto/coupon.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
 
 function requireTenantContext(req: Request) {
@@ -65,5 +69,31 @@ export async function deleteCouponHandler(
 ) {
   const { tenantId } = requireTenantContext(req);
   await couponService.deleteCoupon(tenantId, req.params.id);
+  res.status(StatusCodes.OK).json({ success: true });
+}
+
+// NEW
+export async function validateCouponHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const { tenantId } = requireTenantContext(req);
+  const result = await couponService.validateCoupon(
+    tenantId,
+    req.body as ValidateCouponDTO,
+  );
+  res.status(StatusCodes.OK).json(result);
+}
+
+// NEW - called by RechargeModal right after a recharge succeeds, if a
+// coupon was applied. Best-effort, not part of the recharge transaction.
+export async function recordCouponUsageHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const { tenantId } = requireTenantContext(req);
+  await couponService.recordUsage(tenantId, req.params.id);
   res.status(StatusCodes.OK).json({ success: true });
 }

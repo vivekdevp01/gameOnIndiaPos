@@ -1,6 +1,14 @@
 import couponRepository from "../repositories/coupon.repository";
-import { CreateCouponDTO, UpdateCouponDTO } from "../dto/coupon.dto";
-import { ConflictError, NotFoundError } from "../utils/errors/app.error";
+import {
+  CreateCouponDTO,
+  UpdateCouponDTO,
+  ValidateCouponDTO,
+} from "../dto/coupon.dto";
+import {
+  BadRequestError,
+  ConflictError,
+  NotFoundError,
+} from "../utils/errors/app.error";
 import Coupon from "../db/models/coupon";
 
 interface CreatorContext {
@@ -119,6 +127,90 @@ class CouponService {
       throw new NotFoundError("Coupon not found");
     }
     await couponRepository.deleteForTenant(tenantId, couponId);
+  }
+
+  // NEW - the piece that was completely missing before. Checks status
+  // AND dynamically checks valid_from/valid_to against the current time,
+  // so a coupon expires the instant valid_to passes, regardless of
+  // whether anyone ever manually flips status to "inactive". Read-only -
+  // does not touch usedCount, so checking a code (or a customer
+  // abandoning checkout) never consumes a use.
+  async validateCoupon(tenantId: string, data: ValidateCouponDTO) {
+    const code = data.code.toUpperCase().trim();
+    const coupon = await couponRepository.findByCodeForTenant(tenantId, code);
+    if (!coupon) {
+      throw new NotFoundError(`Coupon code "${code}" not found`);
+    }
+
+    if (coupon.status !== "active") {
+      throw new BadRequestError("This coupon is not active");
+    }
+
+    const now = new Date();
+    if (coupon.validFrom && now < new Date(coupon.validFrom)) {
+      throw new BadRequestError("This coupon isn't valid yet");
+    }
+    if (coupon.validTo && now > new Date(coupon.validTo)) {
+      throw new BadRequestError("This coupon has expired");
+    }
+
+    // usageLimit of 0 means unlimited, matching createCoupon's own
+    // default (`data.usage_limit ?? 0`).
+    if (coupon.usageLimit > 0 && coupon.usedCount >= coupon.usageLimit) {
+      throw new BadRequestError("This coupon has reached its usage limit");
+    }
+
+    if (
+      data.applies_to &&
+      coupon.appliesTo !== "all" &&
+      coupon.appliesTo !== data.applies_to
+    ) {
+      throw new BadRequestError(
+        `This coupon only applies to ${coupon.appliesTo}`,
+      );
+    }
+
+    const minAmount = parseFloat(coupon.minAmount);
+    if (data.amount < minAmount) {
+      throw new BadRequestError(
+        `This coupon requires a minimum amount of ₹${minAmount}`,
+      );
+    }
+
+    let discount =
+      coupon.type === "percent"
+        ? data.amount * (parseFloat(coupon.value) / 100)
+        : parseFloat(coupon.value);
+
+    if (coupon.maxDiscount != null) {
+      discount = Math.min(discount, parseFloat(coupon.maxDiscount));
+    }
+    discount = Math.min(discount, data.amount); // never discount past the amount itself
+
+    return {
+      coupon_id: coupon.id,
+      code: coupon.code,
+      discount_amount: Number(discount.toFixed(2)),
+      final_amount: Number((data.amount - discount).toFixed(2)),
+    };
+
+    // NOT enforced here: per_customer_limit. There's no table tracking
+    // which customer has used which coupon how many times in anything
+    // I've seen of this schema - that column is currently decorative.
+    // Needs a coupon_redemptions (or similar) join table + repository
+    // before it means anything.
+  }
+
+  // NEW - the actual consumption step. Deliberately separate from
+  // validateCoupon() - call this ONLY after a sale genuinely completes,
+  // never on a bare validation check, or "checking a code" would itself
+  // burn down the usage limit.
+  async recordUsage(tenantId: string, couponId: string) {
+    const coupon = await couponRepository.findByIdForTenant(tenantId, couponId);
+    if (!coupon) return;
+    await couponRepository.updateForTenant(tenantId, couponId, {
+      usedCount: coupon.usedCount + 1,
+    } as any);
   }
 
   // snake_case output, matching exactly what Coupons.jsx already reads

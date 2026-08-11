@@ -1,12 +1,100 @@
+// import { Request, Response, NextFunction } from "express";
+// import { StatusCodes } from "http-status-codes";
+// import userService from "../services/user.service";
+// import { CreateUserDTO } from "../dto/user.dto";
+// import { UnauthorizedError } from "../utils/errors/app.error";
+
+// // req.user is guaranteed populated by the time any of these run -
+// // authenticate runs first (wired via router.use()), and authorize()
+// // already confirmed the role before the request reached here.
+// function requireCreatorContext(req: Request) {
+//   const tenantId = req.user?.tenantId;
+//   if (!tenantId) {
+//     throw new UnauthorizedError("No tenant context on this request");
+//   }
+//   return {
+//     tenantId,
+//     role: req.user!.role,
+//     locationIds: req.user!.locationIds,
+//   };
+// }
+
+// export async function createUserHandler(req: Request, res: Response, next: NextFunction) {
+//   const creator = requireCreatorContext(req);
+//   const user = await userService.createUser(creator, req.body as CreateUserDTO);
+
+//   res.status(StatusCodes.CREATED).json({
+//     message: "User created successfully",
+//     data: user,
+//     success: true,
+//   });
+// }
+
+// export async function listUsersHandler(req: Request, res: Response, next: NextFunction) {
+//   const creator = requireCreatorContext(req);
+
+//   const page = req.query.page ? Number(req.query.page) : undefined;
+//   const pageSize = req.query.pageSize ? Number(req.query.pageSize) : undefined;
+
+//   const result = await userService.listUsers(creator, { page, pageSize });
+
+//   res.status(StatusCodes.OK).json({
+//     message: "Users found successfully",
+//     data: result.users,
+//     pagination: result.pagination,
+//     success: true,
+//   });
+// }
+
+// export async function getUserByIdHandler(req: Request, res: Response, next: NextFunction) {
+//   const creator = requireCreatorContext(req);
+//   const user = await userService.getUserById(creator, req.params.id);
+
+//   res.status(StatusCodes.OK).json({
+//     message: "User found successfully",
+//     data: user,
+//     success: true,
+//   });
+// }
+
+// export async function deactivateUserHandler(req: Request, res: Response, next: NextFunction) {
+//   const creator = requireCreatorContext(req);
+//   const user = await userService.deactivateUser(creator, req.params.id);
+
+//   res.status(StatusCodes.OK).json({
+//     message: "User deactivated successfully",
+//     data: user,
+//     success: true,
+//   });
+// }
+
+// export async function reactivateUserHandler(req: Request, res: Response, next: NextFunction) {
+//   const creator = requireCreatorContext(req);
+//   const user = await userService.reactivateUser(creator, req.params.id);
+
+//   res.status(StatusCodes.OK).json({
+//     message: "User reactivated successfully",
+//     data: user,
+//     success: true,
+//   });
+// }
+
+// export async function deleteUserHandler(req: Request, res: Response, next: NextFunction) {
+//   const creator = requireCreatorContext(req);
+//   await userService.deleteUser(creator, req.params.id);
+
+//   res.status(StatusCodes.OK).json({
+//     message: "User deleted successfully",
+//     data: null,
+//     success: true,
+//   });
+// }
 import { Request, Response, NextFunction } from "express";
 import { StatusCodes } from "http-status-codes";
 import userService from "../services/user.service";
-import { CreateUserDTO } from "../dto/user.dto";
+import { CreateUserDTO, UpdateUserDTO } from "../dto/user.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
 
-// req.user is guaranteed populated by the time any of these run -
-// authenticate runs first (wired via router.use()), and authorize()
-// already confirmed the role before the request reached here.
 function requireCreatorContext(req: Request) {
   const tenantId = req.user?.tenantId;
   if (!tenantId) {
@@ -14,12 +102,17 @@ function requireCreatorContext(req: Request) {
   }
   return {
     tenantId,
+    userId: req.user!.id, // NEW - needed by userService's self-action guard
     role: req.user!.role,
     locationIds: req.user!.locationIds,
   };
 }
 
-export async function createUserHandler(req: Request, res: Response, next: NextFunction) {
+export async function createUserHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const creator = requireCreatorContext(req);
   const user = await userService.createUser(creator, req.body as CreateUserDTO);
 
@@ -30,12 +123,34 @@ export async function createUserHandler(req: Request, res: Response, next: NextF
   });
 }
 
-export async function listUsersHandler(req: Request, res: Response, next: NextFunction) {
+// NEW
+export async function updateUserHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const creator = requireCreatorContext(req);
+  const user = await userService.updateUser(
+    creator,
+    req.params.id,
+    req.body as UpdateUserDTO,
+  );
 
+  res.status(StatusCodes.OK).json({
+    message: "User updated successfully",
+    data: user,
+    success: true,
+  });
+}
+
+export async function listUsersHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
   const page = req.query.page ? Number(req.query.page) : undefined;
   const pageSize = req.query.pageSize ? Number(req.query.pageSize) : undefined;
-
   const result = await userService.listUsers(creator, { page, pageSize });
 
   res.status(StatusCodes.OK).json({
@@ -46,7 +161,11 @@ export async function listUsersHandler(req: Request, res: Response, next: NextFu
   });
 }
 
-export async function getUserByIdHandler(req: Request, res: Response, next: NextFunction) {
+export async function getUserByIdHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const creator = requireCreatorContext(req);
   const user = await userService.getUserById(creator, req.params.id);
 
@@ -57,7 +176,11 @@ export async function getUserByIdHandler(req: Request, res: Response, next: Next
   });
 }
 
-export async function deactivateUserHandler(req: Request, res: Response, next: NextFunction) {
+export async function deactivateUserHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const creator = requireCreatorContext(req);
   const user = await userService.deactivateUser(creator, req.params.id);
 
@@ -68,7 +191,11 @@ export async function deactivateUserHandler(req: Request, res: Response, next: N
   });
 }
 
-export async function reactivateUserHandler(req: Request, res: Response, next: NextFunction) {
+export async function reactivateUserHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const creator = requireCreatorContext(req);
   const user = await userService.reactivateUser(creator, req.params.id);
 
@@ -79,7 +206,11 @@ export async function reactivateUserHandler(req: Request, res: Response, next: N
   });
 }
 
-export async function deleteUserHandler(req: Request, res: Response, next: NextFunction) {
+export async function deleteUserHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const creator = requireCreatorContext(req);
   await userService.deleteUser(creator, req.params.id);
 

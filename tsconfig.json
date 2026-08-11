@@ -129,7 +129,7 @@
     "noUnusedLocals": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*"],
+  "include": ["src/**/*", "scripts/script.helper.js"],
   "exclude": ["node_modules"],
   "ts-node": {
     "files": true
