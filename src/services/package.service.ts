@@ -1,83 +1,651 @@
+// // // import packageRepository from "../repositories/package.repository";
+// // // import { CreatePackageDTO } from "../dto/package.dto";
+// // // import { NotFoundError } from "../utils/errors/app.error";
+
+// // // class PackageService {
+// // //   async listActivePackages(tenantId: string) {
+// // //     const packages = await packageRepository.findActiveForTenant(tenantId);
+// // //     return packages.map((p) => this.toSummary(p));
+// // //   }
+
+// // //   async getPackageById(tenantId: string, id: string) {
+// // //     const pkg = await packageRepository.findByIdForTenant(tenantId, id);
+// // //     if (!pkg) throw new NotFoundError("Package not found");
+// // //     return this.toSummary(pkg);
+// // //   }
+
+// // //   async createPackage(tenantId: string, data: CreatePackageDTO) {
+// // //     const pkg = await packageRepository.createForTenant(tenantId, {
+// // //       name: data.name,
+// // //       type: data.type,
+// // //       basePrice: String(data.basePrice),
+// // //       bonusValue: String(data.bonusValue ?? 0),
+// // //       guestCount: data.guestCount ?? null,
+// // //       validityDays: data.validityDays ?? null,
+// // //     } as any);
+// // //     return this.toSummary(pkg);
+// // //   }
+
+// // //   private toSummary(pkg: any) {
+// // //     return {
+// // //       id: pkg.id,
+// // //       name: pkg.name,
+// // //       type: pkg.type,
+// // //       basePrice: pkg.basePrice,
+// // //       bonusValue: pkg.bonusValue,
+// // //       guestCount: pkg.guestCount,
+// // //       validityDays: pkg.validityDays,
+// // //       status: pkg.status,
+// // //     };
+// // //   }
+// // // }
+
+// // // export default new PackageService();
+
+// // import packageRepository from "../repositories/package.repository";
+// // import customerPackageRepository from "../repositories/customerPackage.repository";
+// // import cardRepository from "../repositories/card.repository";
+// // import walletTransactionRepository from "../repositories/wallettrnasaction.repository";
+// // import sequelize from "../db/models/sequelize";
+// // import {
+// //   CreatePackageDTO,
+// //   UpdatePackageDTO,
+// //   AssignPackageDTO,
+// // } from "../dto/package.dto";
+// // import { BadRequestError, NotFoundError } from "../utils/errors/app.error";
+
+// // interface CreatorContext {
+// //   tenantId: string;
+// //   userId: string;
+// // }
+
+// // class PackageService {
+// //   async listActivePackages(tenantId: string) {
+// //     const packages = await packageRepository.findActiveForTenant(tenantId);
+// //     return packages.map((p) => this.toSummary(p));
+// //   }
+
+// //   async listAllPackages(tenantId: string) {
+// //     const packages = await packageRepository.findAllIncludingInactive(tenantId);
+// //     return packages.map((p) => this.toSummary(p));
+// //   }
+
+// //   async getPackageById(tenantId: string, id: string) {
+// //     const pkg = await packageRepository.findByIdForTenant(tenantId, id);
+// //     if (!pkg) throw new NotFoundError("Package not found");
+// //     return this.toSummary(pkg);
+// //   }
+
+// //   async createPackage(tenantId: string, data: CreatePackageDTO) {
+// //     const pkg = await packageRepository.createForTenant(tenantId, {
+// //       name: data.name,
+// //       type: data.type,
+// //       basePrice: String(data.basePrice),
+// //       bonusValue: String(data.bonusValue ?? 0),
+// //       guestCount: data.guestCount ?? null,
+// //       validityDays: data.validityDays ?? null,
+// //       durationHours:
+// //         data.durationHours != null ? String(data.durationHours) : null,
+// //       validityHours: data.validityHours ?? null,
+// //     } as any);
+// //     return this.toSummary(pkg);
+// //   }
+
+// //   async updatePackage(tenantId: string, id: string, data: UpdatePackageDTO) {
+// //     const existing = await packageRepository.findByIdForTenant(tenantId, id);
+// //     if (!existing) throw new NotFoundError("Package not found");
+
+// //     const updates: any = {};
+// //     if (data.name !== undefined) updates.name = data.name;
+// //     if (data.type !== undefined) updates.type = data.type;
+// //     if (data.basePrice !== undefined)
+// //       updates.basePrice = String(data.basePrice);
+// //     if (data.bonusValue !== undefined)
+// //       updates.bonusValue = String(data.bonusValue);
+// //     if (data.guestCount !== undefined) updates.guestCount = data.guestCount;
+// //     if (data.validityDays !== undefined)
+// //       updates.validityDays = data.validityDays;
+// //     if (data.durationHours !== undefined) {
+// //       updates.durationHours =
+// //         data.durationHours != null ? String(data.durationHours) : null;
+// //     }
+// //     if (data.validityHours !== undefined)
+// //       updates.validityHours = data.validityHours;
+// //     if (data.status !== undefined) updates.status = data.status;
+
+// //     const updated = await packageRepository.updateForTenant(
+// //       tenantId,
+// //       id,
+// //       updates,
+// //     );
+// //     return this.toSummary(updated!);
+// //   }
+
+// //   async deactivatePackage(tenantId: string, id: string) {
+// //     const existing = await packageRepository.findByIdForTenant(tenantId, id);
+// //     if (!existing) throw new NotFoundError("Package not found");
+// //     if (existing.status === "inactive")
+// //       throw new BadRequestError("Package is already inactive");
+// //     const updated = await packageRepository.updateForTenant(tenantId, id, {
+// //       status: "inactive",
+// //     } as any);
+// //     return this.toSummary(updated!);
+// //   }
+
+// //   async reactivatePackage(tenantId: string, id: string) {
+// //     const existing = await packageRepository.findByIdForTenant(tenantId, id);
+// //     if (!existing) throw new NotFoundError("Package not found");
+// //     if (existing.status === "active")
+// //       throw new BadRequestError("Package is already active");
+// //     const updated = await packageRepository.updateForTenant(tenantId, id, {
+// //       status: "active",
+// //     } as any);
+// //     return this.toSummary(updated!);
+// //   }
+
+// //   private computeExpiry(pkg: {
+// //     validityHours: number | null;
+// //     validityDays: number | null;
+// //   }): Date | null {
+// //     if (pkg.validityHours)
+// //       return new Date(Date.now() + pkg.validityHours * 60 * 60 * 1000);
+// //     if (pkg.validityDays)
+// //       return new Date(Date.now() + pkg.validityDays * 24 * 60 * 60 * 1000);
+// //     return null;
+// //   }
+
+// //   // CORRECTED - the wallet_transactions insert now matches the REAL
+// //   // schema confirmed directly from card.service.ts's recharge() method
+// //   // (cashierId, not operatorId; plus locationId, amountMain,
+// //   // amountTickets, discountPct, finalAmount, balanceAfterMain,
+// //   // balanceAfterTickets - all required, all missing from the earlier
+// //   // draft of this method).
+// //   async assignPackage(
+// //     creator: { tenantId: string; userId: string },
+// //     data: AssignPackageDTO,
+// //   ) {
+// //     const pkg = await packageRepository.findByIdForTenant(
+// //       creator.tenantId,
+// //       data.packageId,
+// //     );
+// //     if (!pkg) throw new NotFoundError("Package not found");
+// //     if (pkg.status !== "active")
+// //       throw new BadRequestError("This package is not active");
+
+// //     const bonusValue = parseFloat(pkg.bonusValue);
+// //     const durationHours =
+// //       pkg.durationHours != null ? parseFloat(pkg.durationHours) : 0;
+// //     const expiresAt = this.computeExpiry(pkg);
+// //     const sessionExpiresAt =
+// //       durationHours > 0
+// //         ? new Date(Date.now() + durationHours * 60 * 60 * 1000)
+// //         : null;
+
+// //     return sequelize.transaction(async (transaction) => {
+// //       let newBonusBalance: string | null = null;
+// //       let newTimePlayBalance: string | null = null;
+
+// //       if (data.cardId && (bonusValue > 0 || durationHours > 0)) {
+// //         const card = await cardRepository.findByIdForUpdate(
+// //           creator.tenantId,
+// //           data.cardId,
+// //           transaction,
+// //         );
+// //         if (!card) throw new NotFoundError("Card not found");
+// //         if (card.status !== "active")
+// //           throw new BadRequestError(
+// //             `Card is ${card.status}, cannot assign package`,
+// //           );
+
+// //         const cardUpdates: any = {};
+// //         if (bonusValue > 0) {
+// //           newBonusBalance = (
+// //             parseFloat(card.bonusBalance) + bonusValue
+// //           ).toFixed(2);
+// //           cardUpdates.bonusBalance = newBonusBalance;
+// //         }
+// //         if (durationHours > 0) {
+// //           const currentTime = parseFloat((card as any).timePlayBalance ?? "0");
+// //           newTimePlayBalance = (currentTime + durationHours).toFixed(2);
+// //           cardUpdates.timePlayBalance = newTimePlayBalance;
+// //         }
+// //         await card.update(cardUpdates, { transaction });
+
+// //         if (bonusValue > 0) {
+// //           await walletTransactionRepository.createWithinTransaction(
+// //             creator.tenantId,
+// //             {
+// //               cardId: data.cardId,
+// //               locationId: data.locationId,
+// //               cashierId: creator.userId,
+// //               type: "recharge",
+// //               amountMain: "0.00",
+// //               amountBonus: bonusValue.toFixed(2),
+// //               amountTickets: 0,
+// //               discountPct: "0.00",
+// //               finalAmount: "0.00",
+// //               paymentMode: null,
+// //               packageId: pkg.id,
+// //               referenceId: `package-${pkg.id}-${data.customerId}-${Date.now()}`,
+// //               balanceAfterMain: card.mainBalance,
+// //               balanceAfterBonus: newBonusBalance,
+// //               balanceAfterTickets: card.ticketBalance,
+// //             },
+// //             transaction,
+// //           );
+// //         }
+// //       }
+
+// //       const record = await customerPackageRepository.createForTenant(
+// //         creator.tenantId,
+// //         {
+// //           locationId: data.locationId,
+// //           packageId: pkg.id,
+// //           customerId: data.customerId,
+// //           cardId: data.cardId ?? null,
+// //           assignedBy: creator.userId,
+// //           amountPaid: (data.amountPaid ?? parseFloat(pkg.basePrice)).toFixed(2),
+// //           bonusCredited: bonusValue.toFixed(2),
+// //           guestCount: data.guestCount ?? pkg.guestCount,
+// //           durationHours: durationHours > 0 ? durationHours.toFixed(2) : null,
+// //           expiresAt,
+// //           sessionExpiresAt,
+// //         } as any,
+// //         { transaction },
+// //       );
+
+// //       return {
+// //         id: record.id,
+// //         packageId: pkg.id,
+// //         packageName: pkg.name,
+// //         customerId: data.customerId,
+// //         cardId: data.cardId ?? null,
+// //         bonusCredited: bonusValue.toFixed(2),
+// //         newBonusBalance,
+// //         durationHours: record.durationHours,
+// //         newTimePlayBalance,
+// //         guestCount: record.guestCount,
+// //         expiresAt: record.expiresAt,
+// //         sessionExpiresAt: record.sessionExpiresAt,
+// //         status: record.status,
+// //       };
+// //     });
+// //   }
+
+// //   async listCustomerPackages(tenantId: string, customerId: string) {
+// //     const records = await customerPackageRepository.findForCustomer(
+// //       tenantId,
+// //       customerId,
+// //     );
+// //     return records.map((r) => ({
+// //       id: r.id,
+// //       packageId: r.packageId,
+// //       packageName: (r as any).Package?.name,
+// //       packageType: (r as any).Package?.type,
+// //       amountPaid: r.amountPaid,
+// //       bonusCredited: r.bonusCredited,
+// //       durationHours: r.durationHours,
+// //       guestCount: r.guestCount,
+// //       expiresAt: r.expiresAt,
+// //       sessionExpiresAt: r.sessionExpiresAt,
+// //       status: r.status,
+// //       createdAt: r.createdAt,
+// //     }));
+// //   }
+
+// //   private toSummary(pkg: any) {
+// //     return {
+// //       id: pkg.id,
+// //       name: pkg.name,
+// //       type: pkg.type,
+// //       basePrice: pkg.basePrice,
+// //       bonusValue: pkg.bonusValue,
+// //       guestCount: pkg.guestCount,
+// //       validityDays: pkg.validityDays,
+// //       durationHours: pkg.durationHours,
+// //       validityHours: pkg.validityHours,
+// //       status: pkg.status,
+// //     };
+// //   }
+// // }
+
+// // export default new PackageService();
+
 // import packageRepository from "../repositories/package.repository";
-// import { CreatePackageDTO } from "../dto/package.dto";
-// import { NotFoundError } from "../utils/errors/app.error";
+// import customerPackageRepository from "../repositories/customerPackage.repository";
+// import cardRepository from "../repositories/card.repository";
+// import walletTransactionRepository from "../repositories/wallettrnasaction.repository";
+// import { LocationRepository } from "../repositories/location.repository";
+// import sequelize from "../db/models/sequelize";
+// import {
+//   CreatePackageDTO,
+//   UpdatePackageDTO,
+//   AssignPackageDTO,
+// } from "../dto/package.dto";
+// import { BadRequestError, ForbiddenError, NotFoundError } from "../utils/errors/app.error";
+// import Package from "../db/models/package";
+
+// interface CreatorContext {
+//   tenantId: string;
+//   userId: string;
+//   role: string;
+//   locationIds: string[];
+// }
+
+// const locationRepository = new LocationRepository();
 
 // class PackageService {
-//   async listActivePackages(tenantId: string) {
-//     const packages = await packageRepository.findActiveForTenant(tenantId);
-//     return packages.map((p) => this.toSummary(p));
-//   }
+//   // Same rule as Inventory/Expenses/Customers - a Store Manager can only
+//   // create packages for their own branch, tenant_super_admin isn't
+//   // restricted to any one.
+//   async createPackage(creator: CreatorContext, data: CreatePackageDTO) {
+//     if (
+//       creator.role !== "tenant_super_admin" &&
+//       !creator.locationIds.includes(data.locationId)
+//     ) {
+//       throw new ForbiddenError("You can only create packages for your own branch");
+//     }
 
-//   async getPackageById(tenantId: string, id: string) {
-//     const pkg = await packageRepository.findByIdForTenant(tenantId, id);
-//     if (!pkg) throw new NotFoundError("Package not found");
-//     return this.toSummary(pkg);
-//   }
+//     const location = await locationRepository.findByIdForTenant(creator.tenantId, data.locationId);
+//     if (!location) {
+//       throw new BadRequestError(`Location ${data.locationId} not found for this tenant`);
+//     }
 
-//   async createPackage(tenantId: string, data: CreatePackageDTO) {
-//     const pkg = await packageRepository.createForTenant(tenantId, {
+//     const pkg = await packageRepository.createForTenant(creator.tenantId, {
+//       locationId: data.locationId,
 //       name: data.name,
 //       type: data.type,
 //       basePrice: String(data.basePrice),
 //       bonusValue: String(data.bonusValue ?? 0),
 //       guestCount: data.guestCount ?? null,
 //       validityDays: data.validityDays ?? null,
+//       durationHours: data.durationHours != null ? String(data.durationHours) : null,
+//       validityHours: data.validityHours ?? null,
+//       createdBy: creator.userId,
 //     } as any);
+
 //     return this.toSummary(pkg);
+//   }
+
+//   // tenant_super_admin sees every branch's packages (optionally narrowed
+//   // to one via locationId), location_admin/cashier see only their own -
+//   // identical visibility rule to Inventory, Expenses, Staff.
+//   async listPackages(
+//     creator: CreatorContext,
+//     opts: { activeOnly: boolean; locationId?: string },
+//   ) {
+//     const where: any = {};
+//     if (opts.activeOnly) where.status = "active";
+
+//     if (creator.role === "tenant_super_admin") {
+//       if (opts.locationId) where.locationId = opts.locationId;
+//       // else: no locationId filter - sees every branch combined
+//     } else {
+//       where.locationId = creator.locationIds;
+//     }
+
+//     const packages = await packageRepository.findAllForTenantWithCreator(creator.tenantId, {
+//       where,
+//       order: [["name", "ASC"]],
+//     });
+//     return packages.map((p) => this.toSummary(p));
+//   }
+
+//   async getPackageById(creator: CreatorContext, id: string) {
+//     const pkg = await this.findAccessible(creator, id);
+//     return this.toSummary(pkg);
+//   }
+
+//   async updatePackage(creator: CreatorContext, id: string, data: UpdatePackageDTO) {
+//     await this.findAccessible(creator, id);
+
+//     const updates: any = {};
+//     if (data.name !== undefined) updates.name = data.name;
+//     if (data.type !== undefined) updates.type = data.type;
+//     if (data.basePrice !== undefined) updates.basePrice = String(data.basePrice);
+//     if (data.bonusValue !== undefined) updates.bonusValue = String(data.bonusValue);
+//     if (data.guestCount !== undefined) updates.guestCount = data.guestCount;
+//     if (data.validityDays !== undefined) updates.validityDays = data.validityDays;
+//     if (data.durationHours !== undefined) {
+//       updates.durationHours = data.durationHours != null ? String(data.durationHours) : null;
+//     }
+//     if (data.validityHours !== undefined) updates.validityHours = data.validityHours;
+//     if (data.status !== undefined) updates.status = data.status;
+
+//     const updated = await packageRepository.updateForTenant(creator.tenantId, id, updates);
+//     return this.toSummary(updated!);
+//   }
+
+//   async deactivatePackage(creator: CreatorContext, id: string) {
+//     const existing = await this.findAccessible(creator, id);
+//     if (existing.status === "inactive") throw new BadRequestError("Package is already inactive");
+//     const updated = await packageRepository.updateForTenant(creator.tenantId, id, { status: "inactive" } as any);
+//     return this.toSummary(updated!);
+//   }
+
+//   async reactivatePackage(creator: CreatorContext, id: string) {
+//     const existing = await this.findAccessible(creator, id);
+//     if (existing.status === "active") throw new BadRequestError("Package is already active");
+//     const updated = await packageRepository.updateForTenant(creator.tenantId, id, { status: "active" } as any);
+//     return this.toSummary(updated!);
+//   }
+
+//   // Reused by get/update/deactivate/reactivate so all four enforce the
+//   // exact same branch boundary, matching Inventory's findAccessible.
+//   private async findAccessible(creator: CreatorContext, packageId: string): Promise<Package> {
+//     const pkg = await packageRepository.findByIdForTenant(creator.tenantId, packageId);
+//     if (!pkg) throw new NotFoundError("Package not found");
+//     if (
+//       creator.role !== "tenant_super_admin" &&
+//       !creator.locationIds.includes(pkg.locationId)
+//     ) {
+//       throw new ForbiddenError("You don't have access to this branch's packages");
+//     }
+//     return pkg;
+//   }
+
+//   private computeExpiry(pkg: { validityHours: number | null; validityDays: number | null }): Date | null {
+//     if (pkg.validityHours) return new Date(Date.now() + pkg.validityHours * 60 * 60 * 1000);
+//     if (pkg.validityDays) return new Date(Date.now() + pkg.validityDays * 24 * 60 * 60 * 1000);
+//     return null;
+//   }
+
+//   async assignPackage(creator: CreatorContext, data: AssignPackageDTO) {
+//     const pkg = await packageRepository.findByIdForTenant(creator.tenantId, data.packageId);
+//     if (!pkg) throw new NotFoundError("Package not found");
+//     if (pkg.status !== "active") throw new BadRequestError("This package is not active");
+
+//     // NEW - a package now belongs to one specific branch, so it can only
+//     // be redeemed there, not at a different center that happens to also
+//     // be part of the same tenant.
+//     if (pkg.locationId !== data.locationId) {
+//       throw new BadRequestError("This package belongs to a different branch and can't be assigned here");
+//     }
+//     if (
+//       creator.role !== "tenant_super_admin" &&
+//       !creator.locationIds.includes(data.locationId)
+//     ) {
+//       throw new ForbiddenError("You can only assign packages at your own branch");
+//     }
+
+//     const bonusValue = parseFloat(pkg.bonusValue);
+//     const durationHours = pkg.durationHours != null ? parseFloat(pkg.durationHours) : 0;
+//     const expiresAt = this.computeExpiry(pkg);
+//     const sessionExpiresAt = durationHours > 0 ? new Date(Date.now() + durationHours * 60 * 60 * 1000) : null;
+
+//     return sequelize.transaction(async (transaction) => {
+//       let newBonusBalance: string | null = null;
+//       let newTimePlayBalance: string | null = null;
+
+//       if (data.cardId && (bonusValue > 0 || durationHours > 0)) {
+//         const card = await cardRepository.findByIdForUpdate(creator.tenantId, data.cardId, transaction);
+//         if (!card) throw new NotFoundError("Card not found");
+//         if (card.status !== "active") throw new BadRequestError(`Card is ${card.status}, cannot assign package`);
+
+//         const cardUpdates: any = {};
+//         if (bonusValue > 0) {
+//           newBonusBalance = (parseFloat(card.bonusBalance) + bonusValue).toFixed(2);
+//           cardUpdates.bonusBalance = newBonusBalance;
+//         }
+//         if (durationHours > 0) {
+//           const currentTime = parseFloat((card as any).timePlayBalance ?? "0");
+//           newTimePlayBalance = (currentTime + durationHours).toFixed(2);
+//           cardUpdates.timePlayBalance = newTimePlayBalance;
+//         }
+//         await card.update(cardUpdates, { transaction });
+
+//         if (bonusValue > 0) {
+//           await walletTransactionRepository.createWithinTransaction(
+//             creator.tenantId,
+//             {
+//               cardId: data.cardId,
+//               locationId: data.locationId,
+//               cashierId: creator.userId,
+//               type: "recharge",
+//               amountMain: "0.00",
+//               amountBonus: bonusValue.toFixed(2),
+//               amountTickets: 0,
+//               discountPct: "0.00",
+//               finalAmount: "0.00",
+//               paymentMode: null,
+//               packageId: pkg.id,
+//               referenceId: `package-${pkg.id}-${data.customerId}-${Date.now()}`,
+//               balanceAfterMain: card.mainBalance,
+//               balanceAfterBonus: newBonusBalance,
+//               balanceAfterTickets: card.ticketBalance,
+//             },
+//             transaction,
+//           );
+//         }
+//       }
+
+//       const record = await customerPackageRepository.createForTenant(
+//         creator.tenantId,
+//         {
+//           locationId: data.locationId,
+//           packageId: pkg.id,
+//           customerId: data.customerId,
+//           cardId: data.cardId ?? null,
+//           assignedBy: creator.userId,
+//           amountPaid: (data.amountPaid ?? parseFloat(pkg.basePrice)).toFixed(2),
+//           bonusCredited: bonusValue.toFixed(2),
+//           guestCount: data.guestCount ?? pkg.guestCount,
+//           durationHours: durationHours > 0 ? durationHours.toFixed(2) : null,
+//           expiresAt,
+//           sessionExpiresAt,
+//         } as any,
+//         { transaction },
+//       );
+
+//       return {
+//         id: record.id,
+//         packageId: pkg.id,
+//         packageName: pkg.name,
+//         customerId: data.customerId,
+//         cardId: data.cardId ?? null,
+//         bonusCredited: bonusValue.toFixed(2),
+//         newBonusBalance,
+//         durationHours: record.durationHours,
+//         newTimePlayBalance,
+//         guestCount: record.guestCount,
+//         expiresAt: record.expiresAt,
+//         sessionExpiresAt: record.sessionExpiresAt,
+//         status: record.status,
+//       };
+//     });
+//   }
+
+//   async listCustomerPackages(tenantId: string, customerId: string) {
+//     const records = await customerPackageRepository.findForCustomer(tenantId, customerId);
+//     return records.map((r) => ({
+//       id: r.id,
+//       packageId: r.packageId,
+//       packageName: (r as any).Package?.name,
+//       packageType: (r as any).Package?.type,
+//       amountPaid: r.amountPaid,
+//       bonusCredited: r.bonusCredited,
+//       durationHours: r.durationHours,
+//       guestCount: r.guestCount,
+//       expiresAt: r.expiresAt,
+//       sessionExpiresAt: r.sessionExpiresAt,
+//       status: r.status,
+//       createdAt: r.createdAt,
+//     }));
 //   }
 
 //   private toSummary(pkg: any) {
 //     return {
 //       id: pkg.id,
+//       locationId: pkg.locationId,
 //       name: pkg.name,
 //       type: pkg.type,
 //       basePrice: pkg.basePrice,
 //       bonusValue: pkg.bonusValue,
 //       guestCount: pkg.guestCount,
 //       validityDays: pkg.validityDays,
+//       durationHours: pkg.durationHours,
+//       validityHours: pkg.validityHours,
 //       status: pkg.status,
+//       createdBy: pkg.createdBy,
+//       creatorName: pkg.creator?.name ?? null, // only populated where eager-loaded (listPackages)
 //     };
 //   }
 // }
 
 // export default new PackageService();
-
 import packageRepository from "../repositories/package.repository";
 import customerPackageRepository from "../repositories/customerPackage.repository";
 import cardRepository from "../repositories/card.repository";
 import walletTransactionRepository from "../repositories/wallettrnasaction.repository";
+import { LocationRepository } from "../repositories/location.repository";
 import sequelize from "../db/models/sequelize";
 import {
   CreatePackageDTO,
   UpdatePackageDTO,
   AssignPackageDTO,
 } from "../dto/package.dto";
-import { BadRequestError, NotFoundError } from "../utils/errors/app.error";
+import {
+  BadRequestError,
+  ForbiddenError,
+  NotFoundError,
+} from "../utils/errors/app.error";
+import Package from "../db/models/package";
 
 interface CreatorContext {
   tenantId: string;
   userId: string;
+  role: string;
+  locationIds: string[];
 }
 
+const locationRepository = new LocationRepository();
+
 class PackageService {
-  async listActivePackages(tenantId: string) {
-    const packages = await packageRepository.findActiveForTenant(tenantId);
-    return packages.map((p) => this.toSummary(p));
-  }
+  // Same rule as Inventory/Expenses/Customers - a Store Manager can only
+  // create packages for their own branch, tenant_super_admin isn't
+  // restricted to any one.
+  async createPackage(creator: CreatorContext, data: CreatePackageDTO) {
+    if (
+      creator.role !== "tenant_super_admin" &&
+      !creator.locationIds.includes(data.locationId)
+    ) {
+      throw new ForbiddenError(
+        "You can only create packages for your own branch",
+      );
+    }
 
-  async listAllPackages(tenantId: string) {
-    const packages = await packageRepository.findAllIncludingInactive(tenantId);
-    return packages.map((p) => this.toSummary(p));
-  }
+    const location = await locationRepository.findByIdForTenant(
+      creator.tenantId,
+      data.locationId,
+    );
+    if (!location) {
+      throw new BadRequestError(
+        `Location ${data.locationId} not found for this tenant`,
+      );
+    }
 
-  async getPackageById(tenantId: string, id: string) {
-    const pkg = await packageRepository.findByIdForTenant(tenantId, id);
-    if (!pkg) throw new NotFoundError("Package not found");
-    return this.toSummary(pkg);
-  }
-
-  async createPackage(tenantId: string, data: CreatePackageDTO) {
-    const pkg = await packageRepository.createForTenant(tenantId, {
+    const pkg = await packageRepository.createForTenant(creator.tenantId, {
+      locationId: data.locationId,
       name: data.name,
       type: data.type,
       basePrice: String(data.basePrice),
@@ -87,13 +655,50 @@ class PackageService {
       durationHours:
         data.durationHours != null ? String(data.durationHours) : null,
       validityHours: data.validityHours ?? null,
+      createdBy: creator.userId,
     } as any);
+
     return this.toSummary(pkg);
   }
 
-  async updatePackage(tenantId: string, id: string, data: UpdatePackageDTO) {
-    const existing = await packageRepository.findByIdForTenant(tenantId, id);
-    if (!existing) throw new NotFoundError("Package not found");
+  // tenant_super_admin sees every branch's packages (optionally narrowed
+  // to one via locationId), location_admin/cashier see only their own -
+  // identical visibility rule to Inventory, Expenses, Staff.
+  async listPackages(
+    creator: CreatorContext,
+    opts: { activeOnly: boolean; locationId?: string },
+  ) {
+    const where: any = {};
+    if (opts.activeOnly) where.status = "active";
+
+    if (creator.role === "tenant_super_admin") {
+      if (opts.locationId) where.locationId = opts.locationId;
+      // else: no locationId filter - sees every branch combined
+    } else {
+      where.locationId = creator.locationIds;
+    }
+
+    const packages = await packageRepository.findAllForTenantWithCreator(
+      creator.tenantId,
+      {
+        where,
+        order: [["name", "ASC"]],
+      },
+    );
+    return packages.map((p) => this.toSummary(p));
+  }
+
+  async getPackageById(creator: CreatorContext, id: string) {
+    const pkg = await this.findAccessible(creator, id);
+    return this.toSummary(pkg);
+  }
+
+  async updatePackage(
+    creator: CreatorContext,
+    id: string,
+    data: UpdatePackageDTO,
+  ) {
+    await this.findAccessible(creator, id);
 
     const updates: any = {};
     if (data.name !== undefined) updates.name = data.name;
@@ -114,33 +719,57 @@ class PackageService {
     if (data.status !== undefined) updates.status = data.status;
 
     const updated = await packageRepository.updateForTenant(
-      tenantId,
+      creator.tenantId,
       id,
       updates,
     );
     return this.toSummary(updated!);
   }
 
-  async deactivatePackage(tenantId: string, id: string) {
-    const existing = await packageRepository.findByIdForTenant(tenantId, id);
-    if (!existing) throw new NotFoundError("Package not found");
+  async deactivatePackage(creator: CreatorContext, id: string) {
+    const existing = await this.findAccessible(creator, id);
     if (existing.status === "inactive")
       throw new BadRequestError("Package is already inactive");
-    const updated = await packageRepository.updateForTenant(tenantId, id, {
-      status: "inactive",
-    } as any);
+    const updated = await packageRepository.updateForTenant(
+      creator.tenantId,
+      id,
+      { status: "inactive" } as any,
+    );
     return this.toSummary(updated!);
   }
 
-  async reactivatePackage(tenantId: string, id: string) {
-    const existing = await packageRepository.findByIdForTenant(tenantId, id);
-    if (!existing) throw new NotFoundError("Package not found");
+  async reactivatePackage(creator: CreatorContext, id: string) {
+    const existing = await this.findAccessible(creator, id);
     if (existing.status === "active")
       throw new BadRequestError("Package is already active");
-    const updated = await packageRepository.updateForTenant(tenantId, id, {
-      status: "active",
-    } as any);
+    const updated = await packageRepository.updateForTenant(
+      creator.tenantId,
+      id,
+      { status: "active" } as any,
+    );
     return this.toSummary(updated!);
+  }
+
+  // Reused by get/update/deactivate/reactivate so all four enforce the
+  // exact same branch boundary, matching Inventory's findAccessible.
+  private async findAccessible(
+    creator: CreatorContext,
+    packageId: string,
+  ): Promise<Package> {
+    const pkg = await packageRepository.findByIdForTenant(
+      creator.tenantId,
+      packageId,
+    );
+    if (!pkg) throw new NotFoundError("Package not found");
+    if (
+      creator.role !== "tenant_super_admin" &&
+      !creator.locationIds.includes(pkg.locationId)
+    ) {
+      throw new ForbiddenError(
+        "You don't have access to this branch's packages",
+      );
+    }
+    return pkg;
   }
 
   private computeExpiry(pkg: {
@@ -154,16 +783,7 @@ class PackageService {
     return null;
   }
 
-  // CORRECTED - the wallet_transactions insert now matches the REAL
-  // schema confirmed directly from card.service.ts's recharge() method
-  // (cashierId, not operatorId; plus locationId, amountMain,
-  // amountTickets, discountPct, finalAmount, balanceAfterMain,
-  // balanceAfterTickets - all required, all missing from the earlier
-  // draft of this method).
-  async assignPackage(
-    creator: { tenantId: string; userId: string },
-    data: AssignPackageDTO,
-  ) {
+  async assignPackage(creator: CreatorContext, data: AssignPackageDTO) {
     const pkg = await packageRepository.findByIdForTenant(
       creator.tenantId,
       data.packageId,
@@ -171,6 +791,23 @@ class PackageService {
     if (!pkg) throw new NotFoundError("Package not found");
     if (pkg.status !== "active")
       throw new BadRequestError("This package is not active");
+
+    // NEW - a package now belongs to one specific branch, so it can only
+    // be redeemed there, not at a different center that happens to also
+    // be part of the same tenant.
+    if (pkg.locationId !== data.locationId) {
+      throw new BadRequestError(
+        "This package belongs to a different branch and can't be assigned here",
+      );
+    }
+    if (
+      creator.role !== "tenant_super_admin" &&
+      !creator.locationIds.includes(data.locationId)
+    ) {
+      throw new ForbiddenError(
+        "You can only assign packages at your own branch",
+      );
+    }
 
     const bonusValue = parseFloat(pkg.bonusValue);
     const durationHours =
@@ -296,6 +933,7 @@ class PackageService {
   private toSummary(pkg: any) {
     return {
       id: pkg.id,
+      locationId: pkg.locationId,
       name: pkg.name,
       type: pkg.type,
       basePrice: pkg.basePrice,
@@ -305,6 +943,8 @@ class PackageService {
       durationHours: pkg.durationHours,
       validityHours: pkg.validityHours,
       status: pkg.status,
+      createdBy: pkg.createdBy,
+      creatorName: pkg.creator?.name ?? null, // only populated where eager-loaded (listPackages)
     };
   }
 }
