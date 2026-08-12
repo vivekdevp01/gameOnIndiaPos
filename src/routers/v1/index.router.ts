@@ -21,6 +21,7 @@ v1Router.use("/tenants", tenantRouter);
 v1Router.use("/locations", locationRouter);
 v1Router.use("/auth", authRouter);
 v1Router.use("/users", userRouter);
+v1Router.use("/packages", packageRouter);
 v1Router.use("/customers", customerRouter);
 v1Router.use("/cards", cardRouter);
 v1Router.use("/devices", deviceRouter);
@@ -30,6 +31,5 @@ v1Router.use("/inventory", inventoryRouter);
 v1Router.use("/prizes", prizeRouter);
 v1Router.use("/redemptions", redemptionRouter);
 v1Router.use("/reader-gateway", readerGatewayRouter);
-v1Router.use("/packages", packageRouter);
 
 export default v1Router;
