@@ -220,9 +220,11 @@ import {
   saveTicketHandler,
 } from "../../controllers/readerGateway.controller";
 import { verifyDeviceSign } from "../../middlewares/verifyDeviceSign.middleware";
+import { noTransform } from "../../middlewares/noTransform.middleware";
 
 const readerGatewayRouter = express.Router();
 
+readerGatewayRouter.use(noTransform);
 /**
  * @openapi
  * /reader-gateway:

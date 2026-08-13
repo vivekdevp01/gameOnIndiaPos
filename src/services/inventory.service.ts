@@ -188,7 +188,17 @@ class InventoryService {
 
   async deleteItem(creator: CreatorContext, itemId: string) {
     await this.findAccessible(creator, itemId);
-    await inventoryItemRepository.deleteForTenant(creator.tenantId, itemId);
+
+    try {
+      await inventoryItemRepository.deleteForTenant(creator.tenantId, itemId);
+    } catch (err: any) {
+      if (err?.name === "SequelizeForeignKeyConstraintError") {
+        throw new BadRequestError(
+          "This item has stock movement history - it can't be deleted. Adjust its stock to 0 instead, or archive it, to keep that history intact.",
+        );
+      }
+      throw err;
+    }
   }
 
   async adjustStock(

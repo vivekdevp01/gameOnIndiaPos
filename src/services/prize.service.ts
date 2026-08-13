@@ -1,7 +1,11 @@
 import prizeRepository from "../repositories/prize.repository";
 import { LocationRepository } from "../repositories/location.repository";
 import { CreatePrizeDTO, ReceiveStockDTO } from "../dto/prize.dto";
-import { BadRequestError, ForbiddenError, NotFoundError } from "../utils/errors/app.error";
+import {
+  BadRequestError,
+  ForbiddenError,
+  NotFoundError,
+} from "../utils/errors/app.error";
 import { Transaction } from "sequelize";
 import sequelize from "../db/models/sequelize";
 import Prize from "../db/models/prize";
@@ -18,12 +22,20 @@ const locationRepository = new LocationRepository();
 
 class PrizeService {
   async createPrize(creator: CreatorContext, data: CreatePrizeDTO) {
-    if (creator.role !== "tenant_super_admin" && !creator.locationIds.includes(data.locationId)) {
+    if (
+      creator.role !== "tenant_super_admin" &&
+      !creator.locationIds.includes(data.locationId)
+    ) {
       throw new ForbiddenError("You can only add prizes for your own branch");
     }
-    const location = await locationRepository.findByIdForTenant(creator.tenantId, data.locationId);
+    const location = await locationRepository.findByIdForTenant(
+      creator.tenantId,
+      data.locationId,
+    );
     if (!location) {
-      throw new BadRequestError(`Location ${data.locationId} not found for this tenant`);
+      throw new BadRequestError(
+        `Location ${data.locationId} not found for this tenant`,
+      );
     }
 
     // If this prize is linked to a real Inventory item, that item must
@@ -32,10 +44,16 @@ class PrizeService {
     // there deplete inventory it has no real access to.
     if (data.inventory_item_id) {
       const item = await InventoryItem.findOne({
-        where: { id: data.inventory_item_id, tenantId: creator.tenantId, locationId: data.locationId },
+        where: {
+          id: data.inventory_item_id,
+          tenantId: creator.tenantId,
+          locationId: data.locationId,
+        },
       });
       if (!item) {
-        throw new BadRequestError("inventory_item_id must reference an item at the same branch");
+        throw new BadRequestError(
+          "inventory_item_id must reference an item at the same branch",
+        );
       }
     }
 
@@ -53,15 +71,30 @@ class PrizeService {
   }
 
   async listPrizes(creator: CreatorContext) {
-    const where = creator.role === "tenant_super_admin" ? {} : { locationId: creator.locationIds };
-    const prizes = await prizeRepository.findAllForTenant(creator.tenantId, { where: where as any, order: [["name", "ASC"]] });
+    const where =
+      creator.role === "tenant_super_admin"
+        ? {}
+        : { locationId: creator.locationIds };
+    const prizes = await prizeRepository.findAllForTenant(creator.tenantId, {
+      where: where as any,
+      order: [["name", "ASC"]],
+    });
     return prizes.map((p) => this.toSummary(p));
   }
 
-  private async findAccessible(creator: CreatorContext, prizeId: string): Promise<Prize> {
-    const prize = await prizeRepository.findByIdForTenant(creator.tenantId, prizeId);
+  private async findAccessible(
+    creator: CreatorContext,
+    prizeId: string,
+  ): Promise<Prize> {
+    const prize = await prizeRepository.findByIdForTenant(
+      creator.tenantId,
+      prizeId,
+    );
     if (!prize) throw new NotFoundError("Prize not found");
-    if (creator.role !== "tenant_super_admin" && !creator.locationIds.includes(prize.locationId)) {
+    if (
+      creator.role !== "tenant_super_admin" &&
+      !creator.locationIds.includes(prize.locationId)
+    ) {
       throw new ForbiddenError("You don't have access to this branch's prizes");
     }
     return prize;
@@ -74,7 +107,11 @@ class PrizeService {
   // be earmarked entirely for redemption, not for sale). Only the
   // DEPLETION side (a redemption happening) is kept in sync - see
   // redemptionService.
-  async receiveStock(creator: CreatorContext, prizeId: string, data: ReceiveStockDTO) {
+  async receiveStock(
+    creator: CreatorContext,
+    prizeId: string,
+    data: ReceiveStockDTO,
+  ) {
     await this.findAccessible(creator, prizeId);
 
     return sequelize.transaction(async (transaction: Transaction) => {
@@ -92,7 +129,17 @@ class PrizeService {
 
   async deletePrize(creator: CreatorContext, prizeId: string) {
     await this.findAccessible(creator, prizeId);
-    await prizeRepository.deleteForTenant(creator.tenantId, prizeId);
+
+    try {
+      await prizeRepository.deleteForTenant(creator.tenantId, prizeId);
+    } catch (err: any) {
+      if (err?.name === "SequelizeForeignKeyConstraintError") {
+        throw new BadRequestError(
+          "This prize has already been redeemed by customers - set its stock to 0 instead of deleting, to keep that redemption history intact.",
+        );
+      }
+      throw err;
+    }
   }
 
   private toSummary(prize: Prize) {
