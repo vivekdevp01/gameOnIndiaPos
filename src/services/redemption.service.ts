@@ -29,6 +29,31 @@ class RedemptionService {
   // ticket balance from cards.ticket_balance - renamed from the
   // original "points" column once the arcade-ticket vs. loyalty-points
   // distinction was confirmed.
+  // async tapLookup(tenantId: string, data: TapLookupDTO) {
+  //   const card = await cardRepository.findByRfidForTenant(
+  //     tenantId,
+  //     data.card_uid,
+  //   );
+  //   if (!card) {
+  //     throw new NotFoundError("No card registered for this ID");
+  //   }
+  //   if (card.status !== "active") {
+  //     throw new BadRequestError(`Card is ${card.status}, cannot redeem`);
+  //   }
+  //   const customer = await customerRepository.findByIdForTenant(
+  //     tenantId,
+  //     card.customerId,
+  //   );
+  //   if (!customer) {
+  //     throw new NotFoundError("Customer not found");
+  //   }
+  //   return {
+  //     id: customer.id,
+  //     name: customer.name,
+  //     tickets: card.ticketBalance,
+  //   };
+  // }
+
   async tapLookup(tenantId: string, data: TapLookupDTO) {
     const card = await cardRepository.findByRfidForTenant(
       tenantId,
@@ -37,7 +62,7 @@ class RedemptionService {
     if (!card) {
       throw new NotFoundError("No card registered for this ID");
     }
-    if (card.status !== "active") {
+    if (card.status !== "active" || !card.customerId) {
       throw new BadRequestError(`Card is ${card.status}, cannot redeem`);
     }
     const customer = await customerRepository.findByIdForTenant(
@@ -53,7 +78,6 @@ class RedemptionService {
       tickets: card.ticketBalance,
     };
   }
-
   // The actual transaction - locks the customer's card AND every prize
   // in the cart (plus any LINKED inventory item), in a consistent order
   // to avoid deadlocking against a second redemption happening at the

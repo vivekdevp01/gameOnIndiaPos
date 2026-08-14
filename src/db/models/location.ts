@@ -18,6 +18,15 @@ class Location extends Model<
   declare city: string;
   declare address: string | null;
   declare status: CreationOptional<"active" | "inactive">;
+  // NEW - branch-specific receipt settings
+  declare phone: string | null;
+  declare gstin: string | null;
+  declare receiptFooterText: string | null;
+  declare receiptTermsText: string | null;
+  declare branchCode: string | null;
+  declare lastReceiptNumber: CreationOptional<number>;
+
+  declare paperWidthMm: CreationOptional<number>;
   declare createdAt: CreationOptional<Date>;
   declare updatedAt: CreationOptional<Date>;
   declare deletedAt: CreationOptional<Date | null>;
@@ -55,6 +64,36 @@ Location.init(
       allowNull: false,
       defaultValue: "active",
     },
+    phone: {
+      type: DataTypes.STRING(20),
+      allowNull: true,
+    },
+    gstin: {
+      type: DataTypes.STRING(20),
+      allowNull: true,
+    },
+    receiptFooterText: {
+      type: DataTypes.STRING(200),
+      allowNull: true,
+    },
+    receiptTermsText: {
+      type: DataTypes.STRING(300),
+      allowNull: true,
+    },
+    branchCode: {
+      type: DataTypes.STRING(10),
+      allowNull: true,
+    },
+    lastReceiptNumber: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 0,
+    },
+    paperWidthMm: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 80,
+    },
     createdAt: {
       type: DataTypes.DATE,
       defaultValue: DataTypes.NOW,
@@ -71,13 +110,11 @@ Location.init(
   {
     tableName: "locations",
     sequelize,
-    underscored: true, // tenantId -> tenant_id, createdAt -> created_at
+    underscored: true,
     timestamps: true,
   },
 );
 
-// Associations - keep them here, right after both models exist, so every
-// import of Location automatically wires the relationship.
 Tenant.hasMany(Location, { foreignKey: "tenantId", onDelete: "RESTRICT" });
 Location.belongsTo(Tenant, { foreignKey: "tenantId", onDelete: "RESTRICT" });
 

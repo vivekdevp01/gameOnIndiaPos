@@ -14,11 +14,16 @@ import prizeRouter from "./prize.router";
 import redemptionRouter from "./redemption.router";
 import readerGatewayRouter from "./readerGateway.router";
 import packageRouter from "./package.router";
+import reportRouter from "./report.router";
+import tenantSettingsRouter from "./tenantSettings.router";
+import locationReceiptSettingsRouter from "./locationReceiptSettings.router";
 const v1Router = express.Router();
 
 v1Router.use("/ping", pingRouter);
+v1Router.use("/tenant-settings", tenantSettingsRouter);
 v1Router.use("/tenants", tenantRouter);
 v1Router.use("/locations", locationRouter);
+v1Router.use("/locations", locationReceiptSettingsRouter);
 v1Router.use("/auth", authRouter);
 v1Router.use("/users", userRouter);
 v1Router.use("/packages", packageRouter);
@@ -31,5 +36,6 @@ v1Router.use("/inventory", inventoryRouter);
 v1Router.use("/prizes", prizeRouter);
 v1Router.use("/redemptions", redemptionRouter);
 v1Router.use("/reader-gateway", readerGatewayRouter);
+v1Router.use("/reports", reportRouter);
 
 export default v1Router;

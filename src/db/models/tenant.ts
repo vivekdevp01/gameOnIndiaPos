@@ -4,8 +4,8 @@ import {
   InferAttributes,
   InferCreationAttributes,
   Model,
-} from 'sequelize';
-import sequelize from './sequelize';
+} from "sequelize";
+import sequelize from "./sequelize";
 
 class Tenant extends Model<
   InferAttributes<Tenant>,
@@ -14,10 +14,19 @@ class Tenant extends Model<
   declare id: CreationOptional<string>;
   declare name: string;
   declare slug: string;
-  declare plan: CreationOptional<'trial' | 'basic' | 'pro' | 'enterprise'>;
-  declare status: CreationOptional<'active' | 'suspended' | 'cancelled'>;
+  declare plan: CreationOptional<"trial" | "basic" | "pro" | "enterprise">;
+  declare status: CreationOptional<"active" | "suspended" | "cancelled">;
   declare billingEmail: string | null;
   declare timezone: CreationOptional<string>;
+  declare cardReissueFee: CreationOptional<string>;
+  declare gstin: string | null;
+  declare gstRate: CreationOptional<string>;
+  declare logoUrl: string | null;
+  declare supportPhone: string | null;
+  declare supportEmail: string | null;
+  // NEW - Branding
+  declare tagline: string | null;
+  declare primaryColor: CreationOptional<string>;
   declare createdAt: CreationOptional<Date>;
   declare updatedAt: CreationOptional<Date>;
   declare deletedAt: CreationOptional<Date | null>;
@@ -40,14 +49,14 @@ Tenant.init(
       unique: true,
     },
     plan: {
-      type: DataTypes.ENUM('trial', 'basic', 'pro', 'enterprise'),
+      type: DataTypes.ENUM("trial", "basic", "pro", "enterprise"),
       allowNull: false,
-      defaultValue: 'trial',
+      defaultValue: "trial",
     },
     status: {
-      type: DataTypes.ENUM('active', 'suspended', 'cancelled'),
+      type: DataTypes.ENUM("active", "suspended", "cancelled"),
       allowNull: false,
-      defaultValue: 'active',
+      defaultValue: "active",
     },
     billingEmail: {
       type: DataTypes.STRING(150),
@@ -56,7 +65,42 @@ Tenant.init(
     timezone: {
       type: DataTypes.STRING(50),
       allowNull: false,
-      defaultValue: 'Asia/Kolkata',
+      defaultValue: "Asia/Kolkata",
+    },
+    cardReissueFee: {
+      type: DataTypes.DECIMAL(10, 2),
+      allowNull: false,
+      defaultValue: 50.0,
+    },
+    gstin: {
+      type: DataTypes.STRING(20),
+      allowNull: true,
+    },
+    gstRate: {
+      type: DataTypes.DECIMAL(5, 2),
+      allowNull: false,
+      defaultValue: 18.0,
+    },
+    logoUrl: {
+      type: DataTypes.STRING(500),
+      allowNull: true,
+    },
+    supportPhone: {
+      type: DataTypes.STRING(20),
+      allowNull: true,
+    },
+    supportEmail: {
+      type: DataTypes.STRING(150),
+      allowNull: true,
+    },
+    tagline: {
+      type: DataTypes.STRING(200),
+      allowNull: true,
+    },
+    primaryColor: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: "#3E63FF",
     },
     createdAt: {
       type: DataTypes.DATE,
@@ -72,11 +116,11 @@ Tenant.init(
     },
   },
   {
-    tableName: 'tenants',
+    tableName: "tenants",
     sequelize,
-    underscored: true, // billingEmail -> billing_email, createdAt -> created_at
+    underscored: true,
     timestamps: true,
-  }
+  },
 );
 
 export default Tenant;

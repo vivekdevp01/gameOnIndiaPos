@@ -14,6 +14,7 @@ import logger from "./config/logger.config";
 import { attachCorrelationIdMiddleware } from "./middlewares/correlation.middleware";
 // import { getMqttClient } from "./devices/mqtt.client";
 import { swaggerSpec } from "./config/swagger.config";
+// import readerGatewayRouter from "./routers/v1/readerGateway.router";
 const app = express();
 
 app.use(
@@ -33,6 +34,7 @@ app.use(attachCorrelationIdMiddleware);
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.use("/api/v1", v1Router);
 app.use("/api/v2", v2Router);
+// app.use("/", readerGatewayRouter);
 
 /**
  * Add the error handler middleware
