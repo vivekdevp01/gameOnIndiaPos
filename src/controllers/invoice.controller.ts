@@ -3,9 +3,9 @@ import { StatusCodes } from "http-status-codes";
 import invoiceService from "../services/invoice.service";
 import {
   CreateInvoiceDTO,
-  ListInvoicesQueryDTO,
   UpdateInvoiceDTO,
   UpdateInvoiceStatusDTO,
+  listInvoicesQuerySchema,
 } from "../dto/invoice.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
 
@@ -63,12 +63,17 @@ export async function getInvoiceHandler(req: Request, res: Response) {
     .json({ message: "Invoice found", data: result, success: true });
 }
 
+// FIXED - this is the actual root cause of the 500. req.query was
+// being type-cast (a no-op at runtime, TypeScript only) instead of
+// genuinely parsed by the Zod schema, so page/pageSize stayed raw
+// strings all the way into Sequelize's limit/offset - producing
+// LIMIT '20' in the real SQL, which MySQL rejects. This calls the
+// schema's own .parse(), which actually runs the z.coerce.number()
+// logic at runtime and hands the service real numbers.
 export async function listInvoicesHandler(req: Request, res: Response) {
   const creator = requireCreatorContext(req);
-  const result = await invoiceService.list(
-    creator,
-    req.query as unknown as ListInvoicesQueryDTO,
-  );
+  const query = listInvoicesQuerySchema.parse(req.query);
+  const result = await invoiceService.list(creator, query);
   res
     .status(StatusCodes.OK)
     .json({ message: "Invoices found", data: result, success: true });
