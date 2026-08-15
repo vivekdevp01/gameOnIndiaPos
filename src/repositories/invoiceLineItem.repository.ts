@@ -27,5 +27,20 @@ class InvoiceLineItemRepository extends TenantScopedRepository<InvoiceLineItem> 
     const rows = items.map((item) => ({ ...item, invoiceId, tenantId }));
     return InvoiceLineItem.bulkCreate(rows as any, { transaction });
   }
+
+  // NEW - used when editing a draft: wipe the old line items before
+  // inserting the replacement set. Only ever called on a draft (the
+  // service layer enforces this), so this never touches a locked,
+  // issued invoice's real record.
+  async deleteAllForInvoiceWithinTransaction(
+    tenantId: string,
+    invoiceId: string,
+    transaction: Transaction,
+  ) {
+    return InvoiceLineItem.destroy({
+      where: { invoiceId, tenantId },
+      transaction,
+    });
+  }
 }
 export default new InvoiceLineItemRepository();

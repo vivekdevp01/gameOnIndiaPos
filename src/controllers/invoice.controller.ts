@@ -4,6 +4,7 @@ import invoiceService from "../services/invoice.service";
 import {
   CreateInvoiceDTO,
   ListInvoicesQueryDTO,
+  UpdateInvoiceDTO,
   UpdateInvoiceStatusDTO,
 } from "../dto/invoice.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
@@ -24,6 +25,34 @@ export async function createInvoiceHandler(req: Request, res: Response) {
   res
     .status(StatusCodes.CREATED)
     .json({ message: "Invoice created", data: result, success: true });
+}
+
+export async function updateInvoiceHandler(req: Request, res: Response) {
+  const creator = requireCreatorContext(req);
+  const result = await invoiceService.update(
+    creator,
+    req.params.id,
+    req.body as UpdateInvoiceDTO,
+  );
+  res
+    .status(StatusCodes.OK)
+    .json({ message: "Invoice updated", data: result, success: true });
+}
+
+export async function issueInvoiceHandler(req: Request, res: Response) {
+  const creator = requireCreatorContext(req);
+  const result = await invoiceService.issue(creator, req.params.id);
+  res
+    .status(StatusCodes.OK)
+    .json({ message: "Invoice issued", data: result, success: true });
+}
+
+export async function deleteInvoiceHandler(req: Request, res: Response) {
+  const creator = requireCreatorContext(req);
+  await invoiceService.remove(creator, req.params.id);
+  res
+    .status(StatusCodes.OK)
+    .json({ message: "Invoice deleted", success: true });
 }
 
 export async function getInvoiceHandler(req: Request, res: Response) {
@@ -54,5 +83,5 @@ export async function updateInvoiceStatusHandler(req: Request, res: Response) {
   );
   res
     .status(StatusCodes.OK)
-    .json({ message: "Invoice updated", data: result, success: true });
+    .json({ message: "Invoice status updated", data: result, success: true });
 }

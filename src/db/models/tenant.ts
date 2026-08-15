@@ -155,6 +155,7 @@ class Tenant extends Model<
   declare primaryColor: CreationOptional<string>;
   // NEW - Invoicing
   declare pan: string | null;
+  declare businessAddress: string | null;
   declare bankAccountName: string | null;
   declare bankAccountNumber: string | null;
   declare bankIfsc: string | null;
@@ -206,6 +207,7 @@ Tenant.init(
       allowNull: false,
       defaultValue: 50.0,
     },
+    businessAddress: { type: DataTypes.TEXT, allowNull: true },
     gstin: {
       type: DataTypes.STRING(20),
       allowNull: true,

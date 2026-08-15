@@ -1,6 +1,9 @@
 import express from "express";
 import {
   createInvoiceHandler,
+  updateInvoiceHandler,
+  issueInvoiceHandler,
+  deleteInvoiceHandler,
   getInvoiceHandler,
   listInvoicesHandler,
   updateInvoiceStatusHandler,
@@ -8,6 +11,7 @@ import {
 import { validateRequestBody } from "../../validators";
 import {
   createInvoiceSchema,
+  updateInvoiceSchema,
   updateInvoiceStatusSchema,
 } from "../../dto/invoice.dto";
 import { authenticate } from "../../middlewares/authenticate.middleware";
@@ -24,6 +28,22 @@ invoiceRouter.post(
 );
 invoiceRouter.get("/", authorize("tenant_super_admin"), listInvoicesHandler);
 invoiceRouter.get("/:id", authorize("tenant_super_admin"), getInvoiceHandler);
+invoiceRouter.patch(
+  "/:id",
+  authorize("tenant_super_admin"),
+  validateRequestBody(updateInvoiceSchema),
+  updateInvoiceHandler,
+);
+invoiceRouter.post(
+  "/:id/issue",
+  authorize("tenant_super_admin"),
+  issueInvoiceHandler,
+);
+invoiceRouter.delete(
+  "/:id",
+  authorize("tenant_super_admin"),
+  deleteInvoiceHandler,
+);
 invoiceRouter.patch(
   "/:id/status",
   authorize("tenant_super_admin"),

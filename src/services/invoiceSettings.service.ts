@@ -25,6 +25,8 @@ class InvoiceSettingsService {
 
     const updates: any = {};
     if (data.pan !== undefined) updates.pan = data.pan;
+    if (data.businessAddress !== undefined)
+      updates.businessAddress = data.businessAddress;
     if (data.bankAccountName !== undefined)
       updates.bankAccountName = data.bankAccountName;
     if (data.bankAccountNumber !== undefined)
@@ -41,6 +43,7 @@ class InvoiceSettingsService {
   private toSummary(tenant: Tenant) {
     return {
       pan: tenant.pan,
+      businessAddress: tenant.businessAddress,
       bankAccountName: tenant.bankAccountName,
       bankAccountNumber: tenant.bankAccountNumber,
       bankIfsc: tenant.bankIfsc,

@@ -15,7 +15,7 @@ class Invoice extends Model<
 > {
   declare id: CreationOptional<string>;
   declare tenantId: string;
-  declare invoiceNumber: string;
+  declare invoiceNumber: string | null;
   declare invoiceDate: string;
   declare billedToName: string;
   declare billedToAddress: string | null;
@@ -42,7 +42,7 @@ Invoice.init(
       allowNull: false,
       references: { model: Tenant, key: "id" },
     },
-    invoiceNumber: { type: DataTypes.STRING(30), allowNull: false },
+    invoiceNumber: { type: DataTypes.STRING(30), allowNull: true },
     invoiceDate: { type: DataTypes.DATEONLY, allowNull: false },
     billedToName: { type: DataTypes.STRING(200), allowNull: false },
     billedToAddress: { type: DataTypes.TEXT, allowNull: true },
