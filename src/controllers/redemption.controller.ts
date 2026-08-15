@@ -26,7 +26,16 @@ export async function tapLookupHandler(
     tenantId,
     req.body as TapLookupDTO,
   );
-  res.status(StatusCodes.OK).json(result);
+
+  // Wrapped to match every other controller's response shape - the
+  // frontend's api client unwraps this envelope (data.data → data), so
+  // an unwrapped res.json(result) leaves `data` as undefined on the
+  // client and silently breaks the tap lookup.
+  res.status(StatusCodes.OK).json({
+    message: "Customer found successfully",
+    data: result,
+    success: true,
+  });
 }
 
 export async function confirmRedemptionHandler(
@@ -39,5 +48,10 @@ export async function confirmRedemptionHandler(
     creator,
     req.body as CreateRedemptionDTO,
   );
-  res.status(StatusCodes.CREATED).json(result);
+
+  res.status(StatusCodes.CREATED).json({
+    message: "Redemption completed successfully",
+    data: result,
+    success: true,
+  });
 }
