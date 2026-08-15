@@ -359,6 +359,7 @@ class WalletTransaction extends Model<
   declare isReversed: CreationOptional<boolean>;
   declare reversedAt: Date | null;
   declare reversedBy: string | null;
+  declare receiptNumber: string | null;
   declare reversalReason:
     | "wrong_package"
     | "cashier_error"
@@ -419,6 +420,10 @@ WalletTransaction.init(
       type: DataTypes.DECIMAL(10, 2),
       allowNull: false,
       defaultValue: 0,
+    },
+    receiptNumber: {
+      type: DataTypes.STRING(20),
+      allowNull: true,
     },
     amountTickets: {
       type: DataTypes.INTEGER,
