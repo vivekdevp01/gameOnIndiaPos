@@ -2,10 +2,18 @@ import sequelize from "../db/models/sequelize";
 import Tenant from "../db/models/tenant";
 import invoiceRepository from "../repositories/invoice.repository";
 import invoiceLineItemRepository from "../repositories/invoiceLineItem.repository";
+import tenantGstProfileRepository from "../repositories/tenantGstProfile.repository";
 import {
-  CreateInvoiceDTO, ListInvoicesQueryDTO, UpdateInvoiceDTO, UpdateInvoiceStatusDTO,
+  CreateInvoiceDTO,
+  ListInvoicesQueryDTO,
+  UpdateInvoiceDTO,
+  UpdateInvoiceStatusDTO,
 } from "../dto/invoice.dto";
-import { NotFoundError, ForbiddenError, BadRequestError } from "../utils/errors/app.error";
+import {
+  NotFoundError,
+  ForbiddenError,
+  BadRequestError,
+} from "../utils/errors/app.error";
 import { rupeesToWords } from "../utils/numberToWords";
 import { Op } from "sequelize";
 
@@ -20,21 +28,18 @@ function round2(n: number): number {
 }
 
 function computeTotals(lineItems: CreateInvoiceDTO["lineItems"]) {
-  let subtotal = 0;
-  let cgstTotal = 0;
-  let sgstTotal = 0;
-
+  let subtotal = 0,
+    cgstTotal = 0,
+    sgstTotal = 0;
   const computedItems = lineItems.map((item, index) => {
     const amount = round2(item.quantity * item.rate);
     const halfRate = item.gstRate / 2;
     const cgstAmount = round2(amount * (halfRate / 100));
     const sgstAmount = round2(amount * (halfRate / 100));
     const lineTotal = round2(amount + cgstAmount + sgstAmount);
-
     subtotal += amount;
     cgstTotal += cgstAmount;
     sgstTotal += sgstAmount;
-
     return {
       description: item.description,
       hsnSac: item.hsnSac ?? null,
@@ -48,20 +53,22 @@ function computeTotals(lineItems: CreateInvoiceDTO["lineItems"]) {
       sortOrder: index,
     };
   });
-
   subtotal = round2(subtotal);
   cgstTotal = round2(cgstTotal);
   sgstTotal = round2(sgstTotal);
   const rawGrandTotal = subtotal + cgstTotal + sgstTotal;
   const grandTotal = Math.round(rawGrandTotal);
   const roundOff = round2(grandTotal - rawGrandTotal);
-
-  return { computedItems, subtotal, cgstTotal, sgstTotal, roundOff, grandTotal };
+  return {
+    computedItems,
+    subtotal,
+    cgstTotal,
+    sgstTotal,
+    roundOff,
+    grandTotal,
+  };
 }
 
-// Valid forward moves only - draft is reached via edit/create, never
-// re-entered from here, and cancelled is a dead end. This is what
-// stops, say, a paid invoice being silently walked back to draft.
 const VALID_TRANSITIONS: Record<string, string[]> = {
   issued: ["paid", "cancelled"],
   paid: ["cancelled"],
@@ -75,15 +82,55 @@ class InvoiceService {
     }
   }
 
+  // NEW - the authoritative lookup. Never trusts a client-submitted
+  // GSTIN/address directly (that's a tax document, not a display
+  // field) - only ever resolves them from a real tenant-scoped row.
+  // Falls back to the tenant's single legacy GSTIN/address when no
+  // profile is selected, preserving old behavior exactly.
+  private async resolveIssuer(
+    tenantId: string,
+    gstProfileId: string | undefined,
+    transaction: any,
+  ) {
+    if (gstProfileId) {
+      const profile = await tenantGstProfileRepository.findByIdForTenant(
+        tenantId,
+        gstProfileId,
+        { transaction },
+      );
+      if (!profile) throw new BadRequestError("Selected GST profile not found");
+      return {
+        gstProfileId: profile.id,
+        legalName: profile.legalName,
+        gstin: profile.gstin,
+        address: profile.address,
+        state: profile.state,
+      };
+    }
+    const tenant = await Tenant.findByPk(tenantId, { transaction });
+    return {
+      gstProfileId: null,
+      legalName: tenant?.name ?? null,
+      gstin: tenant?.gstin ?? null,
+      address: tenant?.businessAddress ?? null,
+      state: null,
+    };
+  }
+
   async create(creator: CreatorContext, data: CreateInvoiceDTO) {
     this.assertCanManage(creator);
 
     const newId = await sequelize.transaction(async (transaction) => {
-      const { computedItems, subtotal, cgstTotal, sgstTotal, roundOff, grandTotal } =
-        computeTotals(data.lineItems);
+      const {
+        computedItems,
+        subtotal,
+        cgstTotal,
+        sgstTotal,
+        roundOff,
+        grandTotal,
+      } = computeTotals(data.lineItems);
 
       let invoiceNumber: string | null = null;
-
       if (!data.saveAsDraft) {
         const tenant = await Tenant.findByPk(creator.tenantId, {
           lock: transaction.LOCK.UPDATE,
@@ -95,11 +142,18 @@ class InvoiceService {
         invoiceNumber = `${tenant.slug}-${nextNumber}`;
       }
 
+      const issuer = await this.resolveIssuer(
+        creator.tenantId,
+        data.gstProfileId,
+        transaction,
+      );
+
       const invoice = await invoiceRepository.createWithinTransaction(
         creator.tenantId,
         {
           invoiceNumber,
-          invoiceDate: data.invoiceDate ?? new Date().toISOString().slice(0, 10),
+          invoiceDate:
+            data.invoiceDate ?? new Date().toISOString().slice(0, 10),
           billedToName: data.billedToName,
           billedToAddress: data.billedToAddress ?? null,
           billedToGstin: data.billedToGstin ?? null,
@@ -113,6 +167,11 @@ class InvoiceService {
           roundOff: roundOff.toFixed(2),
           grandTotal: grandTotal.toFixed(2),
           createdBy: creator.userId,
+          issuerGstProfileId: issuer.gstProfileId,
+          issuerLegalName: issuer.legalName,
+          issuerGstin: issuer.gstin,
+          issuerAddress: issuer.address,
+          issuerState: issuer.state,
         },
         transaction,
       );
@@ -123,22 +182,21 @@ class InvoiceService {
         computedItems,
         transaction,
       );
-
       return invoice.id;
     });
 
     return this.getById(creator, newId);
   }
 
-  // NEW - full edit, only permitted while the invoice is still a
-  // draft. Old line items are wiped and replaced with the new set in
-  // the same transaction, so there's never a moment with a
-  // half-updated invoice.
   async update(creator: CreatorContext, id: string, data: UpdateInvoiceDTO) {
     this.assertCanManage(creator);
 
     await sequelize.transaction(async (transaction) => {
-      const invoice = await invoiceRepository.findByIdForTenant(creator.tenantId, id, { transaction });
+      const invoice = await invoiceRepository.findByIdForTenant(
+        creator.tenantId,
+        id,
+        { transaction },
+      );
       if (!invoice) throw new NotFoundError("Invoice not found");
       if (invoice.status !== "draft") {
         throw new BadRequestError(
@@ -146,8 +204,19 @@ class InvoiceService {
         );
       }
 
-      const { computedItems, subtotal, cgstTotal, sgstTotal, roundOff, grandTotal } =
-        computeTotals(data.lineItems);
+      const {
+        computedItems,
+        subtotal,
+        cgstTotal,
+        sgstTotal,
+        roundOff,
+        grandTotal,
+      } = computeTotals(data.lineItems);
+      const issuer = await this.resolveIssuer(
+        creator.tenantId,
+        data.gstProfileId,
+        transaction,
+      );
 
       await invoice.update(
         {
@@ -163,11 +232,20 @@ class InvoiceService {
           sgstTotal: sgstTotal.toFixed(2),
           roundOff: roundOff.toFixed(2),
           grandTotal: grandTotal.toFixed(2),
+          issuerGstProfileId: issuer.gstProfileId,
+          issuerLegalName: issuer.legalName,
+          issuerGstin: issuer.gstin,
+          issuerAddress: issuer.address,
+          issuerState: issuer.state,
         },
         { transaction },
       );
 
-      await invoiceLineItemRepository.deleteAllForInvoiceWithinTransaction(creator.tenantId, id, transaction);
+      await invoiceLineItemRepository.deleteAllForInvoiceWithinTransaction(
+        creator.tenantId,
+        id,
+        transaction,
+      );
       await invoiceLineItemRepository.createManyWithinTransaction(
         creator.tenantId,
         id,
@@ -179,18 +257,17 @@ class InvoiceService {
     return this.getById(creator, id);
   }
 
-  // NEW - the ONLY moment a real invoice number gets generated for
-  // something created as a draft. Atomic with the status flip, same
-  // row-lock pattern as everywhere else tonight.
   async issue(creator: CreatorContext, id: string) {
     this.assertCanManage(creator);
-
     await sequelize.transaction(async (transaction) => {
-      const invoice = await invoiceRepository.findByIdForTenant(creator.tenantId, id, { transaction });
+      const invoice = await invoiceRepository.findByIdForTenant(
+        creator.tenantId,
+        id,
+        { transaction },
+      );
       if (!invoice) throw new NotFoundError("Invoice not found");
-      if (invoice.status !== "draft") {
+      if (invoice.status !== "draft")
         throw new BadRequestError("Only a draft invoice can be issued");
-      }
 
       const tenant = await Tenant.findByPk(creator.tenantId, {
         lock: transaction.LOCK.UPDATE,
@@ -205,16 +282,15 @@ class InvoiceService {
         { transaction },
       );
     });
-
     return this.getById(creator, id);
   }
 
-  // NEW - real delete, restricted to drafts only. An issued invoice
-  // can never reach this path - its number is permanent.
   async remove(creator: CreatorContext, id: string) {
     this.assertCanManage(creator);
-
-    const invoice = await invoiceRepository.findByIdForTenant(creator.tenantId, id);
+    const invoice = await invoiceRepository.findByIdForTenant(
+      creator.tenantId,
+      id,
+    );
     if (!invoice) throw new NotFoundError("Invoice not found");
     if (invoice.status !== "draft") {
       throw new BadRequestError(
@@ -225,7 +301,10 @@ class InvoiceService {
   }
 
   async getById(creator: CreatorContext, id: string) {
-    const invoice = await invoiceRepository.findWithLineItems(creator.tenantId, id);
+    const invoice = await invoiceRepository.findWithLineItems(
+      creator.tenantId,
+      id,
+    );
     if (!invoice) throw new NotFoundError("Invoice not found");
     return this.toDetail(invoice);
   }
@@ -247,7 +326,12 @@ class InvoiceService {
 
     const offset = (query.page - 1) * query.pageSize;
     const [{ rows, count }, sums] = await Promise.all([
-      invoiceRepository.findAndCountForTenantPaginated(creator.tenantId, where, query.pageSize, offset),
+      invoiceRepository.findAndCountForTenantPaginated(
+        creator.tenantId,
+        where,
+        query.pageSize,
+        offset,
+      ),
       invoiceRepository.sumTotalsForTenant(creator.tenantId, where),
     ]);
 
@@ -276,16 +360,22 @@ class InvoiceService {
     };
   }
 
-  async updateStatus(creator: CreatorContext, id: string, data: UpdateInvoiceStatusDTO) {
+  async updateStatus(
+    creator: CreatorContext,
+    id: string,
+    data: UpdateInvoiceStatusDTO,
+  ) {
     this.assertCanManage(creator);
-    const invoice = await invoiceRepository.findByIdForTenant(creator.tenantId, id);
+    const invoice = await invoiceRepository.findByIdForTenant(
+      creator.tenantId,
+      id,
+    );
     if (!invoice) throw new NotFoundError("Invoice not found");
-
     const allowed = VALID_TRANSITIONS[invoice.status] ?? [];
-    if (!allowed.includes(data.status)) {
-      throw new BadRequestError(`Cannot move an invoice from "${invoice.status}" to "${data.status}"`);
-    }
-
+    if (!allowed.includes(data.status))
+      throw new BadRequestError(
+        `Cannot move an invoice from "${invoice.status}" to "${data.status}"`,
+      );
     await invoice.update({ status: data.status });
     return this.getById(creator, id);
   }
@@ -306,7 +396,9 @@ class InvoiceService {
     return {
       ...json,
       grandTotalInWords: rupeesToWords(Number(json.grandTotal)),
-      totalTaxInWords: rupeesToWords(Number(json.cgstTotal) + Number(json.sgstTotal)),
+      totalTaxInWords: rupeesToWords(
+        Number(json.cgstTotal) + Number(json.sgstTotal),
+      ),
     };
   }
 }

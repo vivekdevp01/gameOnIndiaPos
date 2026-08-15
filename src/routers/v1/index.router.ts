@@ -19,6 +19,7 @@ import tenantSettingsRouter from "./tenantSettings.router";
 import locationReceiptSettingsRouter from "./locationReceiptSettings.router";
 import invoiceRouter from "./invoice.router";
 import invoiceSettingsRouter from "./invoiceSettings.router";
+import gstProfileRouter from "./tenantGstProfile.router";
 const v1Router = express.Router();
 
 v1Router.use("/ping", pingRouter);
@@ -41,5 +42,6 @@ v1Router.use("/reader-gateway", readerGatewayRouter);
 v1Router.use("/reports", reportRouter);
 v1Router.use("/invoices", invoiceRouter);
 v1Router.use("/invoice-settings", invoiceSettingsRouter);
+v1Router.use("/gst-profiles", gstProfileRouter);
 
 export default v1Router;
