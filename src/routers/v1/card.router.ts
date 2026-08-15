@@ -566,6 +566,7 @@ import {
   registerCustomerWithCardHandler,
   resetCardHandler,
   reverseTransactionHandler,
+  addTicketsHandler,
 } from "../../controllers/card.controller";
 import { validateRequestBody } from "../../validators";
 import {
@@ -580,6 +581,7 @@ import {
 import { rechargeCardSchema } from "../../dto/wallet.dto";
 import { authenticate } from "../../middlewares/authenticate.middleware";
 import { authorize } from "../../middlewares/authorize.middleware";
+import { addTicketsSchema } from "../../dto/ticket.dto";
 
 const cardRouter = express.Router();
 
@@ -1006,6 +1008,11 @@ cardRouter.post(
   authorize("tenant_super_admin", "location_admin"),
   validateRequestBody(reverseTransactionSchema),
   reverseTransactionHandler,
+);
+cardRouter.post(
+  "/:id/tickets",
+  validateRequestBody(addTicketsSchema),
+  addTicketsHandler,
 );
 
 export default cardRouter;
