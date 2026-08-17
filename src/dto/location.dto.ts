@@ -27,6 +27,13 @@ export const createLocationSchema = z.object({
     })
     .optional(),
 });
+export const updateVipThresholdSchema = z.object({
+  vipThreshold: z
+    .number({ message: "vipThreshold must be a number" })
+    .positive({ message: "vipThreshold must be greater than 0" }),
+});
+
+export type UpdateVipThresholdDTO = z.infer<typeof updateVipThresholdSchema>;
 
 export type CreateLocationDTO = z.infer<typeof createLocationSchema>;
 

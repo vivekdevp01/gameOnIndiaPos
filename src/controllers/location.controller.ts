@@ -1,7 +1,106 @@
+// import { Request, Response, NextFunction } from "express";
+// import { StatusCodes } from "http-status-codes";
+// import locationService from "../services/location.service";
+// import { CreateLocationDTO, UpdateLocationDTO } from "../dto/location.dto";
+// import { UnauthorizedError } from "../utils/errors/app.error";
+
+// // tenantId always comes from the authenticated request context, never
+// // from req.body/req.params/req.query - otherwise a client could pass a
+// // different tenantId and read or write another tenant's data.
+// // This throws until the JWT auth middleware is wired in and populates
+// // req.user on every request.
+// function requireTenantId(req: Request): string {
+//   const tenantId = req.user?.tenantId;
+//   if (!tenantId) {
+//     throw new UnauthorizedError("No tenant context on this request");
+//   }
+//   return tenantId;
+// }
+
+// export async function createLocationHandler(req: Request, res: Response, next: NextFunction) {
+//   const tenantId = requireTenantId(req);
+//   const location = await locationService.createLocation(tenantId, req.body as CreateLocationDTO);
+
+//   res.status(StatusCodes.CREATED).json({
+//     message: "Location created successfully",
+//     data: location,
+//     success: true,
+//   });
+// }
+
+// export async function getLocationByIdHandler(req: Request, res: Response, next: NextFunction) {
+//   const tenantId = requireTenantId(req);
+//   const location = await locationService.getLocationById(tenantId, req.params.id);
+
+//   res.status(StatusCodes.OK).json({
+//     message: "Location found successfully",
+//     data: location,
+//     success: true,
+//   });
+// }
+
+// export async function listLocationsHandler(req: Request, res: Response, next: NextFunction) {
+//   const tenantId = requireTenantId(req);
+//   const locations = await locationService.listLocations(tenantId);
+
+//   res.status(StatusCodes.OK).json({
+//     message: "Locations found successfully",
+//     data: locations,
+//     success: true,
+//   });
+// }
+
+// export async function updateLocationHandler(req: Request, res: Response, next: NextFunction) {
+//   const tenantId = requireTenantId(req);
+//   const location = await locationService.updateLocation(tenantId, req.params.id, req.body as UpdateLocationDTO);
+
+//   res.status(StatusCodes.OK).json({
+//     message: "Location updated successfully",
+//     data: location,
+//     success: true,
+//   });
+// }
+
+// export async function deactivateLocationHandler(req: Request, res: Response, next: NextFunction) {
+//   const tenantId = requireTenantId(req);
+//   const location = await locationService.deactivateLocation(tenantId, req.params.id);
+
+//   res.status(StatusCodes.OK).json({
+//     message: "Location deactivated successfully",
+//     data: location,
+//     success: true,
+//   });
+// }
+
+// export async function activateLocationHandler(req: Request, res: Response, next: NextFunction) {
+//   const tenantId = requireTenantId(req);
+//   const location = await locationService.activateLocation(tenantId, req.params.id);
+
+//   res.status(StatusCodes.OK).json({
+//     message: "Location activated successfully",
+//     data: location,
+//     success: true,
+//   });
+// }
+
+// export async function deleteLocationHandler(req: Request, res: Response, next: NextFunction) {
+//   const tenantId = requireTenantId(req);
+//   await locationService.deleteLocation(tenantId, req.params.id);
+
+//   res.status(StatusCodes.OK).json({
+//     message: "Location deleted successfully",
+//     data: null,
+//     success: true,
+//   });
+// }
 import { Request, Response, NextFunction } from "express";
 import { StatusCodes } from "http-status-codes";
 import locationService from "../services/location.service";
-import { CreateLocationDTO, UpdateLocationDTO } from "../dto/location.dto";
+import {
+  CreateLocationDTO,
+  UpdateLocationDTO,
+  UpdateVipThresholdDTO,
+} from "../dto/location.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
 
 // tenantId always comes from the authenticated request context, never
@@ -17,9 +116,34 @@ function requireTenantId(req: Request): string {
   return tenantId;
 }
 
-export async function createLocationHandler(req: Request, res: Response, next: NextFunction) {
+// NEW - only updateVipThresholdHandler needs role/locationIds (to
+// enforce "your own branch only" for a store manager); everything else
+// on this controller only ever needed tenantId.
+function requireCreatorContext(req: Request) {
+  const tenantId = req.user?.tenantId;
+  const userId = req.user?.id;
+  const role = req.user?.role;
+  if (!tenantId || !userId || !role) {
+    throw new UnauthorizedError("No user context on this request");
+  }
+  return {
+    tenantId,
+    userId,
+    role,
+    locationIds: req.user?.locationIds ?? [],
+  };
+}
+
+export async function createLocationHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const tenantId = requireTenantId(req);
-  const location = await locationService.createLocation(tenantId, req.body as CreateLocationDTO);
+  const location = await locationService.createLocation(
+    tenantId,
+    req.body as CreateLocationDTO,
+  );
 
   res.status(StatusCodes.CREATED).json({
     message: "Location created successfully",
@@ -28,9 +152,16 @@ export async function createLocationHandler(req: Request, res: Response, next: N
   });
 }
 
-export async function getLocationByIdHandler(req: Request, res: Response, next: NextFunction) {
+export async function getLocationByIdHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const tenantId = requireTenantId(req);
-  const location = await locationService.getLocationById(tenantId, req.params.id);
+  const location = await locationService.getLocationById(
+    tenantId,
+    req.params.id,
+  );
 
   res.status(StatusCodes.OK).json({
     message: "Location found successfully",
@@ -39,7 +170,11 @@ export async function getLocationByIdHandler(req: Request, res: Response, next: 
   });
 }
 
-export async function listLocationsHandler(req: Request, res: Response, next: NextFunction) {
+export async function listLocationsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const tenantId = requireTenantId(req);
   const locations = await locationService.listLocations(tenantId);
 
@@ -50,9 +185,17 @@ export async function listLocationsHandler(req: Request, res: Response, next: Ne
   });
 }
 
-export async function updateLocationHandler(req: Request, res: Response, next: NextFunction) {
+export async function updateLocationHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const tenantId = requireTenantId(req);
-  const location = await locationService.updateLocation(tenantId, req.params.id, req.body as UpdateLocationDTO);
+  const location = await locationService.updateLocation(
+    tenantId,
+    req.params.id,
+    req.body as UpdateLocationDTO,
+  );
 
   res.status(StatusCodes.OK).json({
     message: "Location updated successfully",
@@ -61,9 +204,40 @@ export async function updateLocationHandler(req: Request, res: Response, next: N
   });
 }
 
-export async function deactivateLocationHandler(req: Request, res: Response, next: NextFunction) {
+// NEW - the narrow, store-manager-reachable counterpart to
+// updateLocationHandler above (which stays tenant_super_admin-only).
+export async function updateVipThresholdHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const { vipThreshold } = req.body as UpdateVipThresholdDTO;
+  const location = await locationService.updateVipThreshold(
+    creator.tenantId,
+    req.params.id,
+    creator.role,
+    creator.locationIds,
+    vipThreshold,
+  );
+
+  res.status(StatusCodes.OK).json({
+    message: "VIP threshold updated successfully",
+    data: location,
+    success: true,
+  });
+}
+
+export async function deactivateLocationHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const tenantId = requireTenantId(req);
-  const location = await locationService.deactivateLocation(tenantId, req.params.id);
+  const location = await locationService.deactivateLocation(
+    tenantId,
+    req.params.id,
+  );
 
   res.status(StatusCodes.OK).json({
     message: "Location deactivated successfully",
@@ -72,9 +246,16 @@ export async function deactivateLocationHandler(req: Request, res: Response, nex
   });
 }
 
-export async function activateLocationHandler(req: Request, res: Response, next: NextFunction) {
+export async function activateLocationHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const tenantId = requireTenantId(req);
-  const location = await locationService.activateLocation(tenantId, req.params.id);
+  const location = await locationService.activateLocation(
+    tenantId,
+    req.params.id,
+  );
 
   res.status(StatusCodes.OK).json({
     message: "Location activated successfully",
@@ -83,7 +264,11 @@ export async function activateLocationHandler(req: Request, res: Response, next:
   });
 }
 
-export async function deleteLocationHandler(req: Request, res: Response, next: NextFunction) {
+export async function deleteLocationHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const tenantId = requireTenantId(req);
   await locationService.deleteLocation(tenantId, req.params.id);
 

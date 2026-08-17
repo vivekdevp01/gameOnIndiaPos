@@ -83,6 +83,18 @@
 //  *         schema:
 //  *           type: integer
 //  *           default: 20
+//  *       - in: query
+//  *         name: locationId
+//  *         schema:
+//  *           type: string
+//  *           format: uuid
+//  *         description: Only honored for tenant_super_admin - narrows to one specific branch. Ignored for other roles (already branch-scoped).
+//  *       - in: query
+//  *         name: cardStatus
+//  *         schema:
+//  *           type: string
+//  *           enum: [active, blocked, expired, lost]
+//  *         description: Only show customers with at least one card in this status
 //  *     responses:
 //  *       200:
 //  *         description: Paginated customer list, each including their card(s)
@@ -93,7 +105,7 @@
 //  * @openapi
 //  * /customers/search:
 //  *   get:
-//  *     summary: Search customers by name or phone - tenant-wide, not branch-scoped (a card should be findable at any branch)
+//  *     summary: Search customers by name or phone, branch-scoped for admins/cashiers (tenant-wide for super admin) - real RFID tap-lookups use cardService.lookupByRfid instead, which stays tenant-wide
 //  *     tags: [Customers]
 //  *     security:
 //  *       - bearerAuth: []
@@ -104,6 +116,17 @@
 //  *         schema:
 //  *           type: string
 //  *         example: "98765"
+//  *       - in: query
+//  *         name: locationId
+//  *         schema:
+//  *           type: string
+//  *           format: uuid
+//  *         description: Only honored for tenant_super_admin
+//  *       - in: query
+//  *         name: cardStatus
+//  *         schema:
+//  *           type: string
+//  *           enum: [active, blocked, expired, lost]
 //  *     responses:
 //  *       200:
 //  *         description: Matching customers, each including their card(s)
@@ -236,6 +259,7 @@ import {
   createCustomerHandler,
   searchCustomersHandler,
   getCustomerByPhoneHandler,
+  getCustomersByPhoneHandler,
   getCustomerByIdHandler,
   updateCustomerHandler,
   deleteCustomerHandler,
@@ -387,6 +411,32 @@ customerRouter.get("/search", searchCustomersHandler);
  *         description: Customer not found
  */
 customerRouter.get("/phone/:phone", getCustomerByPhoneHandler);
+
+/**
+ * @openapi
+ * /customers/phone/{phone}/all:
+ *   get:
+ *     summary: List every customer profile registered under this phone number
+ *     description: >
+ *       Unlike GET /customers/phone/{phone} (which returns a single
+ *       match), this returns every profile sharing this number - the
+ *       case where a parent has registered several children on their
+ *       own phone. Returns an empty array, never a 404, when nothing
+ *       matches - "no profiles yet" is a valid state here.
+ *     tags: [Customers]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: phone
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Zero or more matching customer profiles, each with their card(s)
+ */
+customerRouter.get("/phone/:phone/all", getCustomersByPhoneHandler);
 
 /**
  * @openapi

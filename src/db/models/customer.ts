@@ -23,6 +23,7 @@ class Customer extends Model<
   declare dob: string | null; // DATEONLY comes back as a string, not a Date
   declare createdBy: string | null;
   declare legacyGuid: string | null; // old FunSquare GUID, for data-migration traceability
+  declare isVip: CreationOptional<boolean>;
   declare createdAt: CreationOptional<Date>;
   declare updatedAt: CreationOptional<Date>;
   declare deletedAt: CreationOptional<Date | null>;
@@ -60,6 +61,11 @@ Customer.init(
     dob: {
       type: DataTypes.DATEONLY,
       allowNull: true,
+    },
+    isVip: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
     },
     createdBy: {
       type: DataTypes.UUID,
