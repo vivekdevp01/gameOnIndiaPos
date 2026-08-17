@@ -1972,6 +1972,25 @@ class CardService {
       locationName: location?.name ?? null,
     };
   }
+  async getCardStockStatus(creator: CreatorContext, locationId: string) {
+    const item = await InventoryItem.findOne({
+      where: { tenantId: creator.tenantId, locationId, isCardStock: true },
+    });
+    if (!item) {
+      return {
+        configured: false,
+        remaining: null,
+        itemName: null,
+        lowStock: false,
+      };
+    }
+    return {
+      configured: true,
+      remaining: item.stockQty,
+      itemName: item.name,
+      lowStock: item.stockQty > 0 && item.stockQty <= item.reorderLevel,
+    };
+  }
 }
 
 export default new CardService();

@@ -307,7 +307,7 @@ import {
 import { RechargeCardDTO } from "../dto/wallet.dto";
 import { ResetCardDTO, ReverseTransactionDTO } from "../dto/cardReset.dto";
 import { AddTicketsDTO } from "../dto/ticket.dto";
-import { UnauthorizedError } from "../utils/errors/app.error";
+import { BadRequestError, UnauthorizedError } from "../utils/errors/app.error";
 
 function requireCreatorContext(req: Request) {
   const tenantId = req.user?.tenantId;
@@ -482,4 +482,17 @@ export async function addTicketsHandler(
     data: result,
     success: true,
   });
+}
+
+export async function getCardStockStatusHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const locationId = req.query.locationId as string;
+  if (!locationId)
+    throw new BadRequestError("locationId query parameter is required");
+  const status = await cardService.getCardStockStatus(creator, locationId);
+  res.status(StatusCodes.OK).json({ data: status, success: true });
 }
