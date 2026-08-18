@@ -22,6 +22,7 @@ import invoiceSettingsRouter from "./invoiceSettings.router";
 import gstProfileRouter from "./tenantGstProfile.router";
 import customerAuthRouter from "./customerAuth.router";
 import permissionsRouter from "./permissions.router";
+import customerProfileRouter from "./customerprofile.router";
 const v1Router = express.Router();
 
 v1Router.use("/ping", pingRouter);
@@ -47,5 +48,6 @@ v1Router.use("/invoice-settings", invoiceSettingsRouter);
 v1Router.use("/gst-profiles", gstProfileRouter);
 v1Router.use("/customer-auth", customerAuthRouter);
 v1Router.use("/permissions", permissionsRouter);
+v1Router.use("/customer-profile", customerProfileRouter);
 
 export default v1Router;
