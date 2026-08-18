@@ -128,6 +128,11 @@ abstract class TenantScopedRepository<
     data: Partial<T>,
     options: QueryOptions = {},
   ): Promise<T> {
+    console.log("[updateForTenant] ENTERED", {
+      model: this.model.name,
+      tenantId,
+      id,
+    });
     const record = await this.findByIdForTenant(tenantId, id, {
       transaction: options.transaction,
       lock: options.lock,
