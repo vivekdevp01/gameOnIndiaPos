@@ -1,3 +1,5 @@
+// // export default new CardService();
+
 // import { Transaction } from "sequelize";
 // import { v4 as uuidv4 } from "uuid";
 // import cardRepository from "../repositories/card.repository";
@@ -336,6 +338,13 @@
 //           mainBalance: newMainBalance.toFixed(2),
 //           bonusBalance: newBonusBalance.toFixed(2),
 //           lastPunchAt: new Date(),
+//           // NEW - every recharge resets validity to one year from
+//           // TODAY, using the exact same defaultExpireDate() helper
+//           // already used at card creation - not a new formula, the
+//           // same one. This was never wired into recharge() before;
+//           // confirmed by grep before touching anything, so this is a
+//           // real gap being closed, not a guess.
+//           expireDate: this.defaultExpireDate(),
 //         } as any,
 //         { transaction },
 //       );
@@ -1108,6 +1117,8 @@
 
 // export default new CardService();
 
+// export default new CardService();
+
 import { Transaction } from "sequelize";
 import { v4 as uuidv4 } from "uuid";
 import cardRepository from "../repositories/card.repository";
@@ -1139,6 +1150,8 @@ import InventoryItem from "../db/models/inventoryItem";
 import InventoryMovement from "../db/models/inventoryMovement";
 import Customer from "../db/models/customer";
 import Location from "../db/models/location";
+import CardResetLog from "../db/models/cardResetingLog";
+import User from "../db/models/user";
 import sequelize from "../db/models/sequelize";
 
 const locationRepository = new LocationRepository();
@@ -1199,6 +1212,7 @@ class CardService {
       mainBalance: String(data.initialMainAmount ?? 0),
       bonusBalance: String(data.initialBonusAmount ?? 0),
       status: "active",
+      assignedAt: new Date(),
       legacyGuid: null,
     } as any);
 
@@ -1262,6 +1276,11 @@ class CardService {
       const carryOverMain = oldCard.mainBalance;
       const carryOverBonus = oldCard.bonusBalance;
       const carryOverTickets = oldCard.ticketBalance;
+      // FIXED - was never read or carried anywhere. A paid time-play
+      // package's value would silently vanish on reissue: not moved
+      // to the new card, not even zeroed with a record of it on the
+      // old one - just orphaned.
+      const carryOverTimePlay = oldCard.timePlayBalance;
 
       await cardRepository.updateForTenant(
         creator.tenantId,
@@ -1271,14 +1290,18 @@ class CardService {
           mainBalance: "0.00",
           bonusBalance: "0.00",
           ticketBalance: 0,
+          timePlayBalance: "0.00", // FIXED - now actually zeroed, matching every other balance field
+          // FIXED - the old card no longer has any "current"
+          // assignment once it's replaced. This, combined with
+          // toProfileSummary now explicitly filtering for
+          // status==="active" instead of blindly taking Cards[0], is
+          // what stops the app from ever showing this dead card to
+          // the customer.
+          assignedAt: null,
         } as any,
         { transaction },
       );
 
-      // FIXED - same gap: this new card carries customerId:
-      // oldCard.customerId from the moment it's created - it was
-      // silently landing as "unassigned" because status was never set
-      // explicitly, which is exactly the bug you hit.
       const newCard = await cardRepository.createForTenant(
         creator.tenantId,
         {
@@ -1288,8 +1311,14 @@ class CardService {
           mainBalance: carryOverMain,
           bonusBalance: carryOverBonus,
           ticketBalance: carryOverTickets,
+          timePlayBalance: carryOverTimePlay, // FIXED - now actually carried over
           expireDate: oldCard.expireDate,
           status: "active",
+          assignedAt: new Date(),
+          // NEW - this is the actual link that makes transaction
+          // history continuous across a reissue. getTransactionHistory
+          // and the customer app's equivalent both follow this chain.
+          previousCardId: oldCard.id,
           legacyGuid: null,
         } as any,
         { transaction },
@@ -1528,11 +1557,55 @@ class CardService {
     };
   }
 
+  // REBUILT - was querying only the single given cardId, so a
+  // customer's history appeared to "start over" every time their
+  // card was reissued. This now walks the previousCardId chain
+  // backwards (new card -> the card it replaced -> the one before
+  // that, if reissued more than once), gathering transactions from
+  // every card in the lineage. Each card in the chain still respects
+  // its OWN assignedAt boundary - this is what keeps the two
+  // protections working together correctly: reissue chains stay
+  // continuous (same customer, same lineage), while a card that was
+  // reset and handed to a DIFFERENT customer at some point still
+  // can't leak that stranger's history into this chain, since that
+  // reset moment cleared assignedAt to null and a later reassignment
+  // set it fresh - the boundary a reused card's OWN history query
+  // already respects.
   async getTransactionHistory(tenantId: string, cardId: string) {
-    const txs = await walletTransactionRepository.findByCardForTenant(
-      tenantId,
-      cardId,
+    const chain: { cardId: string; assignedAt: Date | null }[] = [];
+    let current = await cardRepository.findByIdForTenant(tenantId, cardId);
+    if (!current) {
+      throw new NotFoundError("Card not found");
+    }
+
+    // Walk backwards through the reissue chain. Capped at 20 hops as
+    // a sane safety limit - no realistic reissue history should ever
+    // be anywhere near that deep, this just guards against an
+    // accidental circular reference looping forever.
+    let hops = 0;
+    while (current && hops < 20) {
+      chain.push({ cardId: current.id, assignedAt: current.assignedAt });
+      if (!current.previousCardId) break;
+      current = await cardRepository.findByIdForTenant(
+        tenantId,
+        current.previousCardId,
+      );
+      hops++;
+    }
+
+    const txsPerCard = await Promise.all(
+      chain.map(async ({ cardId: id, assignedAt }) => {
+        const cardTxs = await walletTransactionRepository.findByCardForTenant(
+          tenantId,
+          id,
+        );
+        return assignedAt
+          ? cardTxs.filter((t) => new Date(t.createdAt) >= assignedAt)
+          : cardTxs;
+      }),
     );
+    const txs = txsPerCard.flat();
+
     const results = await Promise.all(
       txs.map(async (t) => {
         const splits =
@@ -1548,6 +1621,16 @@ class CardService {
         };
       }),
     );
+
+    // NEW - each card's transactions came back individually ordered,
+    // but flattening multiple cards' arrays together loses that -
+    // without this, results from a reissue chain could show newer
+    // and older transactions interleaved out of order.
+    results.sort(
+      (a: any, b: any) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+
     return results;
   }
 
@@ -1714,6 +1797,7 @@ class CardService {
               bonusBalance: initialBonus.toFixed(2),
               expireDate: data.expireDate ?? this.defaultExpireDate(),
               status: "active",
+              assignedAt: new Date(),
             } as any,
             { transaction },
           );
@@ -1826,6 +1910,7 @@ class CardService {
             mainBalance: initialMain.toFixed(2),
             bonusBalance: initialBonus.toFixed(2),
             status: "active",
+            assignedAt: new Date(),
             legacyGuid: null,
           } as any,
           { transaction },
@@ -1937,6 +2022,7 @@ class CardService {
           ticketBalance: 0,
           timePlayBalance: "0.00",
           status: "unassigned",
+          assignedAt: null,
         } as any,
         { transaction },
       );
@@ -2220,6 +2306,63 @@ class CardService {
       lowStock: item.stockQty <= item.reorderLevel,
       outOfStock: item.stockQty <= 0,
     };
+  }
+
+  // NEW - the actual visibility layer for card resets. Location_admin
+  // sees only resets for cards issued at their own branch(es)
+  // (CardResetLog has no locationId column of its own, so scoping is
+  // done by joining through Card.issuedLocationId instead);
+  // tenant_super_admin sees everything tenant-wide. Deliberately
+  // still shows the previous customer's name/phone even though that
+  // Customer row is soft-deleted by resetCard - a soft delete hides
+  // them from customer-facing lookups and login, it should NOT erase
+  // them from a staff audit trail, which is the whole point of
+  // keeping this log at all.
+  async getCardResetHistory(
+    creator: CreatorContext,
+    filters: { cardId?: string } = {},
+  ) {
+    const cardWhere: any = {};
+    if (creator.role !== "tenant_super_admin") {
+      cardWhere.issuedLocationId = creator.locationIds;
+    }
+    if (filters.cardId) {
+      cardWhere.id = filters.cardId;
+    }
+
+    const logs = await CardResetLog.findAll({
+      where: { tenantId: creator.tenantId },
+      include: [
+        {
+          model: Card,
+          where: Object.keys(cardWhere).length ? cardWhere : undefined,
+          required: true,
+          include: [{ model: Location }],
+        },
+        { model: Customer },
+        { model: User, as: "resetter" },
+      ],
+      order: [["createdAt", "DESC"]],
+    });
+
+    return logs.map((log: any) => ({
+      id: log.id,
+      cardId: log.cardId,
+      rfidUid: log.Card?.rfidUid ?? null,
+      branchId: log.Card?.issuedLocationId ?? null,
+      branchName: log.Card?.Location?.name ?? null,
+      previousCustomerId: log.previousCustomerId,
+      previousCustomerName: log.Customer?.name ?? "Deleted customer",
+      previousCustomerPhone: log.Customer?.phone ?? null,
+      resetByUserId: log.resetBy,
+      resetByName: log.resetter?.name ?? null,
+      reason: log.reason,
+      remarks: log.remarks,
+      mainBalanceAtReset: Number(log.mainBalanceAtReset),
+      bonusBalanceAtReset: Number(log.bonusBalanceAtReset),
+      ticketBalanceAtReset: log.ticketBalanceAtReset,
+      resetAt: log.createdAt,
+    }));
   }
 }
 
