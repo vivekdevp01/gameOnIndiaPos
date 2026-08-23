@@ -22,7 +22,14 @@ class Booking extends Model<
   declare id: CreationOptional<string>;
   declare tenantId: string;
   declare locationId: string;
-  declare customerId: string;
+  // Nullable now - a booking can be for a walk-in guest who was never
+  // registered as a full Customer record. Exactly one of customerId
+  // or guestName is expected to be set; enforced in the service, not
+  // the model, since Sequelize validators here would fight the
+  // create-then-associate pattern used elsewhere in this codebase.
+  declare customerId: string | null;
+  declare guestName: string | null;
+  declare guestPhone: string | null;
   declare category: CreationOptional<
     | "birthday_party"
     | "anniversary"
@@ -79,9 +86,11 @@ Booking.init(
     },
     customerId: {
       type: DataTypes.UUID,
-      allowNull: false,
+      allowNull: true,
       references: { model: Customer, key: "id" },
     },
+    guestName: { type: DataTypes.STRING(150), allowNull: true },
+    guestPhone: { type: DataTypes.STRING(20), allowNull: true },
     category: {
       type: DataTypes.ENUM(
         "birthday_party",

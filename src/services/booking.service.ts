@@ -10,6 +10,7 @@ import Location from "../db/models/location";
 import sequelize from "../db/models/sequelize";
 import {
   BadRequestError,
+  ConflictError,
   ForbiddenError,
   NotFoundError,
 } from "../utils/errors/app.error";
@@ -128,14 +129,20 @@ class BookingService {
     }
     await this.assertLocationAllowed(creator, locationId);
 
-    const customer = await Customer.findOne({
-      where: {
-        id: data.customerId,
-        tenantId: creator.tenantId,
-        deletedAt: null,
-      },
-    });
-    if (!customer) throw new NotFoundError("Customer not found");
+    // Exactly one of these is set - the schema's refine() already
+    // guarantees that, this just resolves which path applies. A guest
+    // booking never touches the Customer table at all - no card, no
+    // profile, nothing searchable later, exactly as asked.
+    if (data.customerId) {
+      const customer = await Customer.findOne({
+        where: {
+          id: data.customerId,
+          tenantId: creator.tenantId,
+          deletedAt: null,
+        },
+      });
+      if (!customer) throw new NotFoundError("Customer not found");
+    }
 
     if (data.category === "other" && !data.customCategory?.trim()) {
       throw new BadRequestError('Enter a category name when using "Other"');
@@ -162,6 +169,15 @@ class BookingService {
       await this.assertHostValid(creator.tenantId, locationId, data.hostId);
     }
 
+    await this.assertNoConflict(
+      creator.tenantId,
+      locationId,
+      data.eventDate,
+      data.startTime,
+      data.durationHours,
+      data.roomId,
+    );
+
     // Staff typing this in directly IS the confirmation - there's no
     // "pending review" step for a booking the store manager themselves
     // created, unlike an online request nobody at the store has seen
@@ -169,7 +185,9 @@ class BookingService {
     const booking = await Booking.create({
       tenantId: creator.tenantId,
       locationId,
-      customerId: data.customerId,
+      customerId: data.customerId || null,
+      guestName: data.guestName?.trim() || null,
+      guestPhone: data.guestPhone?.trim() || null,
       category: data.category,
       customCategory: data.category === "other" ? data.customCategory! : null,
       eventDate: data.eventDate,
@@ -283,6 +301,32 @@ class BookingService {
       );
     }
 
+    // Only worth re-checking when the actual scheduling inputs
+    // change - editing notes or guest counts can't create a new
+    // conflict, and re-running this on every edit would be wasted
+    // work for the common case.
+    const nextEventDate = data.eventDate ?? booking.eventDate;
+    const nextStartTime = data.startTime ?? booking.startTime;
+    const nextDurationHours =
+      data.durationHours ?? Number(booking.durationHours);
+    const nextRoomId = data.roomId !== undefined ? data.roomId : booking.roomId;
+    const schedulingChanged =
+      data.eventDate !== undefined ||
+      data.startTime !== undefined ||
+      data.durationHours !== undefined ||
+      data.roomId !== undefined;
+    if (schedulingChanged) {
+      await this.assertNoConflict(
+        creator.tenantId,
+        booking.locationId,
+        nextEventDate,
+        nextStartTime,
+        nextDurationHours,
+        nextRoomId,
+        booking.id,
+      );
+    }
+
     // Changing which package is attached means the snapshot has to
     // change with it - otherwise the confirmation would keep showing
     // whatever the OLD package promised. Explicitly clearing the
@@ -308,19 +352,24 @@ class BookingService {
     await booking.update({
       category: nextCategory,
       customCategory: nextCategory === "other" ? nextCustomCategory : null,
-      eventDate: data.eventDate ?? booking.eventDate,
-      startTime: data.startTime ?? booking.startTime,
-      durationHours:
-        data.durationHours != null
-          ? String(data.durationHours)
-          : booking.durationHours,
+      guestName:
+        data.guestName !== undefined
+          ? data.guestName.trim()
+          : booking.guestName,
+      guestPhone:
+        data.guestPhone !== undefined
+          ? data.guestPhone.trim()
+          : booking.guestPhone,
+      eventDate: nextEventDate,
+      startTime: nextStartTime,
+      durationHours: String(nextDurationHours),
       guestsAdults: data.guestsAdults ?? booking.guestsAdults,
       guestsChildren: data.guestsChildren ?? booking.guestsChildren,
       packageId:
         data.packageId !== undefined ? data.packageId : booking.packageId,
       packageSnapshot,
       price: data.price != null ? String(data.price) : booking.price,
-      roomId: data.roomId !== undefined ? data.roomId : booking.roomId,
+      roomId: nextRoomId,
       hostId: data.hostId !== undefined ? data.hostId : booking.hostId,
       notes: data.notes !== undefined ? data.notes : booking.notes,
     });
@@ -338,6 +387,19 @@ class BookingService {
         `Can't confirm a booking that's already ${booking.status}`,
       );
     }
+    // A requested booking (from the future app-side flow, or one left
+    // pending) might now conflict with something confirmed since it
+    // was made - worth catching at the moment it becomes a real
+    // commitment, same as createBooking's auto-confirm already does.
+    await this.assertNoConflict(
+      creator.tenantId,
+      booking.locationId,
+      booking.eventDate,
+      booking.startTime,
+      Number(booking.durationHours),
+      booking.roomId,
+      booking.id,
+    );
     await booking.update({
       status: "confirmed",
       confirmedBy: creator.userId,
@@ -483,6 +545,62 @@ class BookingService {
     });
     if (!host) {
       throw new BadRequestError("That employee isn't available at this branch");
+    }
+  }
+
+  private timeToMinutes(t: string): number {
+    const [h, m] = t.split(":").map(Number);
+    return h * 60 + m;
+  }
+
+  // The actual fix for "how can two bookings exist at the same time
+  // in the same store" - checked on both create and update, since
+  // changing a time or room on an existing booking can create a new
+  // conflict just as easily as making a fresh one can. Two bookings
+  // whose times overlap are only allowed to coexist when BOTH have a
+  // different, explicitly assigned room - proof they're genuinely in
+  // separate physical spaces. Anything else (same room, or either one
+  // missing a room) is treated as a conflict, since there's no way to
+  // be sure they're not competing for the same space.
+  private async assertNoConflict(
+    tenantId: string,
+    locationId: string,
+    eventDate: string,
+    startTime: string,
+    durationHours: number,
+    roomId: string | null | undefined,
+    excludeBookingId?: string,
+  ) {
+    const newStart = this.timeToMinutes(startTime);
+    const newEnd = newStart + Math.round(durationHours * 60);
+
+    const where: any = {
+      tenantId,
+      locationId,
+      eventDate,
+      status: { [Op.notIn]: ["cancelled", "completed"] },
+    };
+    if (excludeBookingId) where.id = { [Op.ne]: excludeBookingId };
+
+    const sameDayBookings = await Booking.findAll({ where });
+
+    for (const existing of sameDayBookings) {
+      const existingStart = this.timeToMinutes(existing.startTime);
+      const existingEnd =
+        existingStart + Math.round(parseFloat(existing.durationHours) * 60);
+      const overlaps = newStart < existingEnd && existingStart < newEnd;
+      if (!overlaps) continue;
+
+      const differentAssignedRooms =
+        roomId && existing.roomId && roomId !== existing.roomId;
+      if (differentAssignedRooms) continue;
+
+      throw new ConflictError(
+        `This overlaps with an existing ${existing.status} booking at ${existing.startTime.slice(0, 5)} (${Number(existing.durationHours)}h)` +
+          (existing.roomId
+            ? ""
+            : " - assign different rooms to both bookings to allow them to run at the same time"),
+      );
     }
   }
 

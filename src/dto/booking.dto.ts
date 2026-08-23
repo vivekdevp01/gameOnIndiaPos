@@ -25,22 +25,37 @@ export type BookingSource = (typeof BOOKING_SOURCES)[number];
 const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
 const timeRegex = /^\d{2}:\d{2}(:\d{2})?$/;
 
-export const createBookingSchema = z.object({
-  locationId: z.string().uuid().optional(), // required for superadmin, ignored (filled from own branch) for location_admin
-  customerId: z.string().uuid(),
-  category: z.enum(BOOKING_CATEGORIES),
-  customCategory: z.string().max(100).optional(),
-  eventDate: z.string().regex(dateRegex, "Use YYYY-MM-DD"),
-  startTime: z.string().regex(timeRegex, "Use HH:MM"),
-  durationHours: z.number().positive().max(24),
-  guestsAdults: z.number().int().min(0).default(0),
-  guestsChildren: z.number().int().min(0).default(0),
-  packageId: z.string().uuid().optional(),
-  price: z.number().min(0),
-  roomId: z.string().uuid().optional(),
-  hostId: z.string().uuid().optional(),
-  notes: z.string().optional(),
-});
+// Exactly one of customerId or guestName is required - a booking
+// either traces to a real, searchable Customer record, or it's for a
+// one-off guest who was never registered (never gets a card, never
+// shows up in customer search, exists only on this booking). Refined
+// below rather than making both optional independently, so the two
+// paths can't accidentally both be set (which name would be
+// authoritative?) or both be empty (nobody to book for).
+export const createBookingSchema = z
+  .object({
+    locationId: z.string().uuid().optional(), // required for superadmin, ignored (filled from own branch) for location_admin
+    customerId: z.string().uuid().optional(),
+    guestName: z.string().min(1).max(150).optional(),
+    guestPhone: z.string().max(20).optional(),
+    category: z.enum(BOOKING_CATEGORIES),
+    customCategory: z.string().max(100).optional(),
+    eventDate: z.string().regex(dateRegex, "Use YYYY-MM-DD"),
+    startTime: z.string().regex(timeRegex, "Use HH:MM"),
+    durationHours: z.number().positive().max(24),
+    guestsAdults: z.number().int().min(0).default(0),
+    guestsChildren: z.number().int().min(0).default(0),
+    packageId: z.string().uuid().optional(),
+    price: z.number().min(0),
+    roomId: z.string().uuid().optional(),
+    hostId: z.string().uuid().optional(),
+    notes: z.string().optional(),
+  })
+  .refine((data) => !!data.customerId !== !!data.guestName, {
+    message:
+      "Provide either an existing customer or a guest name, not both or neither",
+    path: ["customerId"],
+  });
 export type CreateBookingDTO = z.infer<typeof createBookingSchema>;
 
 // Everything here is optional - this is a PATCH, used for editing
@@ -51,6 +66,8 @@ export type CreateBookingDTO = z.infer<typeof createBookingSchema>;
 export const updateBookingSchema = z.object({
   category: z.enum(BOOKING_CATEGORIES).optional(),
   customCategory: z.string().max(100).optional(),
+  guestName: z.string().min(1).max(150).optional(),
+  guestPhone: z.string().max(20).optional(),
   eventDate: z.string().regex(dateRegex, "Use YYYY-MM-DD").optional(),
   startTime: z.string().regex(timeRegex, "Use HH:MM").optional(),
   durationHours: z.number().positive().max(24).optional(),
