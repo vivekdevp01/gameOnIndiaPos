@@ -14,6 +14,7 @@ import logger from "./config/logger.config";
 import { attachCorrelationIdMiddleware } from "./middlewares/correlation.middleware";
 // import { getMqttClient } from "./devices/mqtt.client";
 import { swaggerSpec } from "./config/swagger.config";
+import { startScheduler } from "./cron/scheduler";
 // import readerGatewayRouter from "./routers/v1/readerGateway.router";
 const app = express();
 
@@ -48,5 +49,6 @@ app.listen(serverConfig.PORT, () => {
   logger.info(`Press Ctrl+C to stop the server.`);
   // await sequelize.authenticate(); // Test the connection to the database
   logger.info("Database connection has been established successfully.");
+  startScheduler();
   // getMqttClient();
 });
