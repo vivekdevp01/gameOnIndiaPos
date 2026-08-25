@@ -15,6 +15,7 @@ import { attachCorrelationIdMiddleware } from "./middlewares/correlation.middlew
 // import { getMqttClient } from "./devices/mqtt.client";
 import { swaggerSpec } from "./config/swagger.config";
 import { startScheduler } from "./cron/scheduler";
+import healthRouter from "./routers/v1/health.router";
 // import readerGatewayRouter from "./routers/v1/readerGateway.router";
 const app = express();
 
@@ -32,6 +33,7 @@ app.use(express.json());
  */
 
 app.use(attachCorrelationIdMiddleware);
+app.use("/health", healthRouter);
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.use("/api/v1", v1Router);
 app.use("/api/v2", v2Router);

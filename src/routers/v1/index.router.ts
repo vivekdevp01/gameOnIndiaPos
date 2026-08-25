@@ -26,6 +26,7 @@ import employeeRouter from "./employee.router";
 import bookingRouter from "./booking.router";
 import priceScheduleRouter from "./priceSchedule.router";
 import automationRuleRouter from "./automationRule.router";
+import offlineSyncRouter from "./offlineSync.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
 const v1Router = express.Router();
@@ -57,6 +58,8 @@ v1Router.use("/employees", employeeRouter);
 v1Router.use("/bookings", bookingRouter);
 v1Router.use("/price-schedules", priceScheduleRouter);
 v1Router.use("/automation-rules", automationRuleRouter);
+v1Router.use("/offline", offlineSyncRouter);
+
 // v1Router.use("/customer-profile", customerProfileRouter);
 
 export default v1Router;
