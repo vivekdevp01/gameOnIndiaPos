@@ -1,6 +1,9 @@
 // src/services/offlineSync.service.ts
+import { Op } from "sequelize";
 import sequelize from "../db/models/sequelize";
 import Card from "../db/models/card";
+import Location from "../db/models/location";
+import User from "../db/models/user";
 import WalletTransaction from "../db/models/walletTransaction";
 import OfflineSyncLog from "../db/models/offlineSyncLog";
 import { NotFoundError } from "../utils/errors/app.error";
@@ -137,6 +140,47 @@ class OfflineSyncService {
     }
 
     return { synced, skipped, flagged };
+  }
+
+  // Powers the offline sync history page - every synced action, with
+  // the actual card RFID, branch name, and cashier name resolved
+  // rather than raw foreign key IDs, since that's what's actually
+  // useful to read in a table.
+  async listLogs(
+    creator: CreatorContext,
+    filters: { locationId?: string; status?: "applied" | "flagged" } = {},
+  ) {
+    const where: any = { tenantId: creator.tenantId };
+    if (creator.role === "tenant_super_admin") {
+      if (filters.locationId) where.locationId = filters.locationId;
+    } else {
+      where.locationId = { [Op.in]: creator.locationIds };
+    }
+    if (filters.status) where.status = filters.status;
+
+    const logs = await OfflineSyncLog.findAll({
+      where,
+      include: [
+        { model: Card, attributes: ["id", "rfidUid"] },
+        { model: Location, attributes: ["id", "name"] },
+        { model: User, as: "applier", attributes: ["id", "name"] },
+      ],
+      order: [["appliedAt", "DESC"]],
+      limit: 200,
+    });
+
+    return logs.map((log: any) => ({
+      id: log.id,
+      actionType: log.actionType,
+      amount: log.amount,
+      status: log.status,
+      balanceAfter: log.balanceAfter,
+      clientRecordedAt: log.clientRecordedAt,
+      appliedAt: log.appliedAt,
+      rfidUid: log.Card?.rfidUid ?? "—",
+      branchName: log.Location?.name ?? "—",
+      appliedByName: log.applier?.name ?? "—",
+    }));
   }
 }
 

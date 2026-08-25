@@ -1,6 +1,9 @@
 // src/routers/v1/offlineSync.router.ts
 import express from "express";
-import { syncOfflineQueueHandler } from "../../controllers/offlineSync.controller";
+import {
+  syncOfflineQueueHandler,
+  listOfflineSyncLogsHandler,
+} from "../../controllers/offlineSync.controller";
 import { validateRequestBody } from "../../validators";
 import { syncOfflineQueueSchema } from "../../dto/offlineSync.dto";
 import { authenticate } from "../../middlewares/authenticate.middleware";
@@ -17,6 +20,12 @@ offlineSyncRouter.post(
   authorize("tenant_super_admin", "location_admin", "cashier"),
   validateRequestBody(syncOfflineQueueSchema),
   syncOfflineQueueHandler,
+);
+
+offlineSyncRouter.get(
+  "/logs",
+  authorize("tenant_super_admin", "location_admin"),
+  listOfflineSyncLogsHandler,
 );
 
 export default offlineSyncRouter;

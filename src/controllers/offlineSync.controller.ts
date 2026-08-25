@@ -37,3 +37,21 @@ export async function syncOfflineQueueHandler(
     success: true,
   });
 }
+
+export async function listOfflineSyncLogsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const logs = await offlineSyncService.listLogs(creator, {
+    locationId: req.query.locationId as string | undefined,
+    status: req.query.status as "applied" | "flagged" | undefined,
+  });
+
+  res.status(StatusCodes.OK).json({
+    message: "Offline sync logs retrieved successfully",
+    data: logs,
+    success: true,
+  });
+}
