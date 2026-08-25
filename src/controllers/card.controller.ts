@@ -1618,6 +1618,7 @@ export async function getBranchCardCacheHandler(
   const cards = await cardService.listActiveCardsForBranchCache(
     creator,
     locationId,
+    req.query.updatedSince as string | undefined,
   );
 
   res.status(StatusCodes.OK).json({
