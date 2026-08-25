@@ -1,6 +1,7 @@
 // src/services/offlineSync.service.ts
 import sequelize from "../db/models/sequelize";
 import Card from "../db/models/card";
+import WalletTransaction from "../db/models/walletTransaction";
 import OfflineSyncLog from "../db/models/offlineSyncLog";
 import { NotFoundError } from "../utils/errors/app.error";
 import { SyncOfflineQueueDTO } from "../dto/offlineSync.dto";
@@ -55,11 +56,16 @@ class OfflineSyncService {
         }
 
         const currentBalance = parseFloat(card.mainBalance);
+        const currentBonus = parseFloat(card.bonusBalance);
         let newBalance: number;
+        let newBonusBalance = currentBonus;
         let status: "applied" | "flagged" = "applied";
 
         if (action.actionType === "recharge") {
           newBalance = currentBalance + action.amount;
+          if (action.amountBonus) {
+            newBonusBalance = currentBonus + action.amountBonus;
+          }
         } else {
           newBalance = currentBalance - action.amount;
           // Past the buffer means the offline device let this go
@@ -71,8 +77,35 @@ class OfflineSyncService {
           }
         }
 
-        await card.update(
-          { mainBalance: newBalance.toFixed(2) },
+        const cardUpdates: any = { mainBalance: newBalance.toFixed(2) };
+        if (newBonusBalance !== currentBonus) {
+          cardUpdates.bonusBalance = newBonusBalance.toFixed(2);
+        }
+        await card.update(cardUpdates, { transaction });
+
+        // Matches the real shape confirmed from package.service.ts's
+        // assignPackage - so an offline recharge shows up in wallet
+        // history and EOD revenue the same way an online one does,
+        // not as an invisible balance change nobody can trace later.
+        await WalletTransaction.create(
+          {
+            tenantId: creator.tenantId,
+            cardId: action.cardId,
+            locationId: action.locationId,
+            cashierId: creator.userId,
+            type: action.actionType,
+            amountMain: action.amount.toFixed(2),
+            amountBonus: (action.amountBonus ?? 0).toFixed(2),
+            amountTickets: 0,
+            discountPct: "0.00",
+            finalAmount: action.amount.toFixed(2),
+            paymentMode: null,
+            packageId: null,
+            referenceId: `offline-sync-${action.id}`,
+            balanceAfterMain: newBalance.toFixed(2),
+            balanceAfterBonus: newBonusBalance.toFixed(2),
+            balanceAfterTickets: card.ticketBalance,
+          } as any,
           { transaction },
         );
 
