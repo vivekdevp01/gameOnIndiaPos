@@ -21,6 +21,6 @@ export const syncActionSchema = z.object({
 });
 
 export const syncOfflineQueueSchema = z.object({
-  actions: z.array(syncActionSchema).min(1),
+  items: z.array(syncActionSchema).min(1),
 });
 export type SyncOfflineQueueDTO = z.infer<typeof syncOfflineQueueSchema>;
