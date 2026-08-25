@@ -24,7 +24,7 @@ offlineSyncRouter.post(
 
 offlineSyncRouter.get(
   "/logs",
-  authorize("tenant_super_admin", "location_admin"),
+  authorize("tenant_super_admin", "location_admin", "cashier"),
   listOfflineSyncLogsHandler,
 );
 
