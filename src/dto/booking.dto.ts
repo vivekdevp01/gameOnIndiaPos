@@ -137,4 +137,24 @@ export const updateRoomSchema = z.object({
   capacity: z.number().int().positive().optional(),
   status: z.enum(["active", "inactive"]).optional(),
 });
+// Add to src/dto/booking.dto.ts, alongside recordBookingPaymen
+
+// Same shape and same reasoning as editPaymentModeSchema in
+// cardReset.dto.ts - lowercase here since BookingPayment.tender uses
+// lowercase ("cash"/"card"/"upi") where WalletTransaction.paymentMode
+// uses uppercase. No MIXED/split equivalent exists on booking
+// payments at all, so there's nothing to exclude here the way the
+// card version excludes editing into MIXED.
 export type UpdateRoomDTO = z.infer<typeof updateRoomSchema>;
+export const editBookingPaymentTenderSchema = z.object({
+  newTender: z.enum(["cash", "card", "upi"], {
+    message: "newTender must be cash, card, or upi",
+  }),
+  reason: z
+    .string()
+    .min(1, "A reason is required when correcting a payment's tender")
+    .max(500),
+});
+export type EditBookingPaymentTenderDTO = z.infer<
+  typeof editBookingPaymentTenderSchema
+>;

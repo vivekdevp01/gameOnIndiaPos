@@ -54,4 +54,23 @@ export type RecycleLostCardDTO = z.infer<typeof recycleLostCardSchema>;
 export const archiveCardSchema = z.object({
   reason: z.string().min(1, "A reason is required"),
 });
+// Add to src/dto/cardReset.dto.ts (or wherever makes sense alongside
+// your other card-related DTOs).
+// import { z } from "zod";
+
+// Deliberately excludes MIXED (split payments) from what you can
+// correct TO - editing a single mistaken tender (Cash -> UPI) is a
+// simple, safe fix. Editing INTO a split payment would need real
+// split amounts entered, which is a different, bigger action than
+// "fix a typo" - not something to fold into this endpoint.
+export const editPaymentModeSchema = z.object({
+  newPaymentMode: z.enum(["CASH", "CARD", "UPI"], {
+    message: "newPaymentMode must be CASH, CARD, or UPI",
+  }),
+  reason: z
+    .string()
+    .min(1, "A reason is required when correcting a payment mode")
+    .max(500),
+});
+export type EditPaymentModeDTO = z.infer<typeof editPaymentModeSchema>;
 export type ArchiveCardDTO = z.infer<typeof archiveCardSchema>;
