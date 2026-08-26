@@ -4683,7 +4683,6 @@
 // }
 
 // export default new CardService();
-
 import { Transaction, Op } from "sequelize";
 import { v4 as uuidv4 } from "uuid";
 import cardRepository from "../repositories/card.repository";
@@ -5228,28 +5227,15 @@ class CardService {
       hops++;
     }
 
-    // TEMPORARY - remove once the history-leak bug is confirmed fixed.
-    console.log(
-      "[getTransactionHistory] chain for card",
-      cardId,
-      ":",
-      JSON.stringify(chain, null, 2),
-    );
-
     const txsPerCard = await Promise.all(
       chain.map(async ({ cardId: id, assignedAt }) => {
         const cardTxs = await walletTransactionRepository.findByCardForTenant(
           tenantId,
           id,
         );
-        const filtered = assignedAt
+        return assignedAt
           ? cardTxs.filter((t) => new Date(t.createdAt) >= assignedAt)
           : cardTxs;
-        // TEMPORARY - remove once confirmed fixed.
-        console.log(
-          `[getTransactionHistory] card ${id}: assignedAt=${assignedAt}, total=${cardTxs.length}, afterFilter=${filtered.length}`,
-        );
-        return filtered;
       }),
     );
     const txs = txsPerCard.flat();
@@ -5693,6 +5679,14 @@ class CardService {
           timePlayBalance: "0.00",
           status: "unassigned",
           assignedAt: null,
+          // FIXED - a reissue chain should only ever carry history
+          // forward for the SAME customer getting a replacement card.
+          // A reset severs the customer relationship entirely, so it
+          // needs to sever this link too - otherwise a future,
+          // completely unrelated customer who ends up on this same
+          // physical card inherits the old reissue chain's full
+          // history via getTransactionHistory's backward walk.
+          previousCardId: null,
         } as any,
         { transaction },
       );
@@ -5775,6 +5769,10 @@ class CardService {
           timePlayBalance: "0.00",
           status: "unassigned",
           assignedAt: null,
+          // FIXED - same gap as resetCard: recycling this card for a
+          // future customer must not carry over a stale reissue-chain
+          // link from whoever had it before.
+          previousCardId: null,
         } as any,
         { transaction },
       );
