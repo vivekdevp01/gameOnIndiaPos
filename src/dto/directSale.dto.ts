@@ -54,6 +54,7 @@ export type CreateDirectSaleDTO = z.infer<typeof createDirectSaleSchema>;
 
 export const listDirectSalesSchema = z.object({
   locationId: z.string().uuid().optional(),
+  customerId: z.string().uuid().optional(),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
   page: z.coerce.number().int().min(1).default(1),

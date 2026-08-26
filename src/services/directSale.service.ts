@@ -6,6 +6,7 @@ import InventoryItem from "../db/models/inventoryItem";
 import DirectSale from "../db/models/directSale";
 import DirectSaleItem from "../db/models/directSaleItem";
 import User from "../db/models/user";
+import Customer from "../db/models/customer";
 import { LocationRepository } from "../repositories/location.repository";
 import paymentSplitRepository from "../repositories/paymentSplit.repository";
 import inventoryMovementRepository from "../repositories/inventorymovement.repository";
@@ -269,6 +270,7 @@ class DirectSaleService {
     } else {
       where.locationId = { [Op.in]: creator.locationIds };
     }
+    if (query.customerId) where.customerId = query.customerId;
     if (query.startDate || query.endDate) {
       where.createdAt = {};
       if (query.startDate)
@@ -283,6 +285,11 @@ class DirectSaleService {
       include: [
         { model: DirectSaleItem },
         { model: User, as: "cashier", attributes: ["id", "name"] },
+        // FIXED - customerId was always being stored correctly, but
+        // never actually surfaced anywhere - there was no way to see
+        // which customer (if any) a sale was linked to, even though
+        // the data was sitting right there in the database.
+        { model: Customer, attributes: ["id", "name", "phone"] },
       ],
       order: [["createdAt", "DESC"]],
       limit: query.pageSize,
@@ -315,6 +322,12 @@ class DirectSaleService {
       paymentMode: sale.paymentMode,
       receiptNumber: sale.receiptNumber,
       cashierName: sale.cashier?.name ?? "—",
+      // customerId stays null for a genuine walk-up sale - that's
+      // correct, not a bug. When it IS set, this now actually shows
+      // who it was.
+      customerId: sale.customerId,
+      customerName: sale.Customer?.name ?? null,
+      customerPhone: sale.Customer?.phone ?? null,
       items: (sale.DirectSaleItems ?? []).map((i: any) => ({
         itemName: i.itemName,
         qty: i.qty,
