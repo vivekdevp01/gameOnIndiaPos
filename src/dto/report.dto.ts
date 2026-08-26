@@ -60,3 +60,34 @@ export const customerPackageReportQuerySchema = z.object({
 export type CustomerPackageReportQuery = z.infer<
   typeof customerPackageReportQuerySchema
 >;
+// Add both of these to src/dto/report.dto.ts, alongside your existing
+// paymentReportQuerySchema, lostCardReportQuerySchema, etc.
+// import { z } from "zod";
+
+export const tokenRedeemReportQuerySchema = z.object({
+  startDate: z.string({ message: "startDate is required" }),
+  endDate: z.string({ message: "endDate is required" }),
+  locationId: z.string().uuid().optional(),
+  // Optional - lets the frontend show "only tickets given out" or
+  // "only tickets spent" as a filter, without needing two separate
+  // endpoints for what's really the same underlying data.
+  direction: z.enum(["credit", "redeem"]).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type TokenRedeemReportQuery = z.infer<
+  typeof tokenRedeemReportQuerySchema
+>;
+
+export const directSaleReportQuerySchema = z.object({
+  startDate: z.string({ message: "startDate is required" }),
+  endDate: z.string({ message: "endDate is required" }),
+  locationId: z.string().uuid().optional(),
+  // Optional - "only prizes sold for cash" vs "only plain inventory
+  // items sold" vs everything, same pattern as direction above.
+  source: z.enum(["prize", "inventory"]).optional(),
+  paymentMode: z.enum(["CASH", "CARD", "UPI", "MIXED"]).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type DirectSaleReportQuery = z.infer<typeof directSaleReportQuerySchema>;

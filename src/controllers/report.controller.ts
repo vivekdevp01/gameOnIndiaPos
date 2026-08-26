@@ -139,6 +139,8 @@ import {
   lostCardReportQuerySchema,
   customerActivityReportQuerySchema,
   customerPackageReportQuerySchema,
+  directSaleReportQuerySchema,
+  tokenRedeemReportQuerySchema,
 } from "../dto/report.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
 
@@ -162,13 +164,11 @@ export async function getPaymentReportHandler(
   const creator = requireCreatorContext(req);
   const query = paymentReportQuerySchema.parse(req.query);
   const result = await reportService.getPaymentReport(creator, query);
-  res
-    .status(StatusCodes.OK)
-    .json({
-      message: "Payment report generated successfully",
-      data: result,
-      success: true,
-    });
+  res.status(StatusCodes.OK).json({
+    message: "Payment report generated successfully",
+    data: result,
+    success: true,
+  });
 }
 
 export async function getLostCardReportHandler(
@@ -179,13 +179,11 @@ export async function getLostCardReportHandler(
   const creator = requireCreatorContext(req);
   const query = lostCardReportQuerySchema.parse(req.query);
   const result = await reportService.getLostCardReport(creator, query);
-  res
-    .status(StatusCodes.OK)
-    .json({
-      message: "Lost card report generated successfully",
-      data: result,
-      success: true,
-    });
+  res.status(StatusCodes.OK).json({
+    message: "Lost card report generated successfully",
+    data: result,
+    success: true,
+  });
 }
 
 export async function getCustomerActivityReportHandler(
@@ -196,13 +194,11 @@ export async function getCustomerActivityReportHandler(
   const creator = requireCreatorContext(req);
   const query = customerActivityReportQuerySchema.parse(req.query);
   const result = await reportService.getCustomerActivityReport(creator, query);
-  res
-    .status(StatusCodes.OK)
-    .json({
-      message: "Customer activity report generated successfully",
-      data: result,
-      success: true,
-    });
+  res.status(StatusCodes.OK).json({
+    message: "Customer activity report generated successfully",
+    data: result,
+    success: true,
+  });
 }
 
 export async function getCustomerPackageReportHandler(
@@ -213,11 +209,39 @@ export async function getCustomerPackageReportHandler(
   const creator = requireCreatorContext(req);
   const query = customerPackageReportQuerySchema.parse(req.query);
   const result = await reportService.getCustomerPackageReport(creator, query);
-  res
-    .status(StatusCodes.OK)
-    .json({
-      message: "Customer package report generated successfully",
-      data: result,
-      success: true,
-    });
+  res.status(StatusCodes.OK).json({
+    message: "Customer package report generated successfully",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getTokenRedeemReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const query = tokenRedeemReportQuerySchema.parse(req.query);
+  const result = await reportService.getTokenRedeemReport(creator, query);
+  res.status(StatusCodes.OK).json({
+    message: "Token redeem report generated successfully",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getDirectSaleReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const query = directSaleReportQuerySchema.parse(req.query);
+  const result = await reportService.getDirectSaleReport(creator, query);
+  res.status(StatusCodes.OK).json({
+    message: "Direct sale report generated successfully",
+    data: result,
+    success: true,
+  });
 }
