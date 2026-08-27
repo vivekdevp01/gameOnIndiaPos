@@ -38,6 +38,17 @@ function startOfToday() {
   d.setHours(0, 0, 0, 0);
   return d;
 }
+// NEW - lets the dashboard show any single day, not just today.
+// Passing no date keeps the existing live behavior (end bound is
+// "right now," so today's numbers keep updating through the day) -
+// a specific date uses the full 00:00-23:59 window instead, since a
+// past day is never still "in progress."
+function dayBounds(dateStr?: string): [Date, Date] {
+  if (!dateStr) {
+    return [startOfToday(), new Date()];
+  }
+  return [new Date(`${dateStr}T00:00:00`), new Date(`${dateStr}T23:59:59`)];
+}
 function startOfMonth() {
   const d = new Date();
   d.setDate(1);
@@ -162,10 +173,12 @@ class DashboardService {
     return byTender;
   }
 
-  async getSuperAdminDashboard(creator: CreatorContext) {
+  async getSuperAdminDashboard(creator: CreatorContext, selectedDate?: string) {
     const locations = await Location.findAll({
       where: { tenantId: creator.tenantId, status: "active" },
     });
+
+    const [dayStart, dayEnd] = dayBounds(selectedDate);
 
     const monthRevenue = await this.getRevenue(
       creator.tenantId,
@@ -176,8 +189,8 @@ class DashboardService {
     const footfall = await this.getFootfall(
       creator.tenantId,
       undefined,
-      startOfToday(),
-      new Date(),
+      dayStart,
+      dayEnd,
     );
 
     const [activeCards, allActiveCardsForLiability] = await Promise.all([
@@ -271,12 +284,7 @@ class DashboardService {
           branchCards,
           branchLowStock,
         ] = await Promise.all([
-          this.getRevenue(
-            creator.tenantId,
-            [loc.id],
-            startOfToday(),
-            new Date(),
-          ),
+          this.getRevenue(creator.tenantId, [loc.id], dayStart, dayEnd),
           this.getRevenue(
             creator.tenantId,
             [loc.id],
@@ -289,12 +297,7 @@ class DashboardService {
             lastMonthStart,
             lastMonthEnd,
           ),
-          this.getFootfall(
-            creator.tenantId,
-            [loc.id],
-            startOfToday(),
-            new Date(),
-          ),
+          this.getFootfall(creator.tenantId, [loc.id], dayStart, dayEnd),
           WalletTransaction.count({
             where: {
               tenantId: creator.tenantId,
@@ -417,7 +420,7 @@ class DashboardService {
     if (zeroRevenueBranches.length > 0) {
       alerts.push({
         level: "warning",
-        message: `${zeroRevenueBranches.length} branch${zeroRevenueBranches.length === 1 ? "" : "es"} with no recorded revenue today: ${zeroRevenueBranches.map((b) => b.name).join(", ")}`,
+        message: `${zeroRevenueBranches.length} branch${zeroRevenueBranches.length === 1 ? "" : "es"} with no recorded revenue ${selectedDate ? `on ${selectedDate}` : "today"}: ${zeroRevenueBranches.map((b) => b.name).join(", ")}`,
       });
     }
     const decliningBranches = branchRows.filter(
@@ -430,18 +433,22 @@ class DashboardService {
       });
     }
 
-    // Real recent activity feed - last 10 transactions across every
-    // branch, resolved to actual customer/branch/staff names, not
-    // just raw IDs. Powers the "click to see recent activity"
-    // drawer on the dashboard.
+    // Real recent activity feed - last 25 transactions, resolved to
+    // actual customer/branch/staff names, not just raw IDs. Scoped
+    // to the selected date when one is chosen, so the feed matches
+    // whichever day the rest of the dashboard is showing rather than
+    // always being "most recent regardless of date."
     const recentTxs = await WalletTransaction.findAll({
       where: {
         tenantId: creator.tenantId,
         type: "recharge",
         isReversed: false,
+        ...(selectedDate
+          ? { createdAt: { [Op.between]: [dayStart, dayEnd] } }
+          : {}),
       },
       order: [["createdAt", "DESC"]],
-      limit: 50,
+      limit: 25,
     });
     const recentCardIds = [...new Set(recentTxs.map((t) => t.cardId))];
     const recentCards = recentCardIds.length
@@ -473,6 +480,7 @@ class DashboardService {
     });
 
     return {
+      selected_date: selectedDate || null,
       kpis: {
         revenue_month: monthRevenue.total.toFixed(2),
         branches: locations.length,
@@ -501,33 +509,38 @@ class DashboardService {
     };
   }
 
-  async getStoreManagerDashboard(creator: CreatorContext) {
+  async getStoreManagerDashboard(
+    creator: CreatorContext,
+    selectedDate?: string,
+  ) {
     const locationIds = creator.locationIds;
+    const [dayStart, dayEnd] = dayBounds(selectedDate);
 
     const todayRevenue = await this.getRevenue(
       creator.tenantId,
       locationIds,
-      startOfToday(),
-      new Date(),
+      dayStart,
+      dayEnd,
     );
     const footfall = await this.getFootfall(
       creator.tenantId,
       locationIds,
-      startOfToday(),
-      new Date(),
+      dayStart,
+      dayEnd,
     );
     const tender = await this.getTenderBreakdown(
       creator.tenantId,
       locationIds,
-      startOfToday(),
-      new Date(),
+      dayStart,
+      dayEnd,
     );
 
     // Customer breakdown for this branch specifically - total ever
     // registered here, how many are new this month, the rest are
     // returning. Mirrors the same fields branchRows already carries
     // for superadmin's per-branch drawer, so both views tell the
-    // same story.
+    // same story. Deliberately NOT date-scoped by selectedDate - this
+    // is "who this branch has ever had," not tied to a single day.
     const [totalCustomers, newCustomersThisMonth] = await Promise.all([
       Customer.count({
         where: {
@@ -548,27 +561,27 @@ class DashboardService {
       where: {
         tenantId: creator.tenantId,
         locationId: { [Op.in]: locationIds },
-        createdAt: { [Op.gte]: startOfToday() },
+        createdAt: { [Op.between]: [dayStart, dayEnd] },
       },
     });
 
-    // Hourly breakdown of today's revenue - same "pull once, group in
-    // memory" tradeoff as the 30-day series above.
-    const todayTxs = await WalletTransaction.findAll({
+    // Hourly breakdown for the selected day - same "pull once, group
+    // in memory" tradeoff as the 30-day series above.
+    const dayTxs = await WalletTransaction.findAll({
       where: {
         tenantId: creator.tenantId,
         type: "recharge",
         isReversed: false,
         locationId: { [Op.in]: locationIds },
-        createdAt: { [Op.gte]: startOfToday() },
+        createdAt: { [Op.between]: [dayStart, dayEnd] },
       },
       attributes: ["finalAmount", "createdAt"],
     });
-    const todaySales = await DirectSale.findAll({
+    const daySales = await DirectSale.findAll({
       where: {
         tenantId: creator.tenantId,
         locationId: { [Op.in]: locationIds },
-        createdAt: { [Op.gte]: startOfToday() },
+        createdAt: { [Op.between]: [dayStart, dayEnd] },
       },
       attributes: ["totalAmount", "createdAt"],
     });
@@ -576,12 +589,12 @@ class DashboardService {
     for (let h = 0; h < 24; h++) {
       byHour.set(String(h).padStart(2, "0") + ":00", 0);
     }
-    for (const t of todayTxs) {
+    for (const t of dayTxs) {
       const hour =
         String(new Date(t.createdAt).getHours()).padStart(2, "0") + ":00";
       byHour.set(hour, (byHour.get(hour) ?? 0) + parseFloat(t.finalAmount));
     }
-    for (const s of todaySales) {
+    for (const s of daySales) {
       const hour =
         String(new Date(s.createdAt).getHours()).padStart(2, "0") + ":00";
       byHour.set(hour, (byHour.get(hour) ?? 0) + parseFloat(s.totalAmount));
@@ -599,16 +612,20 @@ class DashboardService {
       },
     });
 
-    // Real recent activity at this branch specifically.
+    // Recent activity at this branch, scoped to the selected day when
+    // one is chosen - same reasoning as the superadmin version.
     const recentTxs = await WalletTransaction.findAll({
       where: {
         tenantId: creator.tenantId,
         locationId: { [Op.in]: locationIds },
         type: "recharge",
         isReversed: false,
+        ...(selectedDate
+          ? { createdAt: { [Op.between]: [dayStart, dayEnd] } }
+          : {}),
       },
       order: [["createdAt", "DESC"]],
-      limit: 50,
+      limit: 25,
     });
     const recentCardIds = [...new Set(recentTxs.map((t) => t.cardId))];
     const recentCards = recentCardIds.length
@@ -638,6 +655,7 @@ class DashboardService {
     });
 
     return {
+      selected_date: selectedDate || null,
       kpis: {
         revenue_today: todayRevenue.total.toFixed(2),
         footfall,
