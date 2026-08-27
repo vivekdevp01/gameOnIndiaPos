@@ -390,6 +390,48 @@ class DashboardService {
       });
     }
 
+    // Real recent activity feed - last 10 transactions across every
+    // branch, resolved to actual customer/branch/staff names, not
+    // just raw IDs. Powers the "click to see recent activity"
+    // drawer on the dashboard.
+    const recentTxs = await WalletTransaction.findAll({
+      where: {
+        tenantId: creator.tenantId,
+        type: "recharge",
+        isReversed: false,
+      },
+      order: [["createdAt", "DESC"]],
+      limit: 10,
+    });
+    const recentCardIds = [...new Set(recentTxs.map((t) => t.cardId))];
+    const recentCards = recentCardIds.length
+      ? await Card.findAll({ where: { id: recentCardIds } })
+      : [];
+    const recentCardMap = new Map(recentCards.map((c) => [c.id, c]));
+    const recentCustomerIds = [
+      ...new Set(recentCards.map((c) => c.customerId).filter(Boolean)),
+    ] as string[];
+    const recentCustomers = recentCustomerIds.length
+      ? await Customer.findAll({ where: { id: recentCustomerIds } })
+      : [];
+    const recentCustomerMap = new Map(recentCustomers.map((c) => [c.id, c]));
+    const recentLocationMap = new Map(locations.map((l) => [l.id, l.name]));
+
+    const recentActivity = recentTxs.map((t) => {
+      const card = recentCardMap.get(t.cardId);
+      const customer = card?.customerId
+        ? recentCustomerMap.get(card.customerId)
+        : null;
+      return {
+        id: t.id,
+        createdAt: t.createdAt,
+        amount: Number(t.finalAmount),
+        customerName: customer?.name ?? "Unknown",
+        branchName: recentLocationMap.get(t.locationId) ?? "—",
+        paymentMode: t.paymentMode,
+      };
+    });
+
     return {
       kpis: {
         revenue_month: monthRevenue.total.toFixed(2),
@@ -404,6 +446,7 @@ class DashboardService {
       branch_rows: branchRows,
       best_branch: bestBranch,
       worst_branch: worstBranch,
+      recent_activity: recentActivity,
       top_games: [],
       top_games_is_sample_data: true,
       alerts,
@@ -487,6 +530,44 @@ class DashboardService {
       },
     });
 
+    // Real recent activity at this branch specifically.
+    const recentTxs = await WalletTransaction.findAll({
+      where: {
+        tenantId: creator.tenantId,
+        locationId: { [Op.in]: locationIds },
+        type: "recharge",
+        isReversed: false,
+      },
+      order: [["createdAt", "DESC"]],
+      limit: 10,
+    });
+    const recentCardIds = [...new Set(recentTxs.map((t) => t.cardId))];
+    const recentCards = recentCardIds.length
+      ? await Card.findAll({ where: { id: recentCardIds } })
+      : [];
+    const recentCardMap = new Map(recentCards.map((c) => [c.id, c]));
+    const recentCustomerIds = [
+      ...new Set(recentCards.map((c) => c.customerId).filter(Boolean)),
+    ] as string[];
+    const recentCustomers = recentCustomerIds.length
+      ? await Customer.findAll({ where: { id: recentCustomerIds } })
+      : [];
+    const recentCustomerMap = new Map(recentCustomers.map((c) => [c.id, c]));
+
+    const recentActivity = recentTxs.map((t) => {
+      const card = recentCardMap.get(t.cardId);
+      const customer = card?.customerId
+        ? recentCustomerMap.get(card.customerId)
+        : null;
+      return {
+        id: t.id,
+        createdAt: t.createdAt,
+        amount: Number(t.finalAmount),
+        customerName: customer?.name ?? "Unknown",
+        paymentMode: t.paymentMode,
+      };
+    });
+
     return {
       kpis: {
         revenue_today: todayRevenue.total.toFixed(2),
@@ -509,6 +590,7 @@ class DashboardService {
         name: p.name,
         stock: p.stock,
       })),
+      recent_activity: recentActivity,
     };
   }
   // Simple rule-based insights, NOT an actual Claude API call - the
