@@ -267,6 +267,9 @@ class DashboardService {
           monthTxs,
           vipCount,
           newCustomers,
+          totalCustomers,
+          branchCards,
+          branchLowStock,
         ] = await Promise.all([
           this.getRevenue(
             creator.tenantId,
@@ -315,6 +318,27 @@ class DashboardService {
               createdAt: { [Op.gte]: startOfMonth() },
             },
           }),
+          // Total customers ever registered at this branch, not just
+          // this month - needed for the "new vs returning" breakdown
+          // when a specific branch is selected.
+          Customer.count({
+            where: { tenantId: creator.tenantId, locationId: loc.id },
+          }),
+          Card.findAll({
+            where: {
+              tenantId: creator.tenantId,
+              issuedLocationId: loc.id,
+              status: "active",
+            },
+            attributes: ["mainBalance", "bonusBalance"],
+          }),
+          Prize.findAll({
+            where: {
+              tenantId: creator.tenantId,
+              locationId: loc.id,
+              stock: { [Op.lte]: col("min_stock") } as any,
+            },
+          }),
         ]);
 
         const growthPct =
@@ -327,6 +351,12 @@ class DashboardService {
               )
             : null; // genuinely no prior month to compare against - not the same as 0% growth
 
+        const branchLiability = branchCards.reduce(
+          (sum, c) =>
+            sum + parseFloat(c.mainBalance) + parseFloat(c.bonusBalance),
+          0,
+        );
+
         return {
           id: loc.id,
           name: loc.name,
@@ -337,6 +367,15 @@ class DashboardService {
             monthTxs > 0 ? Number((monthRev.total / monthTxs).toFixed(2)) : 0,
           vipCustomers: vipCount,
           newCustomersThisMonth: newCustomers,
+          totalCustomers,
+          returningCustomers: Math.max(0, totalCustomers - newCustomers),
+          activeCards: branchCards.length,
+          walletLiability: Number(branchLiability.toFixed(2)),
+          lowStockItems: branchLowStock.map((p) => ({
+            id: p.id,
+            name: p.name,
+            stock: p.stock,
+          })),
           growthPct,
           // DUMMY - no device tracking yet, see file header note.
           uptime: 0,
@@ -361,16 +400,17 @@ class DashboardService {
     // Real alerts, computed from actual data - not stored anywhere,
     // just derived fresh each time the dashboard loads.
     const alerts: { level: "danger" | "warning"; message: string }[] = [];
-    const lowStockCount = await Prize.count({
-      where: {
-        tenantId: creator.tenantId,
-        stock: { [Op.lte]: col("min_stock") } as any,
-      },
-    });
-    if (lowStockCount > 0) {
+    const branchesWithLowStock = branchRows.filter(
+      (b) => b.lowStockItems.length > 0,
+    );
+    if (branchesWithLowStock.length > 0) {
+      const totalLowStockItems = branchesWithLowStock.reduce(
+        (sum, b) => sum + b.lowStockItems.length,
+        0,
+      );
       alerts.push({
         level: "warning",
-        message: `${lowStockCount} prize${lowStockCount === 1 ? "" : "s"} running low on stock across your branches`,
+        message: `${totalLowStockItems} prize${totalLowStockItems === 1 ? "" : "s"} low on stock — ${branchesWithLowStock.map((b) => `${b.name} (${b.lowStockItems.length})`).join(", ")}`,
       });
     }
     const zeroRevenueBranches = branchRows.filter((b) => b.revenue === 0);
@@ -401,7 +441,7 @@ class DashboardService {
         isReversed: false,
       },
       order: [["createdAt", "DESC"]],
-      limit: 10,
+      limit: 50,
     });
     const recentCardIds = [...new Set(recentTxs.map((t) => t.cardId))];
     const recentCards = recentCardIds.length
@@ -439,6 +479,14 @@ class DashboardService {
         footfall,
         cards: activeCards,
         wallet_liability: walletLiability.toFixed(2),
+        total_customers: branchRows.reduce(
+          (sum, b) => sum + b.totalCustomers,
+          0,
+        ),
+        new_customers_this_month: branchRows.reduce(
+          (sum, b) => sum + b.newCustomersThisMonth,
+          0,
+        ),
       },
       devices: { online: 0, total: 0, isSampleData: true },
       revenue_series: revenueSeries,
@@ -474,6 +522,27 @@ class DashboardService {
       startOfToday(),
       new Date(),
     );
+
+    // Customer breakdown for this branch specifically - total ever
+    // registered here, how many are new this month, the rest are
+    // returning. Mirrors the same fields branchRows already carries
+    // for superadmin's per-branch drawer, so both views tell the
+    // same story.
+    const [totalCustomers, newCustomersThisMonth] = await Promise.all([
+      Customer.count({
+        where: {
+          tenantId: creator.tenantId,
+          locationId: { [Op.in]: locationIds },
+        },
+      }),
+      Customer.count({
+        where: {
+          tenantId: creator.tenantId,
+          locationId: { [Op.in]: locationIds },
+          createdAt: { [Op.gte]: startOfMonth() },
+        },
+      }),
+    ]);
 
     const redemptions = await Redemption.count({
       where: {
@@ -539,7 +608,7 @@ class DashboardService {
         isReversed: false,
       },
       order: [["createdAt", "DESC"]],
-      limit: 10,
+      limit: 50,
     });
     const recentCardIds = [...new Set(recentTxs.map((t) => t.cardId))];
     const recentCards = recentCardIds.length
@@ -576,6 +645,12 @@ class DashboardService {
         device_total: 0,
         devices_is_sample_data: true,
         redemptions,
+        total_customers: totalCustomers,
+        new_customers_this_month: newCustomersThisMonth,
+        returning_customers: Math.max(
+          0,
+          totalCustomers - newCustomersThisMonth,
+        ),
         tender: {
           cash: tender.cash.toFixed(2),
           card: tender.card.toFixed(2),
