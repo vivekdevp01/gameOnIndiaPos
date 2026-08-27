@@ -91,3 +91,14 @@ export const directSaleReportQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(200).default(50),
 });
 export type DirectSaleReportQuery = z.infer<typeof directSaleReportQuerySchema>;
+// Add to src/dto/report.dto.ts (or dashboard.dto.ts if you split it
+// out separately)
+// import { z } from "zod";
+
+export const cashierDashboardQuerySchema = z.object({
+  // Required, not optional - the till always knows its own branch
+  // (useAuth's branchId), unlike the report endpoints where "all
+  // branches" is a valid default for a super admin.
+  locationId: z.string().uuid({ message: "locationId is required" }),
+});
+export type CashierDashboardQuery = z.infer<typeof cashierDashboardQuerySchema>;
