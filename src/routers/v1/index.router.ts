@@ -28,6 +28,7 @@ import priceScheduleRouter from "./priceSchedule.router";
 import automationRuleRouter from "./automationRule.router";
 import offlineSyncRouter from "./offlineSync.router";
 import directSaleRouter from "./directSale.router";
+import dashboardRouter from "./dashboard.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
 const v1Router = express.Router();
@@ -61,6 +62,7 @@ v1Router.use("/price-schedules", priceScheduleRouter);
 v1Router.use("/automation-rules", automationRuleRouter);
 v1Router.use("/offline", offlineSyncRouter);
 v1Router.use("/direct-sales", directSaleRouter);
+v1Router.use("/dashboard", dashboardRouter);
 
 // v1Router.use("/customer-profile", customerProfileRouter);
 
