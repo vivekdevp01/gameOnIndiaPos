@@ -287,9 +287,12 @@ import {
   getBranchPackagesHandler,
   getMyTransactionsHandler,
   getMyTransactionByIdHandler,
+  requestBranchBookingHandler, // NEW
 } from "../../controllers/customerAuth.controller";
 import { resolveCustomerTenant } from "../../middlewares/resolveCustomerTenant.middleware";
 import { authenticateCustomer } from "../../middlewares/authenticateCustomer.middleware";
+import { requestBookingSchema } from "../../dto/booking.dto";
+import { validateRequestBody } from "../../validators";
 
 const customerAuthRouter = express.Router();
 
@@ -343,6 +346,16 @@ customerAuthRouter.get(
   "/transactions/:transactionId",
   authenticateCustomer,
   getMyTransactionByIdHandler,
+);
+// NEW - a customer submitting a party/booking request for a package
+// they've picked on the app. Body = { locationId, category,
+// customCategory?, eventDate, startTime, durationHours, guestsAdults,
+// guestsChildren, packageId?, notes? } per requestBookingSchema.
+customerAuthRouter.post(
+  "/profiles/:customerId/bookings",
+  authenticateCustomer,
+  validateRequestBody(requestBookingSchema),
+  requestBranchBookingHandler,
 );
 
 export default customerAuthRouter;
