@@ -764,11 +764,23 @@ class BookingService {
   // booking's confirmation must keep showing what was actually
   // promised, even if the package is later renamed, repriced, or
   // deactivated.
+  // private buildPackageSnapshot(pkg: Package) {
+  //   return {
+  //     id: pkg.id,
+  //     name: pkg.name,
+  //     type: pkg.type,
+  //     basePrice: pkg.basePrice,
+  //     bonusValue: pkg.bonusValue,
+  //     guestCount: pkg.guestCount,
+  //     durationHours: pkg.durationHours,
+  //   };
+  // }
   private buildPackageSnapshot(pkg: Package) {
     return {
       id: pkg.id,
       name: pkg.name,
       type: pkg.type,
+      pricingType: pkg.pricingType,
       basePrice: pkg.basePrice,
       bonusValue: pkg.bonusValue,
       guestCount: pkg.guestCount,
@@ -884,6 +896,20 @@ class BookingService {
       throw new BadRequestError('Enter a category name when using "Other"');
     }
 
+    // let price = "0";
+    // let packageSnapshot: Record<string, any> | null = null;
+    // if (data.packageId) {
+    //   const pkg = await Package.findOne({
+    //     where: {
+    //       id: data.packageId,
+    //       tenantId: customer.tenantId,
+    //       deletedAt: null,
+    //     },
+    //   });
+    //   if (!pkg) throw new NotFoundError("Package not found");
+    //   price = pkg.basePrice;
+    //   packageSnapshot = this.buildPackageSnapshot(pkg);
+    // }
     let price = "0";
     let packageSnapshot: Record<string, any> | null = null;
     if (data.packageId) {
@@ -895,7 +921,16 @@ class BookingService {
         },
       });
       if (!pkg) throw new NotFoundError("Package not found");
-      price = pkg.basePrice;
+      // FIXED - this used to just take pkg.basePrice as-is, so every
+      // online request stored the flat per-child rate (e.g. "700")
+      // as if it were the whole booking's price, regardless of how
+      // many children were entered. Only children are billed - see
+      // the same rule enforced client-side in party-request.tsx.
+      const childCount = data.guestsChildren ?? 0;
+      price =
+        pkg.pricingType === "per_head"
+          ? (parseFloat(pkg.basePrice) * childCount).toFixed(2)
+          : pkg.basePrice;
       packageSnapshot = this.buildPackageSnapshot(pkg);
     }
 
