@@ -10,6 +10,7 @@ import Tenant from "./tenant";
 import Customer from "./customer";
 import Card from "./card";
 import Location from "./location";
+import Package from "./package";
 import WalletTransaction from "./walletTransaction";
 
 class PaymentOrder extends Model<
@@ -20,6 +21,7 @@ class PaymentOrder extends Model<
   declare tenantId: string;
   declare customerId: string;
   declare cardId: string;
+  declare packageId: string | null;
   declare locationId: string | null;
   declare amount: string; // DECIMAL returns as string - never coerce to number for money math
   declare bonusAmount: CreationOptional<string>;
@@ -62,6 +64,11 @@ PaymentOrder.init(
       type: DataTypes.UUID,
       allowNull: false,
       references: { model: Card, key: "id" },
+    },
+    packageId: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      references: { model: Package, key: "id" },
     },
     locationId: {
       type: DataTypes.UUID,
@@ -152,6 +159,14 @@ WalletTransaction.hasOne(PaymentOrder, {
 });
 PaymentOrder.belongsTo(WalletTransaction, {
   foreignKey: "walletTransactionId",
+  onDelete: "SET NULL",
+});
+Package.hasMany(PaymentOrder, {
+  foreignKey: "packageId",
+  onDelete: "SET NULL",
+});
+PaymentOrder.belongsTo(Package, {
+  foreignKey: "packageId",
   onDelete: "SET NULL",
 });
 
