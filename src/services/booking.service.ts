@@ -886,6 +886,75 @@ class BookingService {
   // shortcut doesn't apply here - nobody at the store has seen this
   // yet). Not wired to a route yet - ready the moment the customer-app
   // auth middleware exists, no schema or logic changes needed.
+  // async requestBooking(customer: CustomerContext, data: RequestBookingDTO) {
+  //   const location = await Location.findOne({
+  //     where: { id: data.locationId, tenantId: customer.tenantId },
+  //   });
+  //   if (!location) throw new NotFoundError("Branch not found");
+
+  //   if (data.category === "other" && !data.customCategory?.trim()) {
+  //     throw new BadRequestError('Enter a category name when using "Other"');
+  //   }
+
+  //   // let price = "0";
+  //   // let packageSnapshot: Record<string, any> | null = null;
+  //   // if (data.packageId) {
+  //   //   const pkg = await Package.findOne({
+  //   //     where: {
+  //   //       id: data.packageId,
+  //   //       tenantId: customer.tenantId,
+  //   //       deletedAt: null,
+  //   //     },
+  //   //   });
+  //   //   if (!pkg) throw new NotFoundError("Package not found");
+  //   //   price = pkg.basePrice;
+  //   //   packageSnapshot = this.buildPackageSnapshot(pkg);
+  //   // }
+  //   let price = "0";
+  //   let packageSnapshot: Record<string, any> | null = null;
+  //   if (data.packageId) {
+  //     const pkg = await Package.findOne({
+  //       where: {
+  //         id: data.packageId,
+  //         tenantId: customer.tenantId,
+  //         deletedAt: null,
+  //       },
+  //     });
+  //     if (!pkg) throw new NotFoundError("Package not found");
+  //     // FIXED - this used to just take pkg.basePrice as-is, so every
+  //     // online request stored the flat per-child rate (e.g. "700")
+  //     // as if it were the whole booking's price, regardless of how
+  //     // many children were entered. Only children are billed - see
+  //     // the same rule enforced client-side in party-request.tsx.
+  //     const childCount = data.guestsChildren ?? 0;
+  //     price =
+  //       pkg.pricingType === "per_head"
+  //         ? (parseFloat(pkg.basePrice) * childCount).toFixed(2)
+  //         : pkg.basePrice;
+  //     packageSnapshot = this.buildPackageSnapshot(pkg);
+  //   }
+
+  //   const booking = await Booking.create({
+  //     tenantId: customer.tenantId,
+  //     locationId: data.locationId,
+  //     customerId: customer.customerId,
+  //     category: data.category,
+  //     customCategory: data.category === "other" ? data.customCategory! : null,
+  //     eventDate: data.eventDate,
+  //     startTime: data.startTime,
+  //     durationHours: String(data.durationHours),
+  //     guestsAdults: data.guestsAdults ?? 0,
+  //     guestsChildren: data.guestsChildren ?? 0,
+  //     packageId: data.packageId || null,
+  //     packageSnapshot,
+  //     price,
+  //     status: "requested",
+  //     source: "online",
+  //     notes: data.notes || null,
+  //   } as any);
+
+  //   return booking;
+  // }
   async requestBooking(customer: CustomerContext, data: RequestBookingDTO) {
     const location = await Location.findOne({
       where: { id: data.locationId, tenantId: customer.tenantId },
@@ -932,6 +1001,25 @@ class BookingService {
           ? (parseFloat(pkg.basePrice) * childCount).toFixed(2)
           : pkg.basePrice;
       packageSnapshot = this.buildPackageSnapshot(pkg);
+    }
+
+    // NEW - stops a customer from raising a second request for the
+    // same event date while an earlier one is still live. "Live"
+    // means anything except cancelled - a confirmed booking and a
+    // still-pending request for that date both count, since either
+    // way there's already a real request on file for that day.
+    const existingForDate = await Booking.findOne({
+      where: {
+        tenantId: customer.tenantId,
+        customerId: customer.customerId,
+        eventDate: data.eventDate,
+        status: { [Op.notIn]: ["cancelled"] },
+      },
+    });
+    if (existingForDate) {
+      throw new ConflictError(
+        "You've already submitted a request for this date - check My Bookings for its status.",
+      );
     }
 
     const booking = await Booking.create({
