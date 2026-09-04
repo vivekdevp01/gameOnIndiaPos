@@ -675,6 +675,7 @@ import {
   NotFoundError,
   UnauthorizedError,
 } from "../utils/errors/app.error";
+import promoSlideService from "./promoSlide.service";
 
 const OTP_VERIFIED_TOKEN_MINUTES = 10;
 const CUSTOMER_JWT_SECRET = process.env.CUSTOMER_JWT_SECRET!;
@@ -1299,6 +1300,10 @@ class CustomerAuthService {
   // file already follows.
   async getAnnouncements(tenantId: string, locationId: string) {
     return announcementService.getActiveForCustomer(tenantId, locationId);
+  }
+
+  async getPromoSlides(tenantId: string, locationId: string) {
+    return promoSlideService.getActiveForCustomer(tenantId, locationId);
   }
 }
 

@@ -31,6 +31,8 @@ import directSaleRouter from "./directSale.router";
 import dashboardRouter from "./dashboard.router";
 import paymentRouter from "./payment.router";
 import announcementRouter from "./announcement.router";
+import uploadRouter from "./upload.router";
+import promoSlideRouter from "./promoSlide.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
 const v1Router = express.Router();
@@ -67,6 +69,8 @@ v1Router.use("/direct-sales", directSaleRouter);
 v1Router.use("/dashboard", dashboardRouter);
 v1Router.use("/payments", paymentRouter);
 v1Router.use("/announcements", announcementRouter);
+v1Router.use("/promo-slides", promoSlideRouter);
+v1Router.use("/uploads", uploadRouter);
 // v1Router.use("/customer-profile", customerProfileRouter);
 
 export default v1Router;

@@ -375,7 +375,9 @@ import {
   getMyTransactionByIdHandler,
   requestBranchBookingHandler,
   getMyBookingsHandler,
-  updatePushTokenHandler, // NEW
+  updatePushTokenHandler,
+  getCustomerAnnouncementsHandler, // NEW
+  getCustomerPromoSlidesHandler, // NEW
 } from "../../controllers/customerAuth.controller";
 import { resolveCustomerTenant } from "../../middlewares/resolveCustomerTenant.middleware";
 import { authenticateCustomer } from "../../middlewares/authenticateCustomer.middleware";
@@ -459,5 +461,14 @@ customerAuthRouter.patch(
   authenticateCustomer,
   updatePushTokenHandler,
 );
-
+customerAuthRouter.get(
+  "/announcements",
+  authenticateCustomer,
+  getCustomerAnnouncementsHandler,
+);
+customerAuthRouter.get(
+  "/promo-slides",
+  authenticateCustomer,
+  getCustomerPromoSlidesHandler,
+);
 export default customerAuthRouter;

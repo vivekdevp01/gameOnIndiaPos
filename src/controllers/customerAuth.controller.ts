@@ -594,3 +594,40 @@ export async function updatePushTokenHandler(
     success: true,
   });
 }
+export async function getCustomerAnnouncementsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const session = requireCustomerSession(req);
+  const locationId = req.query.locationId as string;
+  if (!locationId) throw new BadRequestError("locationId is required");
+  const data = await customerAuthService.getAnnouncements(
+    session.tenantId,
+    locationId,
+  );
+  res.status(StatusCodes.OK).json({
+    message: "Announcements retrieved",
+    data,
+    success: true,
+  });
+}
+
+export async function getCustomerPromoSlidesHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const session = requireCustomerSession(req);
+  const locationId = req.query.locationId as string;
+  if (!locationId) throw new BadRequestError("locationId is required");
+  const data = await customerAuthService.getPromoSlides(
+    session.tenantId,
+    locationId,
+  );
+  res.status(StatusCodes.OK).json({
+    message: "Carousel slides retrieved",
+    data,
+    success: true,
+  });
+}

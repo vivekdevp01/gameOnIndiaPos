@@ -17,6 +17,7 @@
   "dependencies": {
     "@phonepe-pg/pg-sdk-node": "^2.0.6",
     "bcryptjs": "^3.0.3",
+    "cloudinary": "^2.11.0",
     "cors": "^2.8.6",
     "cron-parser": "^5.10.0",
     "dotenv": "^16.4.7",
@@ -25,6 +26,7 @@
     "ioredis": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
     "mqtt": "^5.15.2",
+    "multer": "^2.3.0",
     "mysql2": "^3.23.2",
     "node-cron": "^4.6.0",
     "sequelize": "^6.37.8",
@@ -43,6 +45,7 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.1",
     "@types/jsonwebtoken": "^9.0.10",
+    "@types/multer": "^2.2.0",
     "@types/node": "^22.14.0",
     "@types/node-cron": "^3.0.11",
     "@types/swagger-jsdoc": "^6.0.4",
