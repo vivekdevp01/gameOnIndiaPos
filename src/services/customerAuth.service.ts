@@ -1056,6 +1056,15 @@ class CustomerAuthService {
     }
     return bookingService.requestBooking({ tenantId, customerId }, data);
   }
+  async getMyBookings(tenantId: string, phone: string, customerId: string) {
+    const customer = await Customer.findOne({
+      where: { id: customerId, tenantId, phone },
+    });
+    if (!customer) {
+      throw new NotFoundError("Profile not found");
+    }
+    return bookingService.getMyBookings({ tenantId, customerId: customer.id });
+  }
   // NEW - real transaction history for one profile, built against
   // the actual WalletTransaction model (not guessed). Deliberately
   // takes phone from the SESSION, not the request body, and verifies

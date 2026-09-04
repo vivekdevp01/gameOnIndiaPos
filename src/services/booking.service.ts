@@ -955,6 +955,20 @@ class BookingService {
 
     return booking;
   }
+  // Customer-facing: every booking they've ever requested, any status -
+  // so they can track a request from "requested" through to "confirmed",
+  // or see past parties. Same BOOKING_INCLUDES as the staff view.
+  async getMyBookings(customer: CustomerContext) {
+    const bookings = await Booking.findAll({
+      where: { tenantId: customer.tenantId, customerId: customer.customerId },
+      include: BOOKING_INCLUDES,
+      order: [
+        ["eventDate", "DESC"],
+        ["startTime", "DESC"],
+      ],
+    });
+    return bookings;
+  }
 
   async updateBooking(
     creator: CreatorContext,
