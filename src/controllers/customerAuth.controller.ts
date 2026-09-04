@@ -574,3 +574,23 @@ export async function getMyBookingsHandler(
     success: true,
   });
 }
+export async function updatePushTokenHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const session = requireCustomerSession(req);
+  const { pushToken } = req.body;
+  if (!pushToken) throw new BadRequestError("pushToken is required");
+  const result = await customerAuthService.updatePushToken(
+    session.tenantId,
+    session.phone,
+    req.params.customerId,
+    pushToken,
+  );
+  res.status(StatusCodes.OK).json({
+    message: "Push token saved",
+    data: result,
+    success: true,
+  });
+}

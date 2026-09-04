@@ -10,6 +10,7 @@
 // import Location from "../db/models/location";
 // import Package from "../db/models/package";
 // import WalletTransaction from "../db/models/walletTransaction";
+// import PaymentOrder from "../db/models/paymentOrder";
 // import bookingService from "./booking.service"; // NEW
 // import { RequestBookingDTO } from "../dto/booking.dto"; // NEW
 // import {
@@ -442,6 +443,15 @@
 //     }
 //     return bookingService.requestBooking({ tenantId, customerId }, data);
 //   }
+//   async getMyBookings(tenantId: string, phone: string, customerId: string) {
+//     const customer = await Customer.findOne({
+//       where: { id: customerId, tenantId, phone },
+//     });
+//     if (!customer) {
+//       throw new NotFoundError("Profile not found");
+//     }
+//     return bookingService.getMyBookings({ tenantId, customerId: customer.id });
+//   }
 //   // NEW - real transaction history for one profile, built against
 //   // the actual WalletTransaction model (not guessed). Deliberately
 //   // takes phone from the SESSION, not the request body, and verifies
@@ -452,7 +462,7 @@
 //   // means it didn't actually happen, so it shouldn't appear in a
 //   // customer-facing history that's meant to explain their current
 //   // balance.
-//   async sactions(
+//   async getMyTransactions(
 //     tenantId: string,
 //     phone: string,
 //     customerId: string,
@@ -534,6 +544,11 @@
 //       paymentMode: t.paymentMode,
 //       receiptNumber: t.receiptNumber,
 //       branchName: locationMap.get(t.locationId) ?? null,
+//       // NEW - an app/PhonePe recharge always has cashierId: null (set
+//       // that way in payment.service.ts's confirmPaymentSuccess); a
+//       // cashier-processed one always has a real cashierId. This is a
+//       // server-derived fact, not a guess the frontend has to make.
+//       source: t.cashierId === null ? "online" : "store",
 //       createdAt: t.createdAt,
 //     }));
 //   }
@@ -591,7 +606,21 @@
 //       throw new NotFoundError("Transaction not found");
 //     }
 
+//     // NEW - only exists for an online recharge (a cashier-processed
+//     // one has no PaymentOrder row at all). Gives the receipt screen a
+//     // real PhonePe reference to show, not just "paid online".
+//     const paymentOrder = await PaymentOrder.findOne({
+//       where: { tenantId, walletTransactionId: transaction.id },
+//     });
+
 //     return {
+//       // NEW - same online/store derivation as getMyTransactions, for
+//       // the exact same reason.
+//       source: transaction.cashierId === null ? "online" : "store",
+//       // NEW - PhonePe's own transaction id, only ever present when
+//       // this was an online recharge and a matching PaymentOrder row
+//       // exists.
+//       gatewayReference: paymentOrder?.gatewayTransactionId ?? null,
 //       id: transaction.id,
 //       type: transaction.type,
 //       amountMain: Number(transaction.amountMain),
@@ -607,9 +636,22 @@
 //       createdAt: transaction.createdAt,
 //     };
 //   }
+//   async updatePushToken(
+//     tenantId: string,
+//     phone: string,
+//     customerId: string,
+//     pushToken: string,
+//   ) {
+//     const customer = await Customer.findOne({
+//       where: { id: customerId, tenantId, phone },
+//     });
+//     if (!customer) {
+//       throw new NotFoundError("Profile not found");
+//     }
+//     await customer.update({ pushToken });
+//     return { success: true };
+//   }
 // }
-
-// export default new CustomerAuthService();
 
 // export default new CustomerAuthService();
 
@@ -626,6 +668,7 @@ import WalletTransaction from "../db/models/walletTransaction";
 import PaymentOrder from "../db/models/paymentOrder";
 import bookingService from "./booking.service"; // NEW
 import { RequestBookingDTO } from "../dto/booking.dto"; // NEW
+import announcementService from "./announcement.service"; // NEW
 import {
   BadRequestError,
   ForbiddenError,
@@ -988,24 +1031,6 @@ class CustomerAuthService {
   // (staff-internal) that the admin-facing toSummary() in
   // package.service.ts includes. Only active packages, since an
   // inactive one isn't purchasable and shouldn't be advertised.
-  // async getBranchPackages(tenantId: string, locationId: string) {
-  //   const packages = await Package.findAll({
-  //     where: { tenantId, locationId, status: "active" },
-  //     order: [["basePrice", "ASC"]],
-  //   });
-  //   return packages.map((p) => ({
-  //     id: p.id,
-  //     name: p.name,
-  //     type: p.type,
-  //     basePrice: Number(p.basePrice),
-  //     bonusValue: Number(p.bonusValue),
-  //     guestCount: p.guestCount,
-  //     validityDays: p.validityDays,
-  //     durationHours: p.durationHours != null ? Number(p.durationHours) : null,
-  //     validityHours: p.validityHours,
-  //   }));
-  // }
-
   async getBranchPackages(tenantId: string, locationId: string) {
     const packages = await Package.findAll({
       where: { tenantId, locationId, status: "active" },
@@ -1248,6 +1273,32 @@ class CustomerAuthService {
       balanceAfterBonus: Number(transaction.balanceAfterBonus),
       createdAt: transaction.createdAt,
     };
+  }
+
+  async updatePushToken(
+    tenantId: string,
+    phone: string,
+    customerId: string,
+    pushToken: string,
+  ) {
+    const customer = await Customer.findOne({
+      where: { id: customerId, tenantId, phone },
+    });
+    if (!customer) {
+      throw new NotFoundError("Profile not found");
+    }
+    await customer.update({ pushToken });
+    return { success: true };
+  }
+
+  // NEW - active, already-published announcements for a customer's
+  // branch (plus any all-branch ones). Thin wrapper over
+  // announcementService.getActiveForCustomer, kept here so the
+  // customer-auth router only ever talks to customerAuthService,
+  // matching the pattern every other customer-facing read in this
+  // file already follows.
+  async getAnnouncements(tenantId: string, locationId: string) {
+    return announcementService.getActiveForCustomer(tenantId, locationId);
   }
 }
 

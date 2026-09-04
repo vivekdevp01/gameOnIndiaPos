@@ -148,6 +148,7 @@ class Customer extends Model<
   // response knows to send someone to "set your password" instead of
   // straight back to the login screen.
   declare passwordHash: string | null;
+  declare pushToken: string | null;
   declare createdAt: CreationOptional<Date>;
   declare updatedAt: CreationOptional<Date>;
   declare deletedAt: CreationOptional<Date | null>;
@@ -192,6 +193,10 @@ Customer.init(
       defaultValue: false,
     },
     passwordHash: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+    pushToken: {
       type: DataTypes.STRING(255),
       allowNull: true,
     },

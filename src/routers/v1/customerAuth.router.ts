@@ -374,7 +374,8 @@ import {
   getMyTransactionsHandler,
   getMyTransactionByIdHandler,
   requestBranchBookingHandler,
-  getMyBookingsHandler, // NEW
+  getMyBookingsHandler,
+  updatePushTokenHandler, // NEW
 } from "../../controllers/customerAuth.controller";
 import { resolveCustomerTenant } from "../../middlewares/resolveCustomerTenant.middleware";
 import { authenticateCustomer } from "../../middlewares/authenticateCustomer.middleware";
@@ -452,6 +453,11 @@ customerAuthRouter.get(
   "/profiles/:customerId/bookings",
   authenticateCustomer,
   getMyBookingsHandler,
+);
+customerAuthRouter.patch(
+  "/profiles/:customerId/push-token",
+  authenticateCustomer,
+  updatePushTokenHandler,
 );
 
 export default customerAuthRouter;
