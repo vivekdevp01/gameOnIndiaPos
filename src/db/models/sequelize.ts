@@ -11,6 +11,12 @@ const sequelize = new Sequelize({
   password: dbConfig.DB_PASSWORD,
   database: dbConfig.DB_NAME,
   logging: true,
+  pool: {
+    max: 20,
+    min: 2,
+    acquire: 30000,
+    idle: 10000,
+  },
 });
 
 export default sequelize;

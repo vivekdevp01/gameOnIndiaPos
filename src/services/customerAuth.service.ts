@@ -1,5 +1,3 @@
-// // export default new CustomerAuthService();
-
 // import jwt from "jsonwebtoken";
 // import bcrypt from "bcryptjs";
 // import { Op } from "sequelize";
@@ -13,12 +11,14 @@
 // import PaymentOrder from "../db/models/paymentOrder";
 // import bookingService from "./booking.service"; // NEW
 // import { RequestBookingDTO } from "../dto/booking.dto"; // NEW
+// import announcementService from "./announcement.service"; // NEW
 // import {
 //   BadRequestError,
 //   ForbiddenError,
 //   NotFoundError,
 //   UnauthorizedError,
 // } from "../utils/errors/app.error";
+// import promoSlideService from "./promoSlide.service";
 
 // const OTP_VERIFIED_TOKEN_MINUTES = 10;
 // const CUSTOMER_JWT_SECRET = process.env.CUSTOMER_JWT_SECRET!;
@@ -375,24 +375,6 @@
 //   // (staff-internal) that the admin-facing toSummary() in
 //   // package.service.ts includes. Only active packages, since an
 //   // inactive one isn't purchasable and shouldn't be advertised.
-//   // async getBranchPackages(tenantId: string, locationId: string) {
-//   //   const packages = await Package.findAll({
-//   //     where: { tenantId, locationId, status: "active" },
-//   //     order: [["basePrice", "ASC"]],
-//   //   });
-//   //   return packages.map((p) => ({
-//   //     id: p.id,
-//   //     name: p.name,
-//   //     type: p.type,
-//   //     basePrice: Number(p.basePrice),
-//   //     bonusValue: Number(p.bonusValue),
-//   //     guestCount: p.guestCount,
-//   //     validityDays: p.validityDays,
-//   //     durationHours: p.durationHours != null ? Number(p.durationHours) : null,
-//   //     validityHours: p.validityHours,
-//   //   }));
-//   // }
-
 //   async getBranchPackages(tenantId: string, locationId: string) {
 //     const packages = await Package.findAll({
 //       where: { tenantId, locationId, status: "active" },
@@ -636,6 +618,7 @@
 //       createdAt: transaction.createdAt,
 //     };
 //   }
+
 //   async updatePushToken(
 //     tenantId: string,
 //     phone: string,
@@ -650,6 +633,20 @@
 //     }
 //     await customer.update({ pushToken });
 //     return { success: true };
+//   }
+
+//   // NEW - active, already-published announcements for a customer's
+//   // branch (plus any all-branch ones). Thin wrapper over
+//   // announcementService.getActiveForCustomer, kept here so the
+//   // customer-auth router only ever talks to customerAuthService,
+//   // matching the pattern every other customer-facing read in this
+//   // file already follows.
+//   async getAnnouncements(tenantId: string, locationId: string) {
+//     return announcementService.getActiveForCustomer(tenantId, locationId);
+//   }
+
+//   async getPromoSlides(tenantId: string, locationId: string) {
+//     return promoSlideService.getActiveForCustomer(tenantId, locationId);
 //   }
 // }
 
@@ -666,9 +663,9 @@ import Location from "../db/models/location";
 import Package from "../db/models/package";
 import WalletTransaction from "../db/models/walletTransaction";
 import PaymentOrder from "../db/models/paymentOrder";
-import bookingService from "./booking.service"; // NEW
-import { RequestBookingDTO } from "../dto/booking.dto"; // NEW
-import announcementService from "./announcement.service"; // NEW
+import bookingService from "./booking.service";
+import { RequestBookingDTO } from "../dto/booking.dto";
+import announcementService from "./announcement.service";
 import {
   BadRequestError,
   ForbiddenError,
@@ -676,29 +673,15 @@ import {
   UnauthorizedError,
 } from "../utils/errors/app.error";
 import promoSlideService from "./promoSlide.service";
+import smsService from "./sms.service";
 
 const OTP_VERIFIED_TOKEN_MINUTES = 10;
 const CUSTOMER_JWT_SECRET = process.env.CUSTOMER_JWT_SECRET!;
 const CUSTOMER_SESSION_DAYS = 30;
-const OTP_DELIVERY_BYPASSED = true;
+const OTP_DELIVERY_BYPASSED = process.env.OTP_DELIVERY_BYPASSED === "true";
 
 class CustomerAuthService {
-  // NEW - the single source of truth for "everything a profile screen
-  // needs about one customer." Used by verifyOtp, login, loginWithOtp,
-  // AND getMyProfiles below, so all four stay in sync automatically -
-  // add a field here once, every caller gets it, instead of four
-  // near-duplicate shaping functions drifting apart over time.
   private toProfileSummary(customer: any, location?: Location | null) {
-    // FIXED - was `customer.Cards?.[0]`, which just takes whichever
-    // card the database happens to return first. After a reissue, a
-    // customer has TWO Card rows: the new active one, and the old
-    // one left behind with status "lost" and everything zeroed. With
-    // no explicit ordering, there was a real chance the old, dead
-    // card would be picked instead of the real one - showing the
-    // customer a blank card as if it were theirs. This explicitly
-    // prefers the active card, falling back to the first one only if
-    // somehow none are active (shouldn't normally happen, but fails
-    // gracefully rather than crashing).
     const card =
       customer.Cards?.find((c: any) => c.status === "active") ??
       customer.Cards?.[0];
@@ -732,12 +715,6 @@ class CustomerAuthService {
     return new Map(locations.map((l) => [l.id, l]));
   }
 
-  // NEW - powers the smart login flow: check what to show the
-  // customer BEFORE committing to sending an OTP. hasPassword means
-  // "at least one profile on this phone has a password set" - since
-  // login() already succeeds if ANY one profile's password matches
-  // (phone-scoped session), that's the correct definition of "can
-  // this phone log in with a password right now."
   async checkPhoneStatus(tenantId: string, phone: string) {
     const profiles = await Customer.findAll({
       where: { tenantId, phone },
@@ -750,16 +727,7 @@ class CustomerAuthService {
     return { exists: true, hasPassword };
   }
 
-  async requestOtp(tenantId: string, phone: string) {
-    // NEW - deliberate reversal of the original "always succeed,
-    // never reveal whether a number is registered" design. That
-    // design exists to prevent enumeration attacks on normal consumer
-    // apps with self-signup. GameOn has NO self-signup path at all -
-    // every account is created by staff in person - so "does this
-    // number have a GameOn account" isn't sensitive here the way it
-    // would be elsewhere. If self-signup is ever added later, this
-    // check should be removed - it becomes a real enumeration risk
-    // the moment strangers can register accounts of their own.
+  async requestOtp(tenantId: string, phone: string, appHash?: string) {
     const exists = await Customer.count({ where: { tenantId, phone } });
     if (exists === 0) {
       throw new NotFoundError(
@@ -773,6 +741,7 @@ class CustomerAuthService {
       console.log(`[customer-otp] ${phone} → ${code}`);
       return { devCode: code };
     }
+    await smsService.sendOtp(phone, code, appHash);
     return { devCode: null };
   }
 
@@ -788,12 +757,6 @@ class CustomerAuthService {
       throw new BadRequestError("Incorrect or expired code");
     }
 
-    // FIXED - was matching ANY customer with this phone, including
-    // ones resetCard has soft-deleted. Customer has no `paranoid`
-    // mode set, so deletedAt is just a plain column - nothing
-    // filters it out unless every query checks it explicitly. A
-    // reset profile was showing up in the picker as if it were
-    // still a real, selectable account.
     const profiles = await Customer.findAll({
       where: { tenantId, phone, deletedAt: null },
       include: [Card],
@@ -860,22 +823,7 @@ class CustomerAuthService {
     return { success: true };
   }
 
-  // CHANGED - was single-profile: found ONE arbitrary match on this
-  // phone and checked the password against only that one, which is
-  // wrong the moment a phone has multiple profiles (the exact case
-  // this whole system is built around). Now checks the password
-  // against every profile on the phone; ANY match proves phone
-  // ownership and issues one PHONE-scoped session covering all of
-  // them, matching the OTP flow's trust model. Returns every profile,
-  // not just the one whose password matched, so the app can show the
-  // same picker used after OTP.
   async login(tenantId: string, phone: string, password: string) {
-    // FIXED - was matching any customer with this phone regardless
-    // of deletedAt, meaning a customer resetCard soft-deleted could
-    // still successfully log in with their old password (resetCard
-    // never clears passwordHash), and would still show up as a
-    // selectable profile even though "reset" is meant to mean this
-    // account is done.
     const profiles = await Customer.findAll({
       where: { tenantId, phone, deletedAt: null },
       include: [Card],
@@ -928,11 +876,6 @@ class CustomerAuthService {
     return payload as { tenantId: string; phone: string };
   }
 
-  // CHANGED - same phone-scoped session as login() above, for the
-  // same reason. customerId is still accepted (the caller already
-  // proved which profile they clicked in the picker) but is no longer
-  // what the session is scoped to - it's only used here to confirm
-  // the click was valid before issuing a session for the whole phone.
   async loginWithOtp(tenantId: string, customerId: string, token: string) {
     const payload = this.verifyOtpToken(tenantId, token);
 
@@ -941,11 +884,6 @@ class CustomerAuthService {
       customerId,
     );
     if (!clicked) throw new NotFoundError("Customer not found");
-    // FIXED - same gap as the other three auth methods. Explicit
-    // check here rather than trusting customerRepository.findByIdForTenant
-    // to filter this itself, since that repository's internals aren't
-    // visible from this file - safer to check the value directly than
-    // assume.
     if (clicked.deletedAt) throw new NotFoundError("Customer not found");
     if (clicked.phone !== payload.phone) {
       throw new ForbiddenError(
@@ -975,16 +913,7 @@ class CustomerAuthService {
     };
   }
 
-  // NEW - lets the app re-fetch the profile list any time (app
-  // relaunch, pull-to-refresh) using only the session token, without
-  // re-running OTP or re-entering the password. This is what
-  // useAuth()'s `profiles` state should refresh from on app start.
   async getMyProfiles(tenantId: string, phone: string) {
-    // FIXED - this is the exact function behind the reported bug: a
-    // reset customer still showing up in the app's profile picker.
-    // Called every time the app refreshes its profile list (relaunch,
-    // pull-to-refresh), so this alone would keep resurfacing a dead
-    // profile even after the initial login queries were fixed.
     const profiles = await Customer.findAll({
       where: { tenantId, phone, deletedAt: null },
       include: [Card],
@@ -996,13 +925,6 @@ class CustomerAuthService {
     );
   }
 
-  // customer-safe branch list. Deliberately exposes only display
-  // fields (no GSTIN, receipt settings, VIP threshold, or anything
-  // staff-only). Shows operationally active branches AND branches
-  // marked "coming_soon" even if they aren't active yet - a new
-  // store being set up is exactly the case that should still be
-  // visible to customers as an announcement, not hidden until it
-  // flips to active.
   async getBranches(tenantId: string) {
     const locations = await Location.findAll({
       where: {
@@ -1025,13 +947,6 @@ class CustomerAuthService {
     }));
   }
 
-  // NEW - customer-safe package list for one branch. Built against
-  // the real package.service.ts/Package model, not guessed. Exposes
-  // only what a customer deciding whether to buy needs (name, type,
-  // price, what they get) - deliberately drops createdBy/creatorName
-  // (staff-internal) that the admin-facing toSummary() in
-  // package.service.ts includes. Only active packages, since an
-  // inactive one isn't purchasable and shouldn't be advertised.
   async getBranchPackages(tenantId: string, locationId: string) {
     const packages = await Package.findAll({
       where: { tenantId, locationId, status: "active" },
@@ -1061,13 +976,6 @@ class CustomerAuthService {
     }));
   }
 
-  // NEW - the app-side "request this party package" action. Verifies
-  // the requested customerId actually belongs to the signed-in phone
-  // (same ownership check as getMyTransactions/getMyTransactionById)
-  // before handing off to bookingService.requestBooking, which
-  // already has the real booking-creation logic (package snapshot,
-  // price resolution, status="requested"/source="online"). Kept as a
-  // thin wrapper rather than duplicating that logic here.
   async requestBooking(
     tenantId: string,
     phone: string,
@@ -1082,6 +990,7 @@ class CustomerAuthService {
     }
     return bookingService.requestBooking({ tenantId, customerId }, data);
   }
+
   async getMyBookings(tenantId: string, phone: string, customerId: string) {
     const customer = await Customer.findOne({
       where: { id: customerId, tenantId, phone },
@@ -1091,16 +1000,7 @@ class CustomerAuthService {
     }
     return bookingService.getMyBookings({ tenantId, customerId: customer.id });
   }
-  // NEW - real transaction history for one profile, built against
-  // the actual WalletTransaction model (not guessed). Deliberately
-  // takes phone from the SESSION, not the request body, and verifies
-  // the requested customerId genuinely belongs to that phone before
-  // touching anything - otherwise one sibling on a shared number
-  // could read another sibling's transaction history by guessing
-  // their customerId. Reversed transactions are excluded: a reversal
-  // means it didn't actually happen, so it shouldn't appear in a
-  // customer-facing history that's meant to explain their current
-  // balance.
+
   async getMyTransactions(
     tenantId: string,
     phone: string,
@@ -1115,23 +1015,11 @@ class CustomerAuthService {
       throw new NotFoundError("Profile not found");
     }
 
-    // FIXED - same bug as toProfileSummary: was blindly taking
-    // Cards?.[0] instead of the actual active card. After a reissue,
-    // a customer has two Card rows, and with no explicit ordering
-    // the dead "lost" one could be picked instead of the real one.
     const card =
       (customer as any).Cards?.find((c: any) => c.status === "active") ??
       (customer as any).Cards?.[0];
     if (!card) return [];
 
-    // NEW - walk the reissue chain backwards (mirrors
-    // card.service.ts's getTransactionHistory exactly), so a
-    // customer's history stays continuous across a reissue instead
-    // of appearing to start over on the new card. Each card in the
-    // chain still respects its own assignedAt boundary, which is
-    // what keeps this from ever pulling in a stranger's history from
-    // a card that was reset and reassigned to someone else at some
-    // point in its past.
     const chain: { cardId: string; assignedAt: Date | null }[] = [];
     let current: any = card;
     let hops = 0;
@@ -1162,10 +1050,6 @@ class CustomerAuthService {
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
       .slice(0, limit);
 
-    // NEW - branch name for the receipt screen. locationId already
-    // exists on every transaction; just resolving it to a display
-    // name here rather than making the mobile app do a second lookup
-    // against the branches list for every receipt.
     const locationIds = [...new Set(transactions.map((t) => t.locationId))];
     const locations =
       locationIds.length > 0
@@ -1183,23 +1067,11 @@ class CustomerAuthService {
       paymentMode: t.paymentMode,
       receiptNumber: t.receiptNumber,
       branchName: locationMap.get(t.locationId) ?? null,
-      // NEW - an app/PhonePe recharge always has cashierId: null (set
-      // that way in payment.service.ts's confirmPaymentSuccess); a
-      // cashier-processed one always has a real cashierId. This is a
-      // server-derived fact, not a guess the frontend has to make.
       source: t.cashierId === null ? "online" : "store",
       createdAt: t.createdAt,
     }));
   }
 
-  // NEW - one specific transaction, for the receipt/detail screen.
-  // Ownership check deliberately avoids assuming Card has a
-  // customerId field I haven't actually confirmed - instead it
-  // reuses the same Customer->Card include pattern already
-  // established elsewhere in this file (verifyOtp, login) to fetch
-  // every card this phone legitimately owns, then checks the
-  // transaction's cardId against that set. A transaction id can't be
-  // used to read someone else's receipt this way.
   async getMyTransactionById(
     tenantId: string,
     phone: string,
@@ -1230,35 +1102,16 @@ class CustomerAuthService {
       Location.findOne({ where: { id: transaction.locationId, tenantId } }),
     ]);
 
-    // FIXED - ownedCardIds above already includes BOTH a customer's
-    // old and new card after a reissue (customerId is deliberately
-    // never cleared on reissue, unlike reset), so reissue history
-    // already flows through correctly with no extra work here. This
-    // check is for the OTHER direction: if this specific card was
-    // ever reset and handed to someone else at some point in its
-    // past, a transaction from before that reset shouldn't be
-    // viewable just because the card is currently linked to this
-    // phone. assignedAt being null (a reissued card, or one that's
-    // never been reset) means no boundary applies - falls through
-    // and allows it, which is what keeps reissue continuity working.
     if (card?.assignedAt && new Date(transaction.createdAt) < card.assignedAt) {
       throw new NotFoundError("Transaction not found");
     }
 
-    // NEW - only exists for an online recharge (a cashier-processed
-    // one has no PaymentOrder row at all). Gives the receipt screen a
-    // real PhonePe reference to show, not just "paid online".
     const paymentOrder = await PaymentOrder.findOne({
       where: { tenantId, walletTransactionId: transaction.id },
     });
 
     return {
-      // NEW - same online/store derivation as getMyTransactions, for
-      // the exact same reason.
       source: transaction.cashierId === null ? "online" : "store",
-      // NEW - PhonePe's own transaction id, only ever present when
-      // this was an online recharge and a matching PaymentOrder row
-      // exists.
       gatewayReference: paymentOrder?.gatewayTransactionId ?? null,
       id: transaction.id,
       type: transaction.type,
@@ -1292,12 +1145,6 @@ class CustomerAuthService {
     return { success: true };
   }
 
-  // NEW - active, already-published announcements for a customer's
-  // branch (plus any all-branch ones). Thin wrapper over
-  // announcementService.getActiveForCustomer, kept here so the
-  // customer-auth router only ever talks to customerAuthService,
-  // matching the pattern every other customer-facing read in this
-  // file already follows.
   async getAnnouncements(tenantId: string, locationId: string) {
     return announcementService.getActiveForCustomer(tenantId, locationId);
   }

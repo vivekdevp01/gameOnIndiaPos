@@ -275,6 +275,86 @@
 //   });
 // }
 
+// // NEW - every booking this customer has ever requested, any status,
+// // for the app's "My Bookings" screen. Same ownership pattern as
+// // requestBranchBookingHandler above - customerId from the URL,
+// // verified against the session's phone inside the service.
+// export async function getMyBookingsHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const session = requireCustomerSession(req);
+//   const data = await customerAuthService.getMyBookings(
+//     session.tenantId,
+//     session.phone,
+//     req.params.customerId,
+//   );
+
+//   res.status(StatusCodes.OK).json({
+//     message: "Bookings retrieved",
+//     data,
+//     success: true,
+//   });
+// }
+// export async function updatePushTokenHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const session = requireCustomerSession(req);
+//   const { pushToken } = req.body;
+//   if (!pushToken) throw new BadRequestError("pushToken is required");
+//   const result = await customerAuthService.updatePushToken(
+//     session.tenantId,
+//     session.phone,
+//     req.params.customerId,
+//     pushToken,
+//   );
+//   res.status(StatusCodes.OK).json({
+//     message: "Push token saved",
+//     data: result,
+//     success: true,
+//   });
+// }
+// export async function getCustomerAnnouncementsHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const session = requireCustomerSession(req);
+//   const locationId = req.query.locationId as string;
+//   if (!locationId) throw new BadRequestError("locationId is required");
+//   const data = await customerAuthService.getAnnouncements(
+//     session.tenantId,
+//     locationId,
+//   );
+//   res.status(StatusCodes.OK).json({
+//     message: "Announcements retrieved",
+//     data,
+//     success: true,
+//   });
+// }
+
+// export async function getCustomerPromoSlidesHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const session = requireCustomerSession(req);
+//   const locationId = req.query.locationId as string;
+//   if (!locationId) throw new BadRequestError("locationId is required");
+//   const data = await customerAuthService.getPromoSlides(
+//     session.tenantId,
+//     locationId,
+//   );
+//   res.status(StatusCodes.OK).json({
+//     message: "Carousel slides retrieved",
+//     data,
+//     success: true,
+//   });
+// }
+
 import { Request, Response, NextFunction } from "express";
 import { StatusCodes } from "http-status-codes";
 import customerAuthService from "../services/customerAuth.service";
@@ -299,8 +379,6 @@ function requireCustomerSession(req: Request) {
   return session;
 }
 
-// NEW - the smart-login pre-check. GET with a query param (not POST)
-// since this is a pure read, no OTP is generated or sent here.
 export async function checkPhoneHandler(
   req: Request,
   res: Response,
@@ -326,11 +404,11 @@ export async function requestOtpHandler(
   next: NextFunction,
 ) {
   const tenantId = requireTenantId(req);
-  const { phone } = req.body;
+  const { phone, appHash } = req.body;
   if (!phone || String(phone).length !== 10) {
     throw new BadRequestError("A valid 10-digit phone number is required");
   }
-  const result = await customerAuthService.requestOtp(tenantId, phone);
+  const result = await customerAuthService.requestOtp(tenantId, phone, appHash);
 
   res.status(StatusCodes.OK).json({
     message: result.devCode
@@ -428,10 +506,6 @@ export async function customerLoginHandler(
   });
 }
 
-// NEW - refresh the profile list for an already-signed-in session,
-// no phone/OTP/password re-entry needed. Reads tenantId + phone from
-// the verified session token, never from the request body - a signed-
-// in customer can only ever refresh THEIR OWN phone's profiles.
 export async function getMyProfilesHandler(
   req: Request,
   res: Response,
@@ -450,7 +524,6 @@ export async function getMyProfilesHandler(
   });
 }
 
-// NEW - customer-safe branch list for the app's store picker/locator.
 export async function getCustomerBranchesHandler(
   req: Request,
   res: Response,
@@ -466,8 +539,6 @@ export async function getCustomerBranchesHandler(
   });
 }
 
-// NEW - packages available at one specific branch, for the branch
-// detail screen.
 export async function getBranchPackagesHandler(
   req: Request,
   res: Response,
@@ -486,9 +557,6 @@ export async function getBranchPackagesHandler(
   });
 }
 
-// NEW - one profile's transaction history. customerId comes from the
-// URL, phone comes from the verified session - getMyTransactions()
-// itself checks the two actually match before returning anything.
 export async function getMyTransactionsHandler(
   req: Request,
   res: Response,
@@ -508,7 +576,6 @@ export async function getMyTransactionsHandler(
   });
 }
 
-// NEW - one transaction's full detail, for the receipt screen.
 export async function getMyTransactionByIdHandler(
   req: Request,
   res: Response,
@@ -528,10 +595,6 @@ export async function getMyTransactionByIdHandler(
   });
 }
 
-// NEW - the app-side "request this party package" endpoint.
-// customerId comes from the URL (same pattern as
-// getMyTransactionsHandler); the service verifies it actually
-// belongs to the signed-in phone before creating anything.
 export async function requestBranchBookingHandler(
   req: Request,
   res: Response,
@@ -552,10 +615,6 @@ export async function requestBranchBookingHandler(
   });
 }
 
-// NEW - every booking this customer has ever requested, any status,
-// for the app's "My Bookings" screen. Same ownership pattern as
-// requestBranchBookingHandler above - customerId from the URL,
-// verified against the session's phone inside the service.
 export async function getMyBookingsHandler(
   req: Request,
   res: Response,
@@ -574,6 +633,7 @@ export async function getMyBookingsHandler(
     success: true,
   });
 }
+
 export async function updatePushTokenHandler(
   req: Request,
   res: Response,
@@ -594,6 +654,7 @@ export async function updatePushTokenHandler(
     success: true,
   });
 }
+
 export async function getCustomerAnnouncementsHandler(
   req: Request,
   res: Response,
