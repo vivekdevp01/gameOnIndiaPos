@@ -33,6 +33,7 @@ import paymentRouter from "./payment.router";
 import announcementRouter from "./announcement.router";
 import uploadRouter from "./upload.router";
 import promoSlideRouter from "./promoSlide.router";
+import softPlayRouter from "./softPlay.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
 const v1Router = express.Router();
@@ -71,6 +72,7 @@ v1Router.use("/payments", paymentRouter);
 v1Router.use("/announcements", announcementRouter);
 v1Router.use("/promo-slides", promoSlideRouter);
 v1Router.use("/uploads", uploadRouter);
+v1Router.use("/soft-play", softPlayRouter);
 // v1Router.use("/customer-profile", customerProfileRouter);
 
 export default v1Router;
