@@ -8,6 +8,7 @@ import { Op } from "sequelize";
 import Expense from "../db/models/expense";
 import User from "../db/models/user";
 import Location from "../db/models/location";
+import ExpenseAuditLog from "../db/models/expenseAuditLog";
 
 interface CreatorContext {
   tenantId: string;
@@ -125,18 +126,59 @@ class ExpenseReportService {
       : [];
     const locationMap = new Map(locations.map((l) => [l.id, l.name]));
 
-    const expenses = rows.map((e) => ({
-      id: e.id,
-      locationId: e.locationId,
-      locationName: locationMap.get(e.locationId) ?? "—",
-      category: e.category,
-      categoryLabel: CATEGORY_LABEL[e.category] ?? e.category,
-      amount: Number(e.amount),
-      description: e.description,
-      expenseDate: e.expenseDate,
-      paymentMode: e.paymentMode,
-      creatorName: (e as any).creator?.name ?? "—",
-    }));
+    // NEW - edit history, so the report itself shows whether an
+    // expense was edited after it was first logged, by whom, and
+    // when - not just the current values, which is all the ledger
+    // showed before. One batch query for this page's expense IDs,
+    // not N+1 - grouped so the newest edit per expense determines
+    // lastEditedAt/lastEditedByName.
+    const expenseIds = rows.map((e) => e.id);
+    const auditLogs = expenseIds.length
+      ? await ExpenseAuditLog.findAll({
+          where: {
+            tenantId: creator.tenantId,
+            expenseId: { [Op.in]: expenseIds },
+          },
+          include: [{ model: User, as: "editor", attributes: ["id", "name"] }],
+          order: [["createdAt", "DESC"]],
+        })
+      : [];
+    const editsByExpense = new Map<
+      string,
+      { count: number; lastEditedAt: Date; lastEditedByName: string }
+    >();
+    for (const log of auditLogs) {
+      const existing = editsByExpense.get(log.expenseId);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        editsByExpense.set(log.expenseId, {
+          count: 1,
+          lastEditedAt: log.createdAt,
+          lastEditedByName: (log as any).editor?.name ?? "Unknown",
+        });
+      }
+    }
+
+    const expenses = rows.map((e) => {
+      const editInfo = editsByExpense.get(e.id);
+      return {
+        id: e.id,
+        locationId: e.locationId,
+        locationName: locationMap.get(e.locationId) ?? "—",
+        category: e.category,
+        categoryLabel: CATEGORY_LABEL[e.category] ?? e.category,
+        amount: Number(e.amount),
+        description: e.description,
+        expenseDate: e.expenseDate,
+        paymentMode: e.paymentMode,
+        creatorName: (e as any).creator?.name ?? "—",
+        wasEdited: !!editInfo,
+        editCount: editInfo?.count ?? 0,
+        lastEditedAt: editInfo?.lastEditedAt ?? null,
+        lastEditedByName: editInfo?.lastEditedByName ?? null,
+      };
+    });
 
     return {
       summary,
