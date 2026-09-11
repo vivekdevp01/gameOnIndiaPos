@@ -25,15 +25,19 @@ export async function getMigrationReportHandler(
   const creator = requireCreatorContext(req);
   const locationId =
     typeof req.query.locationId === "string" ? req.query.locationId : undefined;
-  const fromDate =
-    typeof req.query.fromDate === "string" ? req.query.fromDate : undefined;
-  const toDate =
-    typeof req.query.toDate === "string" ? req.query.toDate : undefined;
+  const startDate =
+    typeof req.query.startDate === "string" ? req.query.startDate : undefined;
+  const endDate =
+    typeof req.query.endDate === "string" ? req.query.endDate : undefined;
+  const page = req.query.page ? Number(req.query.page) : undefined;
+  const pageSize = req.query.pageSize ? Number(req.query.pageSize) : undefined;
 
   const result = await migrationReportService.getMigrationReport(creator, {
     locationId,
-    fromDate,
-    toDate,
+    startDate,
+    endDate,
+    page,
+    pageSize,
   });
 
   res.status(StatusCodes.OK).json({

@@ -1,12 +1,10 @@
 // services/migrationReport.service.ts
 //
-// Kept as its own dedicated service rather than folded into
-// report.service.ts, since I didn't have that file's current
-// contents to integrate into safely. This is fully self-contained -
-// no dependency on any existing report helpers - and works
-// standalone. If you'd like this merged into report.service.ts to
-// match its existing conventions later, paste me that file and I'll
-// adapt it.
+// Matches the same shape/conventions your other report sections use
+// (startDate/endDate, page/pageSize, { summary, transactions,
+// pagination }) - specifically mirrored from
+// TokenRedeemReportSection.jsx's actual usage pattern, so this report
+// behaves identically to your other ones on the frontend.
 import { Op } from "sequelize";
 import WalletTransaction from "../db/models/walletTransaction";
 import Card from "../db/models/card";
@@ -22,8 +20,10 @@ interface CreatorContext {
 
 interface MigrationReportFilters {
   locationId?: string;
-  fromDate?: string;
-  toDate?: string;
+  startDate?: string;
+  endDate?: string;
+  page?: number;
+  pageSize?: number;
 }
 
 class MigrationReportService {
@@ -38,6 +38,10 @@ class MigrationReportService {
     creator: CreatorContext,
     filters: MigrationReportFilters = {},
   ) {
+    const page = filters.page && filters.page > 0 ? filters.page : 1;
+    const pageSize =
+      filters.pageSize && filters.pageSize > 0 ? filters.pageSize : 25;
+
     const where: any = {
       tenantId: creator.tenantId,
       type: "migration_credit",
@@ -53,29 +57,52 @@ class MigrationReportService {
     ) {
       where.locationId = filters.locationId;
     }
-    if (filters.fromDate || filters.toDate) {
+    if (filters.startDate || filters.endDate) {
       where.createdAt = {};
-      if (filters.fromDate)
-        where.createdAt[Op.gte] = new Date(filters.fromDate);
-      if (filters.toDate) where.createdAt[Op.lte] = new Date(filters.toDate);
+      if (filters.startDate)
+        where.createdAt[Op.gte] = new Date(`${filters.startDate}T00:00:00`);
+      if (filters.endDate)
+        where.createdAt[Op.lte] = new Date(`${filters.endDate}T23:59:59`);
+    }
+
+    // Summary always reflects the FULL filtered range, not just the
+    // current page - same reasoning every other report's stat cards
+    // already follow (the cards shouldn't reset to only what's
+    // visible on page 1).
+    const allMatchingTxs = await WalletTransaction.findAll({ where });
+
+    const summary = allMatchingTxs.reduce(
+      (acc, t) => ({
+        totalMigrated: acc.totalMigrated + 1,
+        totalMainBalance: acc.totalMainBalance + Number(t.amountMain),
+        totalBonusBalance: acc.totalBonusBalance + Number(t.amountBonus),
+        totalTickets: acc.totalTickets + (t.amountTickets ?? 0),
+      }),
+      {
+        totalMigrated: 0,
+        totalMainBalance: 0,
+        totalBonusBalance: 0,
+        totalTickets: 0,
+      },
+    );
+
+    const total = allMatchingTxs.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+    if (total === 0) {
+      return {
+        summary,
+        transactions: [],
+        pagination: { total: 0, page, pageSize, totalPages: 1 },
+      };
     }
 
     const txs = await WalletTransaction.findAll({
       where,
       order: [["createdAt", "DESC"]],
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
     });
-
-    if (txs.length === 0) {
-      return {
-        rows: [],
-        summary: {
-          totalMigrated: 0,
-          totalMainBalance: 0,
-          totalBonusBalance: 0,
-          totalTickets: 0,
-        },
-      };
-    }
 
     const cardIds = [...new Set(txs.map((t) => t.cardId))];
     const cards = await Card.findAll({ where: { id: cardIds } });
@@ -93,43 +120,32 @@ class MigrationReportService {
     const locations = await Location.findAll({ where: { id: locationIds } });
     const locationMap = new Map(locations.map((l) => [l.id, l.name]));
 
-    const rows = txs.map((t) => {
+    const transactions = txs.map((t) => {
       const card = cardMap.get(t.cardId);
       const customer = card?.customerId
         ? customerMap.get(card.customerId)
         : null;
       return {
-        transactionId: t.id,
-        migratedAt: t.createdAt,
+        id: t.id,
+        createdAt: t.createdAt,
         customerId: customer?.id ?? null,
         customerName: customer?.name ?? "Unknown",
         customerPhone: customer?.phone ?? null,
         legacyReference: customer?.legacyGuid ?? null,
-        newCardRfid: card?.rfidUid ?? null,
-        mainBalance: Number(t.amountMain),
-        bonusBalance: Number(t.amountBonus),
-        ticketBalance: t.amountTickets ?? 0,
-        branchName: locationMap.get(t.locationId) ?? "—",
+        rfidUid: card?.rfidUid ?? null,
+        amountMain: Number(t.amountMain),
+        amountBonus: Number(t.amountBonus),
+        amountTickets: t.amountTickets ?? 0,
+        locationName: locationMap.get(t.locationId) ?? "—",
         receiptNumber: t.receiptNumber,
       };
     });
 
-    const summary = rows.reduce(
-      (acc, r) => ({
-        totalMigrated: acc.totalMigrated + 1,
-        totalMainBalance: acc.totalMainBalance + r.mainBalance,
-        totalBonusBalance: acc.totalBonusBalance + r.bonusBalance,
-        totalTickets: acc.totalTickets + r.ticketBalance,
-      }),
-      {
-        totalMigrated: 0,
-        totalMainBalance: 0,
-        totalBonusBalance: 0,
-        totalTickets: 0,
-      },
-    );
-
-    return { rows, summary };
+    return {
+      summary,
+      transactions,
+      pagination: { total, page, pageSize, totalPages },
+    };
   }
 }
 
