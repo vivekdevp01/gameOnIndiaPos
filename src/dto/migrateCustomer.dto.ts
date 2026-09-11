@@ -1,0 +1,37 @@
+// dto/migrateCustomer.dto.ts
+//
+// Separate from RegisterCustomerWithCardDTO on purpose. A brand-new
+// customer's balance always starts at what they actually paid today
+// (validated against paymentMode/splits). A migrated legacy customer's
+// balance is a manual figure the cashier reads off a different piece
+// of software's screen - there's no payment happening today at all,
+// so this DTO deliberately has no paymentMode/splits fields, and the
+// three balance fields are freely settable to whatever the old system
+// showed, including zero.
+import { z } from "zod";
+
+export const migrateLegacyCustomerSchema = z.object({
+  name: z.string().min(2, "Name must be at least 2 characters"),
+  phone: z.string().regex(/^\d{10}$/, "Phone must be exactly 10 digits"),
+  email: z.string().email().optional(),
+  dob: z.string().optional(),
+  locationId: z.string().uuid(),
+  rfidUid: z.string().min(1, "RFID is required - tap the new card"),
+  // What the old software's screen showed - typed in by the cashier,
+  // not calculated. Each defaults to 0 since a legacy customer might
+  // only have had, say, tickets and no cash balance.
+  legacyMainBalance: z.number().min(0).default(0),
+  legacyBonusBalance: z.number().min(0).default(0),
+  legacyTicketBalance: z.number().int().min(0).default(0),
+  // Optional - purely for the cashier's own audit trail (e.g. "Old
+  // Card #4521" or a name/ID from the legacy system), shown later in
+  // the Migration Report so a mismatch can be traced back to the
+  // original record if a customer ever disputes their migrated
+  // balance.
+  legacyReference: z.string().max(255).optional(),
+  remarks: z.string().max(500).optional(),
+});
+
+export type MigrateLegacyCustomerDTO = z.infer<
+  typeof migrateLegacyCustomerSchema
+>;
