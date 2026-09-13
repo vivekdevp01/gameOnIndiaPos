@@ -9,6 +9,7 @@ type DBConfig = {
   DB_USER: string;
   DB_PASSWORD: string;
   DB_NAME: string;
+  DB_PORT: number;
 };
 
 function loadEnv() {
@@ -27,4 +28,5 @@ export const dbConfig: DBConfig = {
   DB_USER: process.env.DB_USER || "root",
   DB_PASSWORD: process.env.DB_PASSWORD || "root",
   DB_NAME: process.env.DB_NAME || "test_db",
+  DB_PORT: Number(process.env.DB_PORT) || 3306,
 };

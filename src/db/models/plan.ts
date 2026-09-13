@@ -20,6 +20,14 @@ class Plan extends Model<InferAttributes<Plan>, InferCreationAttributes<Plan>> {
   declare label: string;
   declare price: string; // DECIMAL returns as string - never coerce to number for money math
   declare features: string[];
+  // NEW - real plan controls, not just a price tag. trialDays: how
+  // many free days a new tenant on this plan gets (0 = no trial).
+  // maxBranches/maxUsers: null means unlimited - deliberately
+  // nullable rather than 0, since a plan usable for 0 branches makes
+  // no sense.
+  declare trialDays: CreationOptional<number>;
+  declare maxBranches: number | null;
+  declare maxUsers: number | null;
   // Deactivating (not deleting) a plan is how a platform admin "removes"
   // a package - existing tenants on it keep working, it just stops
   // being offered for new sign-ups.
@@ -53,6 +61,19 @@ Plan.init(
       type: DataTypes.JSON,
       allowNull: false,
       defaultValue: [],
+    },
+    trialDays: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 0,
+    },
+    maxBranches: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    maxUsers: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
     },
     isActive: {
       type: DataTypes.BOOLEAN,

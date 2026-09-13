@@ -1,0 +1,94 @@
+<!-- templates/subscriptionExpiring.hbs -->
+<!--
+  Variables passed in: companyName, urgency, expiryDateLabel,
+  daysRemaining, primaryColor (falls back to brand blue if a tenant
+  has none set), isUrgent (true when daysRemaining <= 2, for the red
+  accent vs the default orange).
+
+  Email-safe HTML: all styles are inline, no external stylesheet, no
+  flexbox/grid (unsupported in Outlook and many mail clients), tables
+  used for layout structure where needed - this is standard practice
+  for email, not a step backward from modern CSS.
+-->
+<!DOCTYPE html>
+<html>
+  <body style="margin: 0; padding: 0; background-color: #f4f4f7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #f4f4f7; padding: 32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width: 520px; background-color: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+
+            <!-- Header -->
+            <tr>
+              <td style="background-color: {{primaryColor}}; padding: 28px 32px;">
+                <span style="color: #ffffff; font-size: 20px; font-weight: 700; letter-spacing: -0.02em;">GameOn</span>
+              </td>
+            </tr>
+
+            <!-- Urgency banner -->
+            <tr>
+              <td style="padding: 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                  <tr>
+                    <td style="background-color: {{#if isUrgent}}#fef2f2{{else}}#fff7ed{{/if}}; padding: 14px 32px; border-bottom: 1px solid {{#if isUrgent}}#fecaca{{else}}#fed7aa{{/if}};">
+                      <span style="color: {{#if isUrgent}}#dc2626{{else}}#c2410c{{/if}}; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;">
+                        {{#if isUrgent}}⚠ Action needed soon{{else}}Subscription reminder{{/if}}
+                      </span>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+
+            <!-- Body -->
+            <tr>
+              <td style="padding: 32px;">
+                <p style="margin: 0 0 4px; color: #6b7280; font-size: 14px;">Hi {{companyName}} team,</p>
+                <h1 style="margin: 12px 0 16px; color: #111827; font-size: 22px; font-weight: 700; line-height: 1.3;">
+                  Your subscription {{urgency}}
+                </h1>
+                <p style="margin: 0 0 24px; color: #4b5563; font-size: 15px; line-height: 1.6;">
+                  To keep your branches, staff accounts, and customer wallets running without interruption, please renew before your subscription lapses.
+                </p>
+
+                <!-- Expiry date card -->
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #f9fafb; border-radius: 8px; margin-bottom: 28px;">
+                  <tr>
+                    <td style="padding: 18px 20px;">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                        <tr>
+                          <td>
+                            <span style="color: #9ca3af; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;">Expires on</span><br/>
+                            <span style="color: #111827; font-size: 17px; font-weight: 700;">{{expiryDateLabel}}</span>
+                          </td>
+                          <td align="right">
+                            <span style="color: #9ca3af; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;">Days remaining</span><br/>
+                            <span style="color: {{#if isUrgent}}#dc2626{{else}}#111827{{/if}}; font-size: 17px; font-weight: 700;">{{daysRemaining}}</span>
+                          </td>
+                        </tr>
+                      </table>
+                    </td>
+                  </tr>
+                </table>
+
+                <p style="margin: 0; color: #9ca3af; font-size: 13px; line-height: 1.6;">
+                  Already arranged renewal with our team? You can ignore this email — it may take a day to reflect here.
+                </p>
+              </td>
+            </tr>
+
+            <!-- Footer -->
+            <tr>
+              <td style="padding: 20px 32px; border-top: 1px solid #f3f4f6;">
+                <p style="margin: 0; color: #9ca3af; font-size: 12px; line-height: 1.5;">
+                  GameOn India POS · This is an automated reminder about your subscription status.
+                </p>
+              </td>
+            </tr>
+
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
