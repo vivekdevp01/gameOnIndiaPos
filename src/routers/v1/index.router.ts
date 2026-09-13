@@ -36,6 +36,7 @@ import promoSlideRouter from "./promoSlide.router";
 import softPlayRouter from "./softPlay.router";
 import migrationReportRouter from "./migrationReport.router";
 import expenseReportRouter from "./expenseReport.router";
+import platformRouter from "./platform.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
 const v1Router = express.Router();
@@ -77,6 +78,7 @@ v1Router.use("/uploads", uploadRouter);
 v1Router.use("/soft-play", softPlayRouter);
 v1Router.use("/reports", migrationReportRouter);
 v1Router.use("/reports", expenseReportRouter);
+v1Router.use("/platform", platformRouter);
 // v1Router.use("/customer-profile", customerProfileRouter);
 
 export default v1Router;
