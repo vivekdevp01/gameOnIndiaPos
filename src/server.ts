@@ -6,6 +6,7 @@ import cors from "cors";
 import v1Router from "./routers/v1/index.router";
 import v2Router from "./routers/v2/index.router";
 import swaggerUi from "swagger-ui-express";
+import compression from "compression";
 import {
   appErrorHandler,
   genericErrorHandler,
@@ -25,6 +26,8 @@ app.use(
     credentials: true,
   }),
 );
+
+app.use(compression());
 
 app.use(express.json());
 
