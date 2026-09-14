@@ -10,7 +10,8 @@ const sequelize = new Sequelize({
   username: dbConfig.DB_USER,
   password: dbConfig.DB_PASSWORD,
   database: dbConfig.DB_NAME,
-  logging: true,
+  // logging: true,
+  logging: process.env.NODE_ENV === "production" ? false : console.log,
   pool: {
     max: 20,
     min: 2,
