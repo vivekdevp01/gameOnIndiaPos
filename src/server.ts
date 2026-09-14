@@ -12,6 +12,7 @@ import {
   genericErrorHandler,
 } from "./middlewares/error.middleware";
 import logger from "./config/logger.config";
+import helmet from "helmet";
 import { attachCorrelationIdMiddleware } from "./middlewares/correlation.middleware";
 // import { getMqttClient } from "./devices/mqtt.client";
 import { swaggerSpec } from "./config/swagger.config";
@@ -20,6 +21,7 @@ import healthRouter from "./routers/v1/health.router";
 // import readerGatewayRouter from "./routers/v1/readerGateway.router";
 const app = express();
 
+app.use(helmet({ contentSecurityPolicy: false }));
 app.use(
   cors({
     origin: (process.env.CORS_ORIGINS || "http://localhost:3000").split(","),
