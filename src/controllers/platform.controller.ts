@@ -1120,3 +1120,35 @@ export async function sendTestEmailHandler(
     success: true,
   });
 }
+
+export async function getMaintenanceStatusHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const status = await platformService.getMaintenanceStatus();
+  res.status(StatusCodes.OK).json({
+    message: "Maintenance status retrieved successfully",
+    data: status,
+    success: true,
+  });
+}
+
+export async function updateMaintenanceModeHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const { maintenanceMode, maintenanceMessage } = req.body;
+  const status = await platformService.setMaintenanceMode(
+    !!maintenanceMode,
+    maintenanceMessage ?? null,
+  );
+  res.status(StatusCodes.OK).json({
+    message: maintenanceMode
+      ? "Maintenance mode turned ON"
+      : "Maintenance mode turned OFF",
+    data: status,
+    success: true,
+  });
+}

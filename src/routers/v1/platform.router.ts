@@ -241,6 +241,8 @@ import {
   getAuditLogHandler,
   getTenantBranchesHandler,
   getTenantStaffHandler,
+  getMaintenanceStatusHandler,
+  updateMaintenanceModeHandler,
 } from "../../controllers/platform.controller";
 import { authenticate } from "../../middlewares/authenticate.middleware";
 import { authorize } from "../../middlewares/authorize.middleware";
@@ -279,5 +281,10 @@ platformRouter.post("/test-email", sendTestEmailHandler);
 // frontend's suspendTenant()/hardDeleteTenant() already call.
 platformRouter.delete("/tenants/:id", suspendOrDeleteTenantHandler);
 platformRouter.post("/tenants/:id/reactivate", reactivateTenantHandler);
+// NEW - platform-wide customer-app maintenance toggle. Same
+// authenticate + authorize("platform_admin") guard above already
+// covers these two, nothing extra needed.
+platformRouter.get("/maintenance", getMaintenanceStatusHandler);
+platformRouter.put("/maintenance", updateMaintenanceModeHandler);
 
 export default platformRouter;
