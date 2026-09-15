@@ -11,11 +11,19 @@ appStatusRouter.get("/", async (req, res) => {
   try {
     const settings = await PlatformSettings.findByPk(1);
     res.status(200).json({
-      maintenance: settings?.maintenanceMode ?? false,
-      message: settings?.maintenanceMessage ?? null,
+      success: true,
+      message: "App status retrieved successfully",
+      data: {
+        maintenance: settings?.maintenanceMode ?? false,
+        message: settings?.maintenanceMessage ?? null,
+      },
     });
   } catch {
-    res.status(200).json({ maintenance: false, message: null });
+    res.status(200).json({
+      success: true,
+      message: "App status retrieved successfully",
+      data: { maintenance: false, message: null },
+    });
   }
 });
 
