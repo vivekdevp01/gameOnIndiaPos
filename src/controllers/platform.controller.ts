@@ -1134,20 +1134,44 @@ export async function getMaintenanceStatusHandler(
   });
 }
 
+// export async function updateMaintenanceModeHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const { maintenanceMode, maintenanceMessage } = req.body;
+//   const status = await platformService.setMaintenanceMode(
+//     !!maintenanceMode,
+//     maintenanceMessage ?? null,
+//   );
+//   res.status(StatusCodes.OK).json({
+//     message: maintenanceMode
+//       ? "Maintenance mode turned ON"
+//       : "Maintenance mode turned OFF",
+//     data: status,
+//     success: true,
+//   });
+// }
+
 export async function updateMaintenanceModeHandler(
   req: Request,
   res: Response,
   next: NextFunction,
 ) {
   const { maintenanceMode, maintenanceMessage } = req.body;
-  const status = await platformService.setMaintenanceMode(
-    !!maintenanceMode,
-    maintenanceMessage ?? null,
-  );
+  const status = await platformService.setMaintenanceMode({
+    maintenanceMode:
+      typeof maintenanceMode === "boolean" ? maintenanceMode : undefined,
+    maintenanceMessage:
+      maintenanceMessage !== undefined ? maintenanceMessage : undefined,
+  });
   res.status(StatusCodes.OK).json({
-    message: maintenanceMode
-      ? "Maintenance mode turned ON"
-      : "Maintenance mode turned OFF",
+    message:
+      typeof maintenanceMode === "boolean"
+        ? maintenanceMode
+          ? "Maintenance mode turned ON"
+          : "Maintenance mode turned OFF"
+        : "Message updated",
     data: status,
     success: true,
   });

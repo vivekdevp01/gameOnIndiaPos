@@ -808,15 +808,40 @@ class PlatformService {
     };
   }
 
-  async setMaintenanceMode(enabled: boolean, message: string | null) {
+  // async setMaintenanceMode(enabled: boolean, message: string | null) {
+  //   const settings = await PlatformSettings.findByPk(1);
+  //   if (!settings) {
+  //     throw new Error("Platform settings row is missing - re-run migrations.");
+  //   }
+  //   await settings.update({
+  //     maintenanceMode: enabled,
+  //     maintenanceMessage: message,
+  //   });
+  //   return {
+  //     maintenanceMode: settings.maintenanceMode,
+  //     maintenanceMessage: settings.maintenanceMessage,
+  //   };
+  // }
+  async setMaintenanceMode(patch: {
+    maintenanceMode?: boolean;
+    maintenanceMessage?: string | null;
+  }) {
     const settings = await PlatformSettings.findByPk(1);
     if (!settings) {
       throw new Error("Platform settings row is missing - re-run migrations.");
     }
-    await settings.update({
-      maintenanceMode: enabled,
-      maintenanceMessage: message,
-    });
+    // Only touches fields that were actually sent - the toggle button
+    // sends maintenanceMode alone, the save-message button sends
+    // maintenanceMessage alone, so neither can ever accidentally
+    // overwrite the other with a stale cached value.
+    const updates: Record<string, unknown> = {};
+    if (patch.maintenanceMode !== undefined) {
+      updates.maintenanceMode = patch.maintenanceMode;
+    }
+    if (patch.maintenanceMessage !== undefined) {
+      updates.maintenanceMessage = patch.maintenanceMessage;
+    }
+    await settings.update(updates);
     return {
       maintenanceMode: settings.maintenanceMode,
       maintenanceMessage: settings.maintenanceMessage,
