@@ -43,6 +43,9 @@ app.use("/health", healthRouter);
 app.get("/privacy", (req, res) =>
   res.sendFile(path.join(__dirname, "..", "public", "privacy.html")),
 );
+app.get("/delete-account", (req, res) =>
+  res.sendFile(path.join(__dirname, "..", "public", "delete-account.html")),
+);
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.use("/api/v1", v1Router);
 app.use("/api/v2", v2Router);

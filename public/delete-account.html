@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Delete Your Account — GameOn</title>
+    <style>
+      :root {
+        --bg: #0f0f12;
+        --surface: #17171c;
+        --text: #f2f2f4;
+        --text-muted: #a6a6ae;
+        --accent: #ff2d55;
+        --divider: #2a2a31;
+      }
+      @media (prefers-color-scheme: light) {
+        :root:not([data-theme="dark"]) {
+          --bg: #f7f7f9;
+          --surface: #ffffff;
+          --text: #17171c;
+          --text-muted: #5b5b63;
+          --accent: #e01947;
+          --divider: #e6e6ea;
+        }
+      }
+      :root[data-theme="dark"] {
+        --bg: #0f0f12;
+        --surface: #17171c;
+        --text: #f2f2f4;
+        --text-muted: #a6a6ae;
+        --accent: #ff2d55;
+        --divider: #2a2a31;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+          Arial, sans-serif;
+        line-height: 1.65;
+      }
+      .wrap {
+        max-width: 700px;
+        margin: 0 auto;
+        padding: 56px 24px 96px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 800;
+        font-size: 20px;
+      }
+      .brand .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--accent);
+        display: inline-block;
+      }
+      h1 {
+        font-size: 30px;
+        margin: 28px 0 8px;
+        letter-spacing: -0.3px;
+      }
+      .updated {
+        color: var(--text-muted);
+        font-size: 14px;
+      }
+      h2 {
+        font-size: 19px;
+        margin: 36px 0 12px;
+      }
+      p,
+      li {
+        font-size: 15.5px;
+      }
+      ol,
+      ul {
+        padding-left: 22px;
+      }
+      li {
+        margin-bottom: 10px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--divider);
+        border-radius: 14px;
+        padding: 22px 24px;
+        margin: 20px 0;
+      }
+      .step-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: var(--accent);
+        color: #fff;
+        font-weight: 700;
+        font-size: 14px;
+        margin-right: 10px;
+      }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 16px 0;
+        font-size: 14.5px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--divider);
+        vertical-align: top;
+      }
+      th {
+        color: var(--text-muted);
+        font-weight: 600;
+        font-size: 13px;
+        text-transform: uppercase;
+      }
+      footer {
+        margin-top: 48px;
+        padding-top: 20px;
+        border-top: 1px solid var(--divider);
+        color: var(--text-muted);
+        font-size: 13.5px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="brand"><span class="dot"></span> GameOn</div>
+      <h1>Delete Your Account</h1>
+      <p class="updated">
+        Applies to the GameOn app by GAME ON ENTERTAINMENT LLP
+      </p>
+
+      <p>
+        You can request permanent deletion of your GameOn account and the
+        personal data associated with it at any time. Here's how:
+      </p>
+
+      <div class="card">
+        <p>
+          <span class="step-num">1</span
+          ><strong>Send a deletion request by email</strong>
+        </p>
+        <p style="margin-left: 36px">
+          Email
+          <a
+            href="mailto:support@gameonplay.in?subject=Account%20Deletion%20Request"
+            >support@gameonplay.in</a
+          >
+          from the phone number or email registered on your account, with the
+          subject line <strong>"Account Deletion Request"</strong>. Include your
+          registered phone number in the message.
+        </p>
+
+        <p>
+          <span class="step-num">2</span
+          ><strong>We verify your identity</strong>
+        </p>
+        <p style="margin-left: 36px">
+          For your security, we may contact you at your registered phone number
+          to confirm the request before proceeding.
+        </p>
+
+        <p>
+          <span class="step-num">3</span
+          ><strong>Your account is deleted</strong>
+        </p>
+        <p style="margin-left: 36px">
+          We process verified requests within <strong>7 business days</strong>.
+          You'll receive a confirmation once it's complete.
+        </p>
+      </div>
+
+      <h2>What gets deleted vs. retained</h2>
+      <table>
+        <tr>
+          <th>Data</th>
+          <th>What happens</th>
+        </tr>
+        <tr>
+          <td>Name, phone number, profile details</td>
+          <td>Permanently deleted</td>
+        </tr>
+        <tr>
+          <td>Push notification token</td>
+          <td>Permanently deleted</td>
+        </tr>
+        <tr>
+          <td>Wallet balance</td>
+          <td>
+            Forfeited upon deletion — please use any remaining balance
+            beforehand. We're unable to issue refunds for unused balance on a
+            deleted account.
+          </td>
+        </tr>
+        <tr>
+          <td>Transaction &amp; payment records</td>
+          <td>
+            Retained for a limited period as required by Indian tax and
+            accounting law, then deleted. This data is kept for legal compliance
+            only and is not used for any other purpose after your account is
+            deleted.
+          </td>
+        </tr>
+      </table>
+
+      <h2>Questions?</h2>
+      <p>
+        Contact us at
+        <a href="mailto:support@gameonplay.in">support@gameonplay.in</a> or see
+        our <a href="/privacy">Privacy Policy</a> for more on how we handle your
+        data.
+      </p>
+
+      <footer>
+        GAME ON ENTERTAINMENT LLP · 2nd Floor, Game On, Zudio Showroom, Near
+        Namdev Chowk, Jalandhar
+      </footer>
+    </div>
+  </body>
+</html>
