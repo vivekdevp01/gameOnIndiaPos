@@ -7,6 +7,7 @@ import v1Router from "./routers/v1/index.router";
 import v2Router from "./routers/v2/index.router";
 import swaggerUi from "swagger-ui-express";
 import compression from "compression";
+import path from "path";
 import {
   appErrorHandler,
   genericErrorHandler,
@@ -39,6 +40,9 @@ app.use(express.json());
 
 app.use(attachCorrelationIdMiddleware);
 app.use("/health", healthRouter);
+app.get("/privacy", (req, res) =>
+  res.sendFile(path.join(__dirname, "..", "public", "privacy.html")),
+);
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.use("/api/v1", v1Router);
 app.use("/api/v2", v2Router);
