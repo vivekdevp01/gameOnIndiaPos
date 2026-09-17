@@ -1,4 +1,3 @@
-
 import { Op, Transaction } from "sequelize";
 import Employee from "../db/models/employee";
 import EmployeeAttendance from "../db/models/employeeAttendance";
@@ -44,6 +43,28 @@ class EmployeeService {
     }
   }
 
+  // async createEmployee(creator: CreatorContext, data: CreateEmployeeDTO) {
+  //   await this.assertLocationAllowed(creator, data.locationId);
+
+  //   if (data.category === "other" && !data.customCategory?.trim()) {
+  //     throw new BadRequestError('Enter a category name when using "Other"');
+  //   }
+
+  //   const location = await Location.findByPk(data.locationId);
+  //   if (!location || location.tenantId !== creator.tenantId) {
+  //     throw new NotFoundError("Branch not found");
+  //   }
+
+  //   return Employee.create({
+  //     tenantId: creator.tenantId,
+  //     locationId: data.locationId,
+  //     name: data.name.trim(),
+  //     category: data.category,
+  //     customCategory: data.category === "other" ? data.customCategory! : null,
+  //     phone: data.phone || null,
+  //     dateOfJoining: data.dateOfJoining,
+  //   } as any);
+  // }
   async createEmployee(creator: CreatorContext, data: CreateEmployeeDTO) {
     await this.assertLocationAllowed(creator, data.locationId);
 
@@ -64,9 +85,48 @@ class EmployeeService {
       customCategory: data.category === "other" ? data.customCategory! : null,
       phone: data.phone || null,
       dateOfJoining: data.dateOfJoining,
+      employmentType: data.employmentType ?? "permanent", // NEW
+      hourlyRate: data.hourlyRate != null ? data.hourlyRate.toFixed(2) : null, // NEW
     } as any);
   }
 
+  // async updateEmployee(
+  //   creator: CreatorContext,
+  //   employeeId: string,
+  //   data: UpdateEmployeeDTO,
+  // ) {
+  //   const employee = await Employee.findOne({
+  //     where: { id: employeeId, tenantId: creator.tenantId },
+  //   });
+  //   if (!employee) throw new NotFoundError("Employee not found");
+  //   await this.assertLocationAllowed(creator, employee.locationId);
+
+  //   const nextCategory = data.category ?? employee.category;
+  //   const nextCustomCategory =
+  //     data.customCategory !== undefined
+  //       ? data.customCategory
+  //       : employee.customCategory;
+  //   if (nextCategory === "other" && !nextCustomCategory?.trim()) {
+  //     throw new BadRequestError('Enter a category name when using "Other"');
+  //   }
+
+  //   await employee.update({
+  //     name: data.name?.trim() ?? employee.name,
+  //     category: nextCategory,
+  //     customCategory: nextCategory === "other" ? nextCustomCategory : null,
+  //     phone: data.phone !== undefined ? data.phone : employee.phone,
+  //     dateOfJoining: data.dateOfJoining ?? employee.dateOfJoining,
+  //   });
+
+  //   return employee;
+  // }
+
+  // FIXED naming, deliberately: this is called "delete" in the UI
+  // because that's what a store manager will look for, but it never
+  // removes the row. It requires a reason, exactly as asked, and
+  // keeps every past attendance record attached to this employee
+  // intact - a monthly report for someone who left months ago still
+  // needs to add up correctly.
   async updateEmployee(
     creator: CreatorContext,
     employeeId: string,
@@ -93,17 +153,18 @@ class EmployeeService {
       customCategory: nextCategory === "other" ? nextCustomCategory : null,
       phone: data.phone !== undefined ? data.phone : employee.phone,
       dateOfJoining: data.dateOfJoining ?? employee.dateOfJoining,
+      employmentType: data.employmentType ?? employee.employmentType, // NEW
+      // NEW
+      hourlyRate:
+        data.hourlyRate !== undefined
+          ? data.hourlyRate != null
+            ? data.hourlyRate.toFixed(2)
+            : null
+          : employee.hourlyRate,
     });
 
     return employee;
   }
-
-  // FIXED naming, deliberately: this is called "delete" in the UI
-  // because that's what a store manager will look for, but it never
-  // removes the row. It requires a reason, exactly as asked, and
-  // keeps every past attendance record attached to this employee
-  // intact - a monthly report for someone who left months ago still
-  // needs to add up correctly.
   async deactivateEmployee(
     creator: CreatorContext,
     employeeId: string,
@@ -268,6 +329,60 @@ class EmployeeService {
   // to the frontend. Locked so two people marking the same employee's
   // same day at the same instant can't silently overwrite each other
   // without the edit trail catching it.
+  // async markAttendance(creator: CreatorContext, data: MarkAttendanceDTO) {
+  //   const employee = await Employee.findOne({
+  //     where: { id: data.employeeId, tenantId: creator.tenantId },
+  //   });
+  //   if (!employee) throw new NotFoundError("Employee not found");
+  //   await this.assertLocationAllowed(creator, employee.locationId);
+
+  //   return sequelize.transaction(async (transaction: Transaction) => {
+  //     const existing = await EmployeeAttendance.findOne({
+  //       where: { employeeId: data.employeeId, attendanceDate: data.date },
+  //       transaction,
+  //       lock: transaction.LOCK.UPDATE,
+  //     });
+
+  //     if (!existing) {
+  //       return EmployeeAttendance.create(
+  //         {
+  //           tenantId: creator.tenantId,
+  //           locationId: employee.locationId,
+  //           employeeId: data.employeeId,
+  //           attendanceDate: data.date,
+  //           status: data.status,
+  //           remarks: data.remarks || null,
+  //           markedBy: creator.userId,
+  //         } as any,
+  //         { transaction },
+  //       );
+  //     }
+
+  //     const statusChanged = existing.status !== data.status;
+  //     if (statusChanged && !data.editRemarks?.trim()) {
+  //       throw new BadRequestError(
+  //         `This day is already marked as "${existing.status}". Add a remark explaining the change to "${data.status}".`,
+  //       );
+  //     }
+
+  //     await existing.update(
+  //       {
+  //         status: data.status,
+  //         remarks: data.remarks !== undefined ? data.remarks : existing.remarks,
+  //         ...(statusChanged
+  //           ? {
+  //               editedBy: creator.userId,
+  //               editedAt: new Date(),
+  //               editRemarks: data.editRemarks!.trim(),
+  //             }
+  //           : {}),
+  //       },
+  //       { transaction },
+  //     );
+
+  //     return existing;
+  //   });
+  // }
   async markAttendance(creator: CreatorContext, data: MarkAttendanceDTO) {
     const employee = await Employee.findOne({
       where: { id: data.employeeId, tenantId: creator.tenantId },
@@ -292,6 +407,12 @@ class EmployeeService {
             status: data.status,
             remarks: data.remarks || null,
             markedBy: creator.userId,
+            // NEW
+            hoursWorked:
+              data.hoursWorked != null ? data.hoursWorked.toFixed(2) : null,
+            // NEW
+            overtimeHours:
+              data.overtimeHours != null ? data.overtimeHours.toFixed(2) : null,
           } as any,
           { transaction },
         );
@@ -308,6 +429,20 @@ class EmployeeService {
         {
           status: data.status,
           remarks: data.remarks !== undefined ? data.remarks : existing.remarks,
+          // NEW
+          hoursWorked:
+            data.hoursWorked !== undefined
+              ? data.hoursWorked != null
+                ? data.hoursWorked.toFixed(2)
+                : null
+              : existing.hoursWorked,
+          // NEW
+          overtimeHours:
+            data.overtimeHours !== undefined
+              ? data.overtimeHours != null
+                ? data.overtimeHours.toFixed(2)
+                : null
+              : existing.overtimeHours,
           ...(statusChanged
             ? {
                 editedBy: creator.userId,
@@ -322,7 +457,6 @@ class EmployeeService {
       return existing;
     });
   }
-
   // The daily roll-call view: every active employee at a branch, each
   // with their attendance for that specific day if it's been marked,
   // or null if it hasn't yet. Never silently drops an employee just
@@ -360,6 +494,35 @@ class EmployeeService {
   // Monthly summary for one employee - counts plus the raw daily
   // records, so the frontend can render both a headline number and a
   // calendar-style breakdown from a single call.
+  // async getMonthlySummary(
+  //   creator: CreatorContext,
+  //   params: GetMonthlySummaryDTO,
+  // ) {
+  //   const employee = await this.getEmployee(creator, params.employeeId);
+
+  //   const startDate = `${params.year}-${String(params.month).padStart(2, "0")}-01`;
+  //   const endDateObj = new Date(params.year, params.month, 0); // day 0 of next month = last day of this month
+  //   const endDate = endDateObj.toISOString().slice(0, 10);
+
+  //   const records = await EmployeeAttendance.findAll({
+  //     where: {
+  //       employeeId: params.employeeId,
+  //       attendanceDate: { [Op.between]: [startDate, endDate] },
+  //     },
+  //     order: [["attendanceDate", "ASC"]],
+  //   });
+
+  //   const counts = { present: 0, absent: 0, half_day: 0 };
+  //   for (const r of records) counts[r.status] += 1;
+
+  //   return {
+  //     employee,
+  //     period: { year: params.year, month: params.month, startDate, endDate },
+  //     counts,
+  //     totalMarkedDays: records.length,
+  //     records,
+  //   };
+  // }
   async getMonthlySummary(
     creator: CreatorContext,
     params: GetMonthlySummaryDTO,
@@ -379,17 +542,42 @@ class EmployeeService {
     });
 
     const counts = { present: 0, absent: 0, half_day: 0 };
-    for (const r of records) counts[r.status] += 1;
+    let totalHoursWorked = 0;
+    let totalOvertimeHours = 0;
+    for (const r of records) {
+      counts[r.status] += 1;
+      totalHoursWorked += parseFloat(r.hoursWorked || "0");
+      totalOvertimeHours += parseFloat(r.overtimeHours || "0");
+    }
+
+    // NEW - pay estimate, only computed if this employee HAS an
+    // hourlyRate set (fully optional field, for any employment type).
+    // Overtime paid at 1.5x here - adjust the multiplier if your
+    // business uses a different rate.
+    const hourlyRate = employee.hourlyRate
+      ? parseFloat(employee.hourlyRate)
+      : null;
+    const estimatedPay =
+      hourlyRate != null
+        ? Number(
+            (
+              totalHoursWorked * hourlyRate +
+              totalOvertimeHours * hourlyRate * 1.5
+            ).toFixed(2),
+          )
+        : null;
 
     return {
       employee,
       period: { year: params.year, month: params.month, startDate, endDate },
       counts,
       totalMarkedDays: records.length,
+      totalHoursWorked: Number(totalHoursWorked.toFixed(2)), // NEW
+      totalOvertimeHours: Number(totalOvertimeHours.toFixed(2)), // NEW
+      estimatedPay, // NEW
       records,
     };
   }
-
   // Superadmin-only cross-branch view for a single day - counts per
   // branch, not full employee detail, since this is meant as an
   // overview dashboard rather than a place to edit from directly.
