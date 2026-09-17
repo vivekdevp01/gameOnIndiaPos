@@ -16,7 +16,9 @@ import {
   MarkAttendanceDTO,
   GetAttendanceForDateDTO,
   GetMonthlySummaryDTO,
+  GetAttendanceReportDTO,
 } from "../dto/employee.dto";
+import User from "../db/models/user";
 
 interface CreatorContext {
   tenantId: string;
@@ -461,6 +463,35 @@ class EmployeeService {
   // with their attendance for that specific day if it's been marked,
   // or null if it hasn't yet. Never silently drops an employee just
   // because nobody has marked them today.
+  // async getAttendanceForDate(
+  //   creator: CreatorContext,
+  //   filters: GetAttendanceForDateDTO,
+  // ) {
+  //   await this.assertLocationAllowed(creator, filters.locationId);
+
+  //   const employees = await Employee.findAll({
+  //     where: {
+  //       tenantId: creator.tenantId,
+  //       locationId: filters.locationId,
+  //       status: "active",
+  //     },
+  //     order: [["name", "ASC"]],
+  //   });
+
+  //   const records = await EmployeeAttendance.findAll({
+  //     where: {
+  //       tenantId: creator.tenantId,
+  //       locationId: filters.locationId,
+  //       attendanceDate: filters.date,
+  //     },
+  //   });
+  //   const byEmployeeId = new Map(records.map((r) => [r.employeeId, r]));
+
+  //   return employees.map((emp) => ({
+  //     employee: emp,
+  //     attendance: byEmployeeId.get(emp.id) ?? null,
+  //   }));
+  // }
   async getAttendanceForDate(
     creator: CreatorContext,
     filters: GetAttendanceForDateDTO,
@@ -482,6 +513,10 @@ class EmployeeService {
         locationId: filters.locationId,
         attendanceDate: filters.date,
       },
+      include: [
+        { model: User, as: "MarkedByUser", attributes: ["id", "name"] },
+        { model: User, as: "EditedByUser", attributes: ["id", "name"] },
+      ],
     });
     const byEmployeeId = new Map(records.map((r) => [r.employeeId, r]));
 
@@ -490,7 +525,6 @@ class EmployeeService {
       attendance: byEmployeeId.get(emp.id) ?? null,
     }));
   }
-
   // Monthly summary for one employee - counts plus the raw daily
   // records, so the frontend can render both a headline number and a
   // calendar-style breakdown from a single call.
@@ -523,6 +557,61 @@ class EmployeeService {
   //     records,
   //   };
   // }
+  // async getMonthlySummary(
+  //   creator: CreatorContext,
+  //   params: GetMonthlySummaryDTO,
+  // ) {
+  //   const employee = await this.getEmployee(creator, params.employeeId);
+
+  //   const startDate = `${params.year}-${String(params.month).padStart(2, "0")}-01`;
+  //   const endDateObj = new Date(params.year, params.month, 0); // day 0 of next month = last day of this month
+  //   const endDate = endDateObj.toISOString().slice(0, 10);
+
+  //   const records = await EmployeeAttendance.findAll({
+  //     where: {
+  //       employeeId: params.employeeId,
+  //       attendanceDate: { [Op.between]: [startDate, endDate] },
+  //     },
+  //     order: [["attendanceDate", "ASC"]],
+  //   });
+
+  //   const counts = { present: 0, absent: 0, half_day: 0 };
+  //   let totalHoursWorked = 0;
+  //   let totalOvertimeHours = 0;
+  //   for (const r of records) {
+  //     counts[r.status] += 1;
+  //     totalHoursWorked += parseFloat(r.hoursWorked || "0");
+  //     totalOvertimeHours += parseFloat(r.overtimeHours || "0");
+  //   }
+
+  //   // NEW - pay estimate, only computed if this employee HAS an
+  //   // hourlyRate set (fully optional field, for any employment type).
+  //   // Overtime paid at 1.5x here - adjust the multiplier if your
+  //   // business uses a different rate.
+  //   const hourlyRate = employee.hourlyRate
+  //     ? parseFloat(employee.hourlyRate)
+  //     : null;
+  //   const estimatedPay =
+  //     hourlyRate != null
+  //       ? Number(
+  //           (
+  //             totalHoursWorked * hourlyRate +
+  //             totalOvertimeHours * hourlyRate * 1.5
+  //           ).toFixed(2),
+  //         )
+  //       : null;
+
+  //   return {
+  //     employee,
+  //     period: { year: params.year, month: params.month, startDate, endDate },
+  //     counts,
+  //     totalMarkedDays: records.length,
+  //     totalHoursWorked: Number(totalHoursWorked.toFixed(2)), // NEW
+  //     totalOvertimeHours: Number(totalOvertimeHours.toFixed(2)), // NEW
+  //     estimatedPay, // NEW
+  //     records,
+  //   };
+  // }
   async getMonthlySummary(
     creator: CreatorContext,
     params: GetMonthlySummaryDTO,
@@ -530,7 +619,7 @@ class EmployeeService {
     const employee = await this.getEmployee(creator, params.employeeId);
 
     const startDate = `${params.year}-${String(params.month).padStart(2, "0")}-01`;
-    const endDateObj = new Date(params.year, params.month, 0); // day 0 of next month = last day of this month
+    const endDateObj = new Date(params.year, params.month, 0);
     const endDate = endDateObj.toISOString().slice(0, 10);
 
     const records = await EmployeeAttendance.findAll({
@@ -539,6 +628,10 @@ class EmployeeService {
         attendanceDate: { [Op.between]: [startDate, endDate] },
       },
       order: [["attendanceDate", "ASC"]],
+      include: [
+        { model: User, as: "MarkedByUser", attributes: ["id", "name"] },
+        { model: User, as: "EditedByUser", attributes: ["id", "name"] },
+      ],
     });
 
     const counts = { present: 0, absent: 0, half_day: 0 };
@@ -550,10 +643,6 @@ class EmployeeService {
       totalOvertimeHours += parseFloat(r.overtimeHours || "0");
     }
 
-    // NEW - pay estimate, only computed if this employee HAS an
-    // hourlyRate set (fully optional field, for any employment type).
-    // Overtime paid at 1.5x here - adjust the multiplier if your
-    // business uses a different rate.
     const hourlyRate = employee.hourlyRate
       ? parseFloat(employee.hourlyRate)
       : null;
@@ -572,9 +661,9 @@ class EmployeeService {
       period: { year: params.year, month: params.month, startDate, endDate },
       counts,
       totalMarkedDays: records.length,
-      totalHoursWorked: Number(totalHoursWorked.toFixed(2)), // NEW
-      totalOvertimeHours: Number(totalOvertimeHours.toFixed(2)), // NEW
-      estimatedPay, // NEW
+      totalHoursWorked: Number(totalHoursWorked.toFixed(2)),
+      totalOvertimeHours: Number(totalOvertimeHours.toFixed(2)),
+      estimatedPay,
       records,
     };
   }
@@ -613,6 +702,96 @@ class EmployeeService {
     );
 
     return results;
+  }
+  // NEW - the "Reports" section's all-employees, date-range
+  // attendance report. Distinct from getAttendanceForDate (one day,
+  // roster view) and getMonthlySummary (one employee, one month).
+  async getAttendanceReport(
+    creator: CreatorContext,
+    filters: GetAttendanceReportDTO = {},
+  ) {
+    const page = filters.page && filters.page > 0 ? filters.page : 1;
+    const pageSize =
+      filters.pageSize && filters.pageSize > 0 ? filters.pageSize : 25;
+
+    const where: any = { tenantId: creator.tenantId };
+
+    if (creator.role !== "tenant_super_admin") {
+      where.locationId = { [Op.in]: creator.locationIds };
+    }
+    if (
+      filters.locationId &&
+      (creator.role === "tenant_super_admin" ||
+        creator.locationIds.includes(filters.locationId))
+    ) {
+      where.locationId = filters.locationId;
+    }
+    if (filters.employeeId) where.employeeId = filters.employeeId;
+    if (filters.status) where.status = filters.status;
+    if (filters.startDate || filters.endDate) {
+      where.attendanceDate = {};
+      if (filters.startDate) where.attendanceDate[Op.gte] = filters.startDate;
+      if (filters.endDate) where.attendanceDate[Op.lte] = filters.endDate;
+    }
+
+    const allMatching = await EmployeeAttendance.findAll({ where });
+
+    const counts = { present: 0, absent: 0, half_day: 0 };
+    let totalHoursWorked = 0;
+    let totalOvertimeHours = 0;
+    for (const r of allMatching) {
+      counts[r.status] += 1;
+      totalHoursWorked += parseFloat(r.hoursWorked || "0");
+      totalOvertimeHours += parseFloat(r.overtimeHours || "0");
+    }
+
+    const summary = {
+      counts,
+      totalRecords: allMatching.length,
+      totalHoursWorked: Number(totalHoursWorked.toFixed(2)),
+      totalOvertimeHours: Number(totalOvertimeHours.toFixed(2)),
+    };
+
+    const total = allMatching.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+    if (total === 0) {
+      return {
+        summary,
+        records: [],
+        pagination: { total: 0, page, pageSize, totalPages: 1 },
+      };
+    }
+
+    const { rows } = await EmployeeAttendance.findAndCountAll({
+      where,
+      include: [
+        {
+          model: Employee,
+          as: "Employee",
+          attributes: [
+            "id",
+            "name",
+            "category",
+            "customCategory",
+            "employmentType",
+            "hourlyRate",
+          ],
+        },
+        { model: Location, attributes: ["id", "name"] },
+        { model: User, as: "MarkedByUser", attributes: ["id", "name"] },
+        { model: User, as: "EditedByUser", attributes: ["id", "name"] },
+      ],
+      order: [["attendanceDate", "DESC"]],
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    });
+
+    return {
+      summary,
+      records: rows,
+      pagination: { total, page, pageSize, totalPages },
+    };
   }
 }
 
