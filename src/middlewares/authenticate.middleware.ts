@@ -1,5 +1,3 @@
-
-
 import { Request, Response, NextFunction } from "express";
 import { verifyAuthToken } from "../utils/jwt";
 import { UnauthorizedError, ForbiddenError } from "../utils/errors/app.error";
@@ -22,6 +20,13 @@ import { getCachedTenant, setCachedTenant } from "../utils/tenantCache";
 // invalidates their cache entry immediately, so the deliberate case
 // stays instant; the 30s TTL is purely a backstop.
 //
+const KIOSK_ALLOWED_PATHS: RegExp[] = [
+  /^\/api\/v1\/auth\/me$/,
+  /^\/api\/v1\/auth\/logout$/,
+  /^\/api\/v1\/auth\/change-password$/,
+  /^\/api\/v1\/locations(\/.*)?$/,
+  /^\/api\/v1\/soft-play(\/.*)?$/,
+];
 // EXTENDED - the cache now also carries isInternal and plan, not just
 // status. requireFeature.middleware.ts (plan-based feature gating)
 // reads the same cached tenant row this middleware already
@@ -63,6 +68,15 @@ export async function authenticate(
       );
     }
   }
+  if (payload.kioskLocked) {
+    const path = req.originalUrl.split("?")[0];
+    const allowed = KIOSK_ALLOWED_PATHS.some((re) => re.test(path));
+    if (!allowed) {
+      throw new ForbiddenError(
+        "This account is restricted to the Soft Play display only.",
+      );
+    }
+  }
 
   req.user = {
     id: payload.sub,
@@ -70,6 +84,7 @@ export async function authenticate(
     role: payload.role as any,
     scopeLevel: payload.scopeLevel,
     locationIds: payload.locationIds,
+    kioskLocked: payload.kioskLocked, // NEW
   };
   next();
 }

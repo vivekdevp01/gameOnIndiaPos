@@ -1,4 +1,3 @@
-
 import bcrypt from "bcryptjs";
 import { userRepository } from "../repositories/user.repository";
 import { signAuthToken, verifyAuthToken, AuthTokenPayload } from "../utils/jwt";
@@ -22,6 +21,7 @@ interface AuthResult {
     locationIds: string[];
     is_internal: boolean;
     plan_features: string[];
+    kioskLocked: boolean; // NEW
   };
 }
 
@@ -73,6 +73,7 @@ class AuthService {
       role: role.name,
       scopeLevel: role.scopeLevel,
       locationIds,
+      kioskLocked: user.kioskLocked, // NEW - only populated for location-scoped roles
     });
 
     return {
@@ -84,6 +85,7 @@ class AuthService {
         role: role.name,
         tenantId: user.tenantId,
         locationIds,
+        kioskLocked: user.kioskLocked, // NEW
         // NEW - lets the frontend gate nav/UI without a separate
         // round-trip. Both null/empty for platform_admin (no tenant).
         is_internal: tenantFeatureInfo?.isInternal ?? false,
@@ -122,6 +124,7 @@ class AuthService {
       tenantId: user.tenantId,
       is_internal: isInternal,
       plan_features: planFeatures,
+      kioskLocked: user.kioskLocked, // NEW
     };
   }
 

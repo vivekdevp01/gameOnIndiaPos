@@ -118,6 +118,7 @@ class UserService {
       name: data.name,
       username: data.username,
       passwordHash,
+      kioskLocked: data.kioskLocked ?? false, // NEW - default to false if not provided
     } as any);
 
     await UserLocation.bulkCreate(

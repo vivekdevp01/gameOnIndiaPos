@@ -1,5 +1,3 @@
-
-
 import { z } from "zod";
 
 // Role is deliberately restricted here - creating another tenant_super_admin
@@ -22,6 +20,7 @@ export const createUserSchema = z.object({
   locationIds: z
     .array(z.string().uuid({ message: "Each locationId must be a valid UUID" }))
     .min(1, { message: "At least one location must be assigned" }),
+  kioskLocked: z.boolean().optional(), // NEW
 });
 
 export type CreateUserDTO = z.infer<typeof createUserSchema>;
@@ -52,6 +51,7 @@ export const updateUserSchema = z.object({
     .array(z.string().uuid({ message: "Each locationId must be a valid UUID" }))
     .min(1, { message: "At least one location must be assigned" })
     .optional(),
+  kioskLocked: z.boolean().optional(), // NEW
 });
 
 export type UpdateUserDTO = z.infer<typeof updateUserSchema>;

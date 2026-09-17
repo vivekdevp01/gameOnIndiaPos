@@ -17,6 +17,7 @@ class User extends Model<InferAttributes<User>, InferCreationAttributes<User>> {
   declare username: string;
   declare passwordHash: string;
   declare isActive: CreationOptional<boolean>;
+  declare kioskLocked: CreationOptional<boolean>; // NEW
   declare createdAt: CreationOptional<Date>;
   declare updatedAt: CreationOptional<Date>;
   declare deletedAt: CreationOptional<Date | null>;
@@ -63,6 +64,11 @@ User.init(
       allowNull: false,
       defaultValue: true,
     },
+    kioskLocked: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    }, // NEW
     createdAt: {
       type: DataTypes.DATE,
       defaultValue: DataTypes.NOW,

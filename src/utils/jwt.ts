@@ -5,7 +5,8 @@ export interface AuthTokenPayload {
   tenantId: string | null;
   role: string;
   scopeLevel: "platform" | "tenant" | "location";
-  locationIds: string[]; // only populated for location-scoped roles
+  locationIds: string[];
+  kioskLocked?: boolean; // only populated for location-scoped roles
 }
 
 const SECRET = process.env.JWT_SECRET as string;

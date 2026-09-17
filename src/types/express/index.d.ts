@@ -13,6 +13,7 @@ declare global {
           | "cashier";
         scopeLevel: "platform" | "tenant" | "location";
         locationIds: string[];
+        kioskLocked?: boolean; // NEW
       };
     }
   }
