@@ -1142,6 +1142,28 @@ class ReaderGatewayService {
       );
     }
 
+    // if (device.balanceCheckDevice === 1) {
+    //   return wrap(
+    //     {
+    //       deviceId: device.deviceId,
+    //       requestId: body.requestId,
+    //       cardNo: card.rfidUid,
+    //       name,
+    //       scTmpId: "6",
+    //       scTmpTxtId60: "Cash Balance",
+    //       scTmpTxtId61: `${card.mainBalance}`,
+    //       scTmpTxtId62: "Bonus Balance",
+    //       scTmpTxtId63: `${card.bonusBalance}`,
+    //       scTmpTxtId64: "TimePlay Balance",
+    //       scTmpTxtId65: `${card.timePlayBalance ?? 0}`,
+    //       scTmpTxtId66: "Ticket Balance",
+    //       scTmpTxtId67: `${card.ticketBalance ?? 0}`,
+    //       ledLightColor: "0,255,0",
+    //       displayTime: 5,
+    //     },
+    //     device,
+    //   );
+    // }
     if (device.balanceCheckDevice === 1) {
       return wrap(
         {
@@ -1150,13 +1172,13 @@ class ReaderGatewayService {
           cardNo: card.rfidUid,
           name,
           scTmpId: "6",
-          scTmpTxtId60: "Cash Balance",
+          scTmpTxtId60: "Main Points",
           scTmpTxtId61: `${card.mainBalance}`,
-          scTmpTxtId62: "Bonus Balance",
+          scTmpTxtId62: "Bonus Points",
           scTmpTxtId63: `${card.bonusBalance}`,
-          scTmpTxtId64: "TimePlay Balance",
-          scTmpTxtId65: `${card.timePlayBalance ?? 0}`,
-          scTmpTxtId66: "Ticket Balance",
+          scTmpTxtId64: "Total Points",
+          scTmpTxtId65: `${card.totalBalance}`, // VIRTUAL - main + bonus, no TimePlay
+          scTmpTxtId66: "Total Tickets",
           scTmpTxtId67: `${card.ticketBalance ?? 0}`,
           ledLightColor: "0,255,0",
           displayTime: 5,
@@ -1194,8 +1216,8 @@ class ReaderGatewayService {
           authorisedToPlay: 0,
           scTmpId: "3",
           scTmpTxtId30: "INSUFFICIENT",
-          scTmpTxtId31: "FUNDS",
-          scTmpTxtId32: `${available}`,
+          scTmpTxtId31: "POINTS",
+          scTmpTxtId32: `Points: ${available}`,
           ledLightColor: "255,0,0",
           displayTime: 5,
         },
