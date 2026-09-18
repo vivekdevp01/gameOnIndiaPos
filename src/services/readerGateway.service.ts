@@ -356,6 +356,7 @@ class ReaderGatewayService {
         device,
       );
     }
+    console.log(`Card ${body.cardNo} authorised to play on device ${device.deviceId}. Price: ${price}, Available: ${available}, Balance after play: ${balanceAfterThisPlay}`);
     return wrap(
       {
         deviceId: device.deviceId,

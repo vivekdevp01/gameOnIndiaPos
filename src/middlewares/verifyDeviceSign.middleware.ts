@@ -42,6 +42,7 @@ export async function verifyDeviceSign(
         lastSeen: new Date(),
       } as any);
     }
+    
     return res.json({ return_code: 1, return_msg: "Device not registered" });
   }
 
