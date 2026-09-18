@@ -989,7 +989,7 @@ class ReaderGatewayService {
           scTmpTxtId10: "Swipe your Card to Play",
           scTmpTxtId11: `Price:${device.price}`,
           scTmpTxtId12: `VIP:${device.vipPrice}`,
-          scTmpTxtId13: "",
+          scTmpTxtId13: "VIP saves you more!",
           ledLightColor: "0,255,0",
         },
         device,
