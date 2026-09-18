@@ -648,7 +648,10 @@ class ReaderGatewayService {
         updatedTickets = freshCard.ticketBalance;
       }
     }
-
+    const displayBalance =
+      updatedMain != null && updatedBonus != null
+        ? (parseFloat(updatedMain) + parseFloat(updatedBonus)).toFixed(2)
+        : null;
     return wrap(
       {
         deviceId: device.deviceId,
@@ -658,9 +661,12 @@ class ReaderGatewayService {
         // NEW - the actual fix: tell the device the CURRENT balance
         // right in this response, instead of leaving it to find out
         // some other way.
-        newMainBalance: updatedMain,
-        newBonusBalance: updatedBonus,
-        newTicketBalance: updatedTickets,
+        scTmpId: "2",
+        scTmpTxtId20: "Have fun",
+        scTmpTxtId21: "Playing",
+        scTmpTxtId22:
+          displayBalance != null ? `Card Balance: ${displayBalance}` : "",
+        ledLightColor: "0,255,0",
       },
       device,
     );
