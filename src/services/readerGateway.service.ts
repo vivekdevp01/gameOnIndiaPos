@@ -329,6 +329,33 @@ class ReaderGatewayService {
     const authorised = available >= price;
 
     const balanceAfterThisPlay = (available - price).toFixed(2);
+     // FIXED - the confirmed bug (screenshot showed "no scTmpTxtId30").
+    // Insufficient funds uses scTmpId "3" (error state), which the
+    // device reads from scTmpTxtId30/31/32 - NOT scTmpTxtId20/21/22
+    // (those are the scTmpId "2"/success fields). Sending the wrong
+    // pair for the "3" state left the device with nothing to show for
+    // that slot. Also shows the customer's ACTUAL current balance
+    // here (not a post-play preview, which would be negative and
+    // meaningless when the card can't afford to play), and turns the
+    // LED genuinely red for this case instead of staying green.
+    if (!authorised) {
+      return wrap(
+        {
+          deviceId: device.deviceId,
+          requestId: body.requestId,
+          cardNo: body.cardNo,
+          name,
+          authorisedToPlay: 0,
+          scTmpId: "3",
+          scTmpTxtId30: "INSUFFICIENT",
+          scTmpTxtId31: "FUNDS",
+          scTmpTxtId32: `Balance: ${available}`,
+          ledLightColor: "255,0,0",
+          displayTime: 5,
+        },
+        device,
+      );
+    }
     return wrap(
       {
         deviceId: device.deviceId,
