@@ -105,7 +105,7 @@ class ReaderGatewayService {
         scTmpId: "0",
         scTmpTxtId00: "Swipe your",
         scTmpTxtId01: "Card to Play",
-        scTmpTxtId02: `${device.price}€`,
+        scTmpTxtId02: `${device.price}`,
         ledLightColor: "0,255,0",
       },
       device,
@@ -310,9 +310,9 @@ class ReaderGatewayService {
           name,
           scTmpId: "6",
           scTmpTxtId60: "Cash Balance",
-          scTmpTxtId61: `${card.mainBalance}₹`,
+          scTmpTxtId61: `${card.mainBalance}`,
           scTmpTxtId62: "Bonus Balance",
-          scTmpTxtId63: `${card.bonusBalance}₹`,
+          scTmpTxtId63: `${card.bonusBalance}`,
           scTmpTxtId64: "TimePlay Balance",
           scTmpTxtId65: `${card.timePlayBalance ?? 0}`,
           scTmpTxtId66: "Ticket Balance",
@@ -339,8 +339,8 @@ class ReaderGatewayService {
         scTmpTxtId20: authorised ? "Have fun" : "INSUFFICIENT",
         scTmpTxtId21: authorised ? "Playing" : "FUNDS",
         scTmpTxtId22: authorised
-          ? `Card Balance: ${available}₹`
-          : `${available}₹`,
+          ? `Card Balance: ${available}`
+          : `${available}`,
         ledLightColor: "0,255,0",
         displayTime: authorised ? 3 : 5,
       },
@@ -352,6 +352,121 @@ class ReaderGatewayService {
   // on (deviceId, requestId). Row-locks the card inside the transaction
   // (findByIdForUpdate) so two near-simultaneous confirms on the same
   // card can't both read the same starting balance.
+  // async confirmPlay(
+  //   device: Device,
+  //   body: { cardNo: string; requestId: number; gameStatus: string },
+  // ) {
+  //   const referenceId = `${device.deviceId}-${body.requestId}-confirm_play`;
+  //   const alreadyProcessed = await walletTransactionRepository.referenceExists(
+  //     device.tenantId,
+  //     referenceId,
+  //   );
+
+  //   if (!alreadyProcessed && body.gameStatus === "0") {
+  //     const cardRef = await cardRepository.findByRfidForTenant(
+  //       device.tenantId,
+  //       body.cardNo,
+  //     );
+  //     if (cardRef) {
+  //       await sequelize.transaction(async (transaction: Transaction) => {
+  //         const card = await cardRepository.findByIdForUpdate(
+  //           device.tenantId,
+  //           cardRef.id,
+  //           transaction,
+  //         );
+  //         if (!card) return;
+
+  //         // const price = parseFloat(device.price);
+  //         // const currentMain = parseFloat(card.mainBalance);
+  //         // const currentBonus = parseFloat(card.bonusBalance);
+  //         // const bonusUsed = Math.min(currentBonus, price);
+  //         // const mainUsed = price - bonusUsed;
+  //         // const newBonus = (currentBonus - bonusUsed).toFixed(2);
+  //         // const newMain = (currentMain - mainUsed).toFixed(2);
+  //         const price = parseFloat(device.price);
+  //         const currentMain = parseFloat(card.mainBalance);
+  //         const currentBonus = parseFloat(card.bonusBalance);
+  //         // FIXED - main balance drains FIRST, bonus only covers
+  //         // whatever's left over. Was previously the other way
+  //         // around (bonus drained first) - this is the actual
+  //         // deduction-priority fix.
+  //         const mainUsed = Math.min(currentMain, price);
+  //         const bonusUsed = price - mainUsed;
+  //         const newMain = (currentMain - mainUsed).toFixed(2);
+  //         const newBonus = (currentBonus - bonusUsed).toFixed(2);
+
+  //         await cardRepository.updateForTenant(
+  //           device.tenantId,
+  //           card.id,
+  //           {
+  //             mainBalance: newMain,
+  //             bonusBalance: newBonus,
+  //             lastPunchAt: new Date(),
+  //           } as any,
+  //           { transaction },
+  //         );
+
+  //         await walletTransactionRepository.createWithinTransaction(
+  //           device.tenantId,
+  //           {
+  //             cardId: card.id,
+  //             locationId: device.locationId,
+  //             cashierId: null,
+  //             type: "deduct",
+  //             amountMain: mainUsed.toFixed(2),
+  //             amountBonus: bonusUsed.toFixed(2),
+  //             amountTickets: 0,
+  //             discountPct: "0.00",
+  //             finalAmount: price.toFixed(2),
+  //             paymentMode: null,
+  //             packageId: null,
+  //             referenceId,
+  //             balanceAfterMain: newMain,
+  //             balanceAfterBonus: newBonus,
+  //             balanceAfterTickets: card.ticketBalance,
+  //           },
+  //           transaction,
+  //         );
+
+  //         // NEW - soft-play check-in. Only runs for a device
+  //         // explicitly marked deviceType: 'soft_play' - every regular
+  //         // game machine (deviceType: 'game', the default) is
+  //         // completely unaffected, since this whole block is skipped
+  //         // for them. Same tap, same confirm_play event the reader
+  //         // already sends for a normal game - deduction and check-in
+  //         // happen together, in this same transaction, so they can
+  //         // never end up out of sync with each other.
+  //         if (device.deviceType === "soft_play") {
+  //           const durationMinutes =
+  //             (device.config as Record<string, unknown> | null)
+  //               ?.softPlayDurationMinutes ?? 60;
+  //           await SoftPlaySession.create(
+  //             {
+  //               tenantId: device.tenantId,
+  //               locationId: device.locationId,
+  //               deviceId: device.id,
+  //               cardId: card.id,
+  //               checkedInAt: new Date(),
+  //               durationMinutes: Number(durationMinutes),
+  //             } as any,
+  //             { transaction },
+  //           );
+  //         }
+  //       });
+  //     }
+  //   }
+
+  //   return wrap(
+  //     {
+  //       deviceId: device.deviceId,
+  //       requestId: body.requestId,
+  //       confirmedSucces: 1,
+  //       displayTime: 5,
+  //     },
+  //     device,
+  //   );
+  // }
+
   async confirmPlay(
     device: Device,
     body: { cardNo: string; requestId: number; gameStatus: string },
@@ -361,6 +476,16 @@ class ReaderGatewayService {
       device.tenantId,
       referenceId,
     );
+
+    // NEW - captured from inside the transaction below (customer
+    // card path) so the response can tell the device the CURRENT
+    // balance, not leave it silent. If the play was skipped for any
+    // reason (already processed, gameStatus wasn't "0", card not
+    // found), these stay null and we fall back to a fresh read
+    // further down instead of returning stale/blank numbers.
+    let updatedMain: string | null = null;
+    let updatedBonus: string | null = null;
+    let updatedTickets: number | null = null;
 
     if (!alreadyProcessed && body.gameStatus === "0") {
       const cardRef = await cardRepository.findByRfidForTenant(
@@ -376,20 +501,71 @@ class ReaderGatewayService {
           );
           if (!card) return;
 
-          // const price = parseFloat(device.price);
-          // const currentMain = parseFloat(card.mainBalance);
-          // const currentBonus = parseFloat(card.bonusBalance);
-          // const bonusUsed = Math.min(currentBonus, price);
-          // const mainUsed = price - bonusUsed;
-          // const newBonus = (currentBonus - bonusUsed).toFixed(2);
-          // const newMain = (currentMain - mainUsed).toFixed(2);
+          // NEW - Game Card path: no money touched at all, so no
+          // balance to update - just increment the entitlement's
+          // play count. Customer cards fall through to the money
+          // logic below, unchanged.
+          if (card.cardType !== "customer") {
+            const entitlement =
+              await cardGameEntitlementRepository.findActiveForCardAndDeviceForUpdate(
+                device.tenantId,
+                card.id,
+                device.id,
+                transaction,
+              );
+            if (!entitlement) return;
+            if (
+              entitlement.maxPlays != null &&
+              entitlement.playsUsed >= entitlement.maxPlays
+            ) {
+              return;
+            }
+            await cardGameEntitlementRepository.incrementPlaysUsed(
+              entitlement.id,
+              transaction,
+            );
+
+            await cardRepository.updateForTenant(
+              device.tenantId,
+              card.id,
+              { lastPunchAt: new Date() } as any,
+              { transaction },
+            );
+
+            await walletTransactionRepository.createWithinTransaction(
+              device.tenantId,
+              {
+                cardId: card.id,
+                locationId: device.locationId,
+                cashierId: null,
+                type: "deduct",
+                amountMain: "0.00",
+                amountBonus: "0.00",
+                amountTickets: 0,
+                discountPct: "0.00",
+                finalAmount: "0.00",
+                paymentMode: null,
+                packageId: null,
+                referenceId,
+                balanceAfterMain: card.mainBalance,
+                balanceAfterBonus: card.bonusBalance,
+                balanceAfterTickets: card.ticketBalance,
+                cardType: card.cardType,
+              },
+              transaction,
+            );
+
+            updatedMain = card.mainBalance;
+            updatedBonus = card.bonusBalance;
+            updatedTickets = card.ticketBalance;
+            return;
+          }
+
           const price = parseFloat(device.price);
           const currentMain = parseFloat(card.mainBalance);
           const currentBonus = parseFloat(card.bonusBalance);
           // FIXED - main balance drains FIRST, bonus only covers
-          // whatever's left over. Was previously the other way
-          // around (bonus drained first) - this is the actual
-          // deduction-priority fix.
+          // whatever's left over.
           const mainUsed = Math.min(currentMain, price);
           const bonusUsed = price - mainUsed;
           const newMain = (currentMain - mainUsed).toFixed(2);
@@ -424,18 +600,16 @@ class ReaderGatewayService {
               balanceAfterMain: newMain,
               balanceAfterBonus: newBonus,
               balanceAfterTickets: card.ticketBalance,
+              cardType: card.cardType,
             },
             transaction,
           );
 
-          // NEW - soft-play check-in. Only runs for a device
-          // explicitly marked deviceType: 'soft_play' - every regular
-          // game machine (deviceType: 'game', the default) is
-          // completely unaffected, since this whole block is skipped
-          // for them. Same tap, same confirm_play event the reader
-          // already sends for a normal game - deduction and check-in
-          // happen together, in this same transaction, so they can
-          // never end up out of sync with each other.
+          // NEW - captured for the response, sent below.
+          updatedMain = newMain;
+          updatedBonus = newBonus;
+          updatedTickets = card.ticketBalance;
+
           if (device.deviceType === "soft_play") {
             const durationMinutes =
               (device.config as Record<string, unknown> | null)
@@ -456,17 +630,41 @@ class ReaderGatewayService {
       }
     }
 
+    // NEW - if the transaction above never ran (already processed,
+    // gameStatus wasn't "0", or the card wasn't found), fall back to
+    // a fresh read so the response still carries the CURRENT balance
+    // rather than nothing. This is the actual fix - previously the
+    // response never included any balance at all, so "Pay to Play"
+    // kept showing whatever it last knew, which looked like it never
+    // updated.
+    if (updatedMain === null) {
+      const freshCard = await cardRepository.findByRfidForTenant(
+        device.tenantId,
+        body.cardNo,
+      );
+      if (freshCard) {
+        updatedMain = freshCard.mainBalance;
+        updatedBonus = freshCard.bonusBalance;
+        updatedTickets = freshCard.ticketBalance;
+      }
+    }
+
     return wrap(
       {
         deviceId: device.deviceId,
         requestId: body.requestId,
         confirmedSucces: 1,
         displayTime: 5,
+        // NEW - the actual fix: tell the device the CURRENT balance
+        // right in this response, instead of leaving it to find out
+        // some other way.
+        newMainBalance: updatedMain,
+        newBonusBalance: updatedBonus,
+        newTicketBalance: updatedTickets,
       },
       device,
     );
   }
-
   // Doc §3.6 - requestId is spec-mandated for dedup (direct quote from
   // the doc). ticketType=1 sends cardNo="". Row-locked, and uses the
   // "ticket_credit" type/amountTickets/balanceAfterTickets fields that
