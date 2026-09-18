@@ -1,4 +1,3 @@
-
 import { UniqueConstraintError } from "sequelize";
 import Device from "../db/models/device";
 import UnlistedDevice from "../db/models/unlistedDevice";
@@ -34,6 +33,7 @@ class DeviceService {
       macAddress: string;
       locationId: string;
       price: number;
+      vipPrice?: number; // NEW - optional VIP rate for this device
       deviceId: string;
       machineNo?: string;
       secretKey?: string;
@@ -54,6 +54,8 @@ class DeviceService {
         name: data.name,
         macAddress: data.macAddress.toUpperCase(),
         price: data.price.toFixed(2),
+        // vipPrice: data.vipPrice ? data.vipPrice.toFixed(2) : null,
+        vipPrice: data.vipPrice != null ? data.vipPrice.toFixed(2) : null, // NEW
         deviceId: data.deviceId,
         machineNo: data.machineNo,
         secretKey: data.secretKey,
@@ -83,6 +85,7 @@ class DeviceService {
     data: Partial<{
       name: string;
       price: number;
+      vipPrice: number | null; // NEW - null clears it back to "no VIP rate"
       status: "active" | "inactive";
       machineNo: string;
       secretKey: string;
@@ -119,6 +122,13 @@ class DeviceService {
     await device.update({
       ...rest,
       price: rest.price !== undefined ? rest.price.toFixed(2) : undefined,
+      // NEW
+      vipPrice:
+        rest.vipPrice !== undefined
+          ? rest.vipPrice != null
+            ? rest.vipPrice.toFixed(2)
+            : null
+          : undefined,
       config: nextConfig,
     } as any);
 
@@ -132,6 +142,7 @@ class DeviceService {
       macAddress: device.macAddress,
       locationId: device.locationId,
       price: device.price,
+      vipPrice: device.vipPrice, // NEW
       status: device.status,
       deviceId: device.deviceId,
       balanceCheckDevice: device.balanceCheckDevice,

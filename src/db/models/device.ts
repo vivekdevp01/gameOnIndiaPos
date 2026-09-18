@@ -1,4 +1,3 @@
-
 import {
   CreationOptional,
   DataTypes,
@@ -20,6 +19,7 @@ class Device extends Model<
   declare name: string;
   declare macAddress: string;
   declare price: CreationOptional<string>;
+  declare vipPrice: string | null;
   declare status: CreationOptional<"active" | "inactive">;
 
   // Reader protocol fields (vendor V19 doc)
@@ -67,6 +67,7 @@ Device.init(
       allowNull: false,
       defaultValue: 0,
     },
+    vipPrice: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
     status: {
       type: DataTypes.ENUM("active", "inactive"),
       allowNull: false,
