@@ -1,4 +1,3 @@
-
 import {
   CreationOptional,
   DataTypes,
@@ -39,6 +38,9 @@ class WalletTransaction extends Model<
     // simply a different type they were never summing in the first
     // place.
     | "migration_credit";
+  declare cardType: CreationOptional<
+    "customer" | "master" | "technician" | "soft_play_exit" | "party"
+  >;
   declare amountMain: CreationOptional<string>;
   declare amountBonus: CreationOptional<string>;
   declare amountTickets: CreationOptional<number>;
@@ -119,6 +121,17 @@ WalletTransaction.init(
         "migration_credit",
       ),
       allowNull: false,
+    },
+    cardType: {
+      type: DataTypes.ENUM(
+        "customer",
+        "master",
+        "technician",
+        "soft_play_exit",
+        "party",
+      ),
+      allowNull: false,
+      defaultValue: "customer",
     },
     amountMain: {
       type: DataTypes.DECIMAL(10, 2),

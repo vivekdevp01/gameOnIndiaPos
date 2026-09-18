@@ -3,8 +3,11 @@ import { StatusCodes } from "http-status-codes";
 import cardService from "../services/card.service";
 import {
   IssueCardDTO,
+  IssueGameCardDTO,
   RegisterCustomerWithCardDTO,
   ReissueCardDTO,
+  ResetPartyCardDTO,
+  UpdateGameCardEntitlementsDTO,
 } from "../dto/card.dto";
 import { RechargeCardDTO } from "../dto/wallet.dto";
 import {
@@ -370,6 +373,101 @@ export async function editPaymentModeHandler(
 
   res.status(StatusCodes.OK).json({
     message: "Payment mode corrected",
+    data: result,
+    success: true,
+  });
+}
+
+export async function issueGameCardHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const card = await cardService.issueGameCard(
+    creator,
+    req.body as IssueGameCardDTO,
+  );
+
+  res.status(StatusCodes.CREATED).json({
+    message: "Game card issued successfully",
+    data: card,
+    success: true,
+  });
+}
+
+export async function updateGameCardEntitlementsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const card = await cardService.updateGameCardEntitlements(
+    creator,
+    req.params.id,
+    req.body as UpdateGameCardEntitlementsDTO,
+  );
+
+  res.status(StatusCodes.OK).json({
+    message: "Card's device list updated successfully",
+    data: card,
+    success: true,
+  });
+}
+
+export async function resetPartyCardHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await cardService.resetPartyCard(
+    creator,
+    req.params.id,
+    req.body as ResetPartyCardDTO,
+  );
+
+  res.status(StatusCodes.OK).json({
+    message: "Party card reset successfully for a new party",
+    data: result,
+    success: true,
+  });
+}
+export async function getGameCardUsageReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await cardService.getGameCardUsageReport(creator, {
+    cardType: req.query.cardType as any,
+    cardId: req.query.cardId as string | undefined,
+    locationId: req.query.locationId as string | undefined,
+    startDate: req.query.startDate as string | undefined,
+    endDate: req.query.endDate as string | undefined,
+    page: req.query.page ? Number(req.query.page) : undefined,
+    pageSize: req.query.pageSize ? Number(req.query.pageSize) : undefined,
+  });
+
+  res.status(StatusCodes.OK).json({
+    message: "Game card usage report retrieved successfully",
+    data: result,
+    success: true,
+  });
+}
+export async function getCardsForPackageHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await cardService.getCardsForPackage(
+    creator,
+    req.params.packageId,
+  );
+
+  res.status(StatusCodes.OK).json({
+    message: "Cards for this package retrieved successfully",
     data: result,
     success: true,
   });

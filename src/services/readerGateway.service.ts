@@ -1,5 +1,3 @@
-
-
 // / src/services/readerGateway.service.ts
 import { Transaction } from "sequelize";
 import sequelize from "../db/models/sequelize";
@@ -8,6 +6,7 @@ import SoftPlaySession from "../db/models/softPlaySession";
 import cardRepository from "../repositories/card.repository";
 import walletTransactionRepository from "../repositories/wallettrnasaction.repository";
 import { signResponseResult } from "../utils/helpers/sign.helper";
+import cardGameEntitlementRepository from "../repositories/cardGameEntitlement.repository";
 
 // Doc §3.2 DEV_INFO response - default values, applied device.config on top.
 // "ouputPulseWidth" (missing "t") is the vendor's own typo - kept as-is.
@@ -115,6 +114,77 @@ class ReaderGatewayService {
 
   // Doc §3.4 - authorization check only, no deduction. Uses the
   // Customer-eager-loaded lookup since both branches display `name`.
+  // async cardSwipe(device: Device, body: { cardNo: string; requestId: number }) {
+  //   const card = await cardRepository.findByRfidForTenantWithCustomer(
+  //     device.tenantId,
+  //     body.cardNo,
+  //   );
+
+  //   if (!card || card.status !== "active") {
+  //     return wrap(
+  //       {
+  //         requestId: body.requestId,
+  //         cardNo: body.cardNo,
+  //         authorisedToPlay: 0,
+  //         scTmpId: "3",
+  //         scTmpTxtId30: "CARD NOT",
+  //         scTmpTxtId31: "FOUND",
+  //         scTmpTxtId32: "",
+  //         ledLightColor: "255,0,0",
+  //         displayTime: 5,
+  //       },
+  //       device,
+  //     );
+  //   }
+
+  //   const name = resolveCardName(card);
+
+  //   if (device.balanceCheckDevice === 1) {
+  //     return wrap(
+  //       {
+  //         deviceId: device.deviceId,
+  //         requestId: body.requestId,
+  //         cardNo: card.rfidUid,
+  //         name,
+  //         scTmpId: "6",
+  //         scTmpTxtId60: "Cash Balance",
+  //         scTmpTxtId61: `${card.mainBalance}€`,
+  //         scTmpTxtId62: "Bonus Balance",
+  //         scTmpTxtId63: `${card.bonusBalance}€`,
+  //         scTmpTxtId64: "TimePlay Balance",
+  //         scTmpTxtId65: `${card.timePlayBalance ?? 0}`,
+  //         scTmpTxtId66: "Ticket Balance",
+  //         scTmpTxtId67: `${card.ticketBalance ?? 0}`,
+  //         ledLightColor: "0,255,0",
+  //         displayTime: 5,
+  //       },
+  //       device,
+  //     );
+  //   }
+
+  //   const price = parseFloat(device.price);
+  //   const available = parseFloat(card.totalBalance); // main + bonus, via VIRTUAL on the model
+  //   const authorised = available >= price;
+
+  //   return wrap(
+  //     {
+  //       deviceId: device.deviceId,
+  //       requestId: body.requestId,
+  //       cardNo: body.cardNo,
+  //       name,
+  //       authorisedToPlay: authorised ? 1 : 0,
+  //       scTmpId: authorised ? "2" : "3",
+  //       scTmpTxtId20: authorised ? "Have fun" : "INSUFFICIENT",
+  //       scTmpTxtId21: authorised ? "Playing" : "FUNDS",
+  //       scTmpTxtId22: authorised
+  //         ? `Card Balance: ${available}€`
+  //         : `${available}€`,
+  //       ledLightColor: "0,255,0",
+  //       displayTime: authorised ? 3 : 5,
+  //     },
+  //     device,
+  //   );
+  // }
   async cardSwipe(device: Device, body: { cardNo: string; requestId: number }) {
     const card = await cardRepository.findByRfidForTenantWithCustomer(
       device.tenantId,
@@ -140,6 +210,97 @@ class ReaderGatewayService {
 
     const name = resolveCardName(card);
 
+    // NEW - Game Card path (master/technician/soft_play_exit/party).
+    // Skips all money logic entirely - governed purely by
+    // card_game_entitlements rows and (for party cards) expiresAt.
+    // Returns in the exact same response shape the reader expects,
+    // nothing added or removed from the protocol fields themselves.
+    if (card.cardType !== "customer") {
+      if (card.expiresAt && new Date() > new Date(card.expiresAt)) {
+        return wrap(
+          {
+            deviceId: device.deviceId,
+            requestId: body.requestId,
+            cardNo: body.cardNo,
+            name,
+            authorisedToPlay: 0,
+            scTmpId: "3",
+            scTmpTxtId30: "CARD",
+            scTmpTxtId31: "EXPIRED",
+            scTmpTxtId32: "",
+            ledLightColor: "255,0,0",
+            displayTime: 5,
+          },
+          device,
+        );
+      }
+
+      const entitlement =
+        await cardGameEntitlementRepository.findActiveForCardAndDevice(
+          device.tenantId,
+          card.id,
+          device.id,
+        );
+
+      if (!entitlement) {
+        return wrap(
+          {
+            deviceId: device.deviceId,
+            requestId: body.requestId,
+            cardNo: body.cardNo,
+            name,
+            authorisedToPlay: 0,
+            scTmpId: "3",
+            scTmpTxtId30: "NOT",
+            scTmpTxtId31: "AUTHORISED",
+            scTmpTxtId32: "",
+            ledLightColor: "255,0,0",
+            displayTime: 5,
+          },
+          device,
+        );
+      }
+
+      if (
+        entitlement.maxPlays != null &&
+        entitlement.playsUsed >= entitlement.maxPlays
+      ) {
+        return wrap(
+          {
+            deviceId: device.deviceId,
+            requestId: body.requestId,
+            cardNo: body.cardNo,
+            name,
+            authorisedToPlay: 0,
+            scTmpId: "3",
+            scTmpTxtId30: "LIMIT",
+            scTmpTxtId31: "REACHED",
+            scTmpTxtId32: "",
+            ledLightColor: "255,0,0",
+            displayTime: 5,
+          },
+          device,
+        );
+      }
+
+      return wrap(
+        {
+          deviceId: device.deviceId,
+          requestId: body.requestId,
+          cardNo: body.cardNo,
+          name,
+          authorisedToPlay: 1,
+          scTmpId: "2",
+          scTmpTxtId20: "Have fun",
+          scTmpTxtId21: "Playing",
+          scTmpTxtId22: `${card.cardType.replace("_", " ")} card`,
+          ledLightColor: "0,255,0",
+          displayTime: 3,
+        },
+        device,
+      );
+    }
+
     if (device.balanceCheckDevice === 1) {
       return wrap(
         {
@@ -149,9 +310,9 @@ class ReaderGatewayService {
           name,
           scTmpId: "6",
           scTmpTxtId60: "Cash Balance",
-          scTmpTxtId61: `${card.mainBalance}€`,
+          scTmpTxtId61: `${card.mainBalance}₹`,
           scTmpTxtId62: "Bonus Balance",
-          scTmpTxtId63: `${card.bonusBalance}€`,
+          scTmpTxtId63: `${card.bonusBalance}₹`,
           scTmpTxtId64: "TimePlay Balance",
           scTmpTxtId65: `${card.timePlayBalance ?? 0}`,
           scTmpTxtId66: "Ticket Balance",
@@ -178,8 +339,8 @@ class ReaderGatewayService {
         scTmpTxtId20: authorised ? "Have fun" : "INSUFFICIENT",
         scTmpTxtId21: authorised ? "Playing" : "FUNDS",
         scTmpTxtId22: authorised
-          ? `Card Balance: ${available}€`
-          : `${available}€`,
+          ? `Card Balance: ${available}₹`
+          : `${available}₹`,
         ledLightColor: "0,255,0",
         displayTime: authorised ? 3 : 5,
       },
@@ -215,13 +376,24 @@ class ReaderGatewayService {
           );
           if (!card) return;
 
+          // const price = parseFloat(device.price);
+          // const currentMain = parseFloat(card.mainBalance);
+          // const currentBonus = parseFloat(card.bonusBalance);
+          // const bonusUsed = Math.min(currentBonus, price);
+          // const mainUsed = price - bonusUsed;
+          // const newBonus = (currentBonus - bonusUsed).toFixed(2);
+          // const newMain = (currentMain - mainUsed).toFixed(2);
           const price = parseFloat(device.price);
           const currentMain = parseFloat(card.mainBalance);
           const currentBonus = parseFloat(card.bonusBalance);
-          const bonusUsed = Math.min(currentBonus, price);
-          const mainUsed = price - bonusUsed;
-          const newBonus = (currentBonus - bonusUsed).toFixed(2);
+          // FIXED - main balance drains FIRST, bonus only covers
+          // whatever's left over. Was previously the other way
+          // around (bonus drained first) - this is the actual
+          // deduction-priority fix.
+          const mainUsed = Math.min(currentMain, price);
+          const bonusUsed = price - mainUsed;
           const newMain = (currentMain - mainUsed).toFixed(2);
+          const newBonus = (currentBonus - bonusUsed).toFixed(2);
 
           await cardRepository.updateForTenant(
             device.tenantId,

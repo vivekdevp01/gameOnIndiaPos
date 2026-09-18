@@ -1,5 +1,3 @@
-
-
 import express from "express";
 import {
   lookupCardByRfidHandler,
@@ -19,12 +17,20 @@ import {
   getCardResetHistoryHandler,
   getBranchCardCacheHandler,
   editPaymentModeHandler,
+  resetPartyCardHandler,
+  updateGameCardEntitlementsHandler,
+  issueGameCardHandler,
+  getGameCardUsageReportHandler,
+  getCardsForPackageHandler,
 } from "../../controllers/card.controller";
 import { validateRequestBody } from "../../validators";
 import {
   issueCardSchema,
   reissueCardSchema,
   registerCustomerWithCardSchema,
+  resetPartyCardSchema,
+  updateGameCardEntitlementsSchema,
+  issueGameCardSchema,
 } from "../../dto/card.dto";
 import { migrateLegacyCustomerSchema } from "../../dto/migrateCustomer.dto";
 import {
@@ -643,5 +649,34 @@ cardRouter.post(
   validateRequestBody(editPaymentModeSchema),
   editPaymentModeHandler,
 );
+cardRouter.post(
+  "/game-card",
+  authorize("tenant_super_admin", "location_admin"),
+  validateRequestBody(issueGameCardSchema),
+  issueGameCardHandler,
+);
 
+cardRouter.patch(
+  "/:id/game-entitlements",
+  authorize("tenant_super_admin", "location_admin"),
+  validateRequestBody(updateGameCardEntitlementsSchema),
+  updateGameCardEntitlementsHandler,
+);
+
+cardRouter.post(
+  "/:id/reset-party",
+  authorize("tenant_super_admin", "location_admin"),
+  validateRequestBody(resetPartyCardSchema),
+  resetPartyCardHandler,
+);
+cardRouter.get(
+  "/game-card-usage-report",
+  authorize("tenant_super_admin", "location_admin"),
+  getGameCardUsageReportHandler,
+);
+cardRouter.get(
+  "/package/:packageId/cards",
+  authorize("tenant_super_admin", "location_admin"),
+  getCardsForPackageHandler,
+);
 export default cardRouter;

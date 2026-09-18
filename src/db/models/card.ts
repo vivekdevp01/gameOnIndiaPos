@@ -1,4 +1,3 @@
-
 import {
   CreationOptional,
   DataTypes,
@@ -10,6 +9,7 @@ import sequelize from "./sequelize";
 import Tenant from "./tenant";
 import Customer from "./customer";
 import Location from "./location";
+// import CustomerPackage from "./customerPackage";
 
 class Card extends Model<InferAttributes<Card>, InferCreationAttributes<Card>> {
   declare id: CreationOptional<string>;
@@ -27,6 +27,17 @@ class Card extends Model<InferAttributes<Card>, InferCreationAttributes<Card>> {
   declare status: CreationOptional<
     "active" | "blocked" | "expired" | "lost" | "unassigned"
   >; // "unassigned" added
+  // NEW - "customer" is every normal money-based card (default). The
+  // other four are "Game Cards" - no money involved at all, instead
+  // governed entirely by their card_game_entitlements rows (see that
+  // model). expiresAt and partyLabel are only ever set for a "party"
+  // card; every other type leaves both null forever.
+  declare cardType: CreationOptional<
+    "customer" | "master" | "technician" | "soft_play_exit" | "party"
+  >;
+  declare expiresAt: Date | null;
+  declare partyLabel: string | null;
+  declare customerPackageId: string | null;
   declare expireDate: string | null;
   declare lastPunchAt: Date | null;
   // "When was this card last linked to its CURRENT customer." Set
@@ -111,6 +122,20 @@ Card.init(
       allowNull: false,
       defaultValue: "active",
     },
+    cardType: {
+      type: DataTypes.ENUM(
+        "customer",
+        "master",
+        "technician",
+        "soft_play_exit",
+        "party",
+      ),
+      allowNull: false,
+      defaultValue: "customer",
+    },
+    expiresAt: { type: DataTypes.DATE, allowNull: true },
+    partyLabel: { type: DataTypes.STRING(150), allowNull: true },
+    customerPackageId: { type: DataTypes.UUID, allowNull: true },
     expireDate: { type: DataTypes.DATEONLY, allowNull: true },
     lastPunchAt: { type: DataTypes.DATE, allowNull: true },
     assignedAt: { type: DataTypes.DATE, allowNull: true },
@@ -139,5 +164,6 @@ Card.belongsTo(Location, {
   foreignKey: "issuedLocationId",
   onDelete: "RESTRICT",
 });
+
 
 export default Card;

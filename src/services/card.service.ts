@@ -1,4 +1,3 @@
-
 import { Transaction, Op } from "sequelize";
 import { v4 as uuidv4 } from "uuid";
 import cardRepository from "../repositories/card.repository";
@@ -15,6 +14,12 @@ import {
   IssueCardDTO,
   RegisterCustomerWithCardDTO,
   ReissueCardDTO,
+} from "../dto/card.dto";
+import cardGameEntitlementRepository from "../repositories/cardGameEntitlement.repository";
+import {
+  IssueGameCardDTO,
+  UpdateGameCardEntitlementsDTO,
+  ResetPartyCardDTO,
 } from "../dto/card.dto";
 // import { MigrateLegacyCustomerDTO } from "../dto/migrateCustomer.dto";
 import { RechargeCardDTO } from "../dto/wallet.dto";
@@ -1549,6 +1554,10 @@ class CardService {
       status: card.status,
       expireDate: card.expireDate,
       lastPunchAt: card.lastPunchAt,
+      cardType: card.cardType, // NEW
+      expiresAt: card.expiresAt, // NEW
+      partyLabel: card.partyLabel, // NEW
+      customerPackageId: card.customerPackageId, // NEW
     };
   }
 
@@ -1750,6 +1759,307 @@ class CardService {
     } as any);
 
     return tx;
+  }
+  // NEW - creates a master/technician/soft_play_exit/party card. No
+  // customer, no money - deliberately mirrors issueCard()'s shape
+  // (locationId + rfidUid checks) but skips reserveCardStockWithinTransaction
+  // and everything money-related, since none of that applies here.
+  async issueGameCard(creator: CreatorContext, data: IssueGameCardDTO) {
+    await this.assertLocationAllowed(creator, data.locationId);
+
+    const rfidTaken = await cardRepository.isRfidTaken(
+      creator.tenantId,
+      data.rfidUid,
+    );
+    if (rfidTaken) {
+      throw new ConflictError(
+        `RFID "${data.rfidUid}" is already registered to a card`,
+      );
+    }
+
+    const expiresAt =
+      data.cardType === "party" && data.validForMinutes
+        ? new Date(Date.now() + data.validForMinutes * 60_000)
+        : null;
+
+    const card = await sequelize.transaction(async (transaction) => {
+      const created = await cardRepository.createForTenant(
+        creator.tenantId,
+        {
+          customerId: null,
+          issuedLocationId: data.locationId,
+          rfidUid: data.rfidUid,
+          cardType: data.cardType,
+          expiresAt,
+          partyLabel: data.partyLabel ?? null,
+          customerPackageId: data.customerPackageId ?? null, // NEW
+          mainBalance: "0.00",
+          bonusBalance: "0.00",
+          status: "active",
+          assignedAt: new Date(),
+          legacyGuid: null,
+        } as any,
+        { transaction },
+      );
+
+      // "master" always gets a single "every device" row. Everyone
+      // else gets exactly what was selected.
+      const entitlements =
+        data.cardType === "master"
+          ? [{ deviceId: null, maxPlays: undefined }]
+          : (data.devices ?? []).map((d) => ({
+              deviceId: d.deviceId,
+              maxPlays: d.maxPlays,
+            }));
+
+      await cardGameEntitlementRepository.createManyForCard(
+        creator.tenantId,
+        created.id,
+        entitlements,
+        transaction,
+      );
+
+      return created;
+    });
+
+    return this.toSummary(card);
+  }
+
+  // NEW - replaces a technician or party card's device list in place.
+  // Does NOT touch expiresAt/partyLabel - a technician card never had
+  // either, and a party card mid-party keeps its existing time window
+  // unless resetPartyCard() below is used instead.
+  // NEW - replaces a technician or party card's device list in place.
+  // Does NOT touch expiresAt/partyLabel - a technician card never had
+  // either, and a party card mid-party keeps its existing time window
+  // unless resetPartyCard() below is used instead.
+  async updateGameCardEntitlements(
+    creator: CreatorContext,
+    cardId: string,
+    data: UpdateGameCardEntitlementsDTO,
+  ) {
+    const card = await cardRepository.findByIdForTenant(
+      creator.tenantId,
+      cardId,
+    );
+    if (!card) throw new NotFoundError("Card not found");
+    if (card.cardType !== "technician" && card.cardType !== "party") {
+      throw new BadRequestError(
+        "Only a technician or party card's devices can be edited this way",
+      );
+    }
+    // NEW - a blocked card was blocked on purpose. Editing its device
+    // list should never happen silently while it's blocked - unblock
+    // it first, a deliberate decision rather than something that
+    // slips through an edit.
+    if (card.status === "blocked") {
+      throw new BadRequestError(
+        "This card is blocked - unblock it first before editing its devices",
+      );
+    }
+    await this.assertLocationAllowed(creator, card.issuedLocationId);
+
+    await sequelize.transaction(async (transaction) => {
+      await cardGameEntitlementRepository.deactivateAllForCard(
+        creator.tenantId,
+        cardId,
+        transaction,
+      );
+      await cardGameEntitlementRepository.createManyForCard(
+        creator.tenantId,
+        cardId,
+        data.devices.map((d) => ({
+          deviceId: d.deviceId,
+          maxPlays: d.maxPlays,
+        })),
+        transaction,
+      );
+    });
+
+    return this.toSummary(card);
+  }
+
+  // NEW - resets a party card for a brand-new party. Same physical
+  // card, everything else fresh: old entitlement rows are deactivated
+  // (kept for history, never deleted), new ones inserted, and a new
+  // expiresAt window starts counting from right now.
+  // NEW - resets a party card for a brand-new party. Same physical
+  // card, everything else fresh: old entitlement rows are deactivated
+  // (kept for history, never deleted), new ones inserted, and a new
+  // expiresAt window starts counting from right now.
+  async resetPartyCard(
+    creator: CreatorContext,
+    cardId: string,
+    data: ResetPartyCardDTO,
+  ) {
+    const card = await cardRepository.findByIdForTenant(
+      creator.tenantId,
+      cardId,
+    );
+    if (!card) throw new NotFoundError("Card not found");
+    if (card.cardType !== "party") {
+      throw new BadRequestError("Only a party card can be reset this way");
+    }
+    // NEW - same reasoning as updateGameCardEntitlements: a blocked
+    // card was blocked on purpose. Resetting it for a new party
+    // should never silently un-block it - staff must explicitly
+    // unblock the card first, a deliberate decision rather than a
+    // side-effect of resetting.
+    if (card.status === "blocked") {
+      throw new BadRequestError(
+        "This card is blocked - unblock it first before resetting it for a new party",
+      );
+    }
+    await this.assertLocationAllowed(creator, card.issuedLocationId);
+
+    const expiresAt = new Date(Date.now() + data.validForMinutes * 60_000);
+
+    await sequelize.transaction(async (transaction) => {
+      await cardGameEntitlementRepository.deactivateAllForCard(
+        creator.tenantId,
+        cardId,
+        transaction,
+      );
+      await cardGameEntitlementRepository.createManyForCard(
+        creator.tenantId,
+        cardId,
+        data.devices.map((d) => ({
+          deviceId: d.deviceId,
+          maxPlays: d.maxPlays,
+        })),
+        transaction,
+      );
+      await cardRepository.updateForTenant(
+        creator.tenantId,
+        cardId,
+        {
+          expiresAt,
+          partyLabel: data.partyLabel ?? card.partyLabel,
+          status: "active", // safe now - blocked cards rejected above
+        } as any,
+        { transaction },
+      );
+    });
+
+    return { cardId, expiresAt, status: "reset" };
+  }
+  // NEW - the Game Card usage report. Every play/tap on a master,
+  // technician, soft_play_exit, or party card - potentially a LOT of
+  // rows for a busy master card, so this is properly paginated (same
+  // pattern as getCardResetHistory above), with the full detail
+  // needed to actually make sense of a row: which card, what type,
+  // which device it was used on, which branch, and when.
+  async getGameCardUsageReport(
+    creator: CreatorContext,
+    filters: {
+      cardType?: "master" | "technician" | "soft_play_exit" | "party";
+      cardId?: string;
+      locationId?: string;
+      startDate?: string;
+      endDate?: string;
+      page?: number;
+      pageSize?: number;
+    } = {},
+  ) {
+    const page = filters.page && filters.page > 0 ? filters.page : 1;
+    const pageSize =
+      filters.pageSize && filters.pageSize > 0 ? filters.pageSize : 25;
+
+    const where: any = {
+      tenantId: creator.tenantId,
+      // Everything except "customer" - every row this report is
+      // actually about.
+      cardType: {
+        [Op.in]: ["master", "technician", "soft_play_exit", "party"],
+      },
+    };
+    if (filters.cardType) where.cardType = filters.cardType;
+    if (filters.cardId) where.cardId = filters.cardId;
+    if (filters.startDate || filters.endDate) {
+      where.createdAt = {};
+      if (filters.startDate)
+        where.createdAt[Op.gte] = new Date(filters.startDate);
+      if (filters.endDate) where.createdAt[Op.lte] = new Date(filters.endDate);
+    }
+
+    if (creator.role !== "tenant_super_admin") {
+      where.locationId = { [Op.in]: creator.locationIds };
+    }
+    if (
+      filters.locationId &&
+      (creator.role === "tenant_super_admin" ||
+        creator.locationIds.includes(filters.locationId))
+    ) {
+      where.locationId = filters.locationId;
+    }
+
+    // Summary always reflects the FULL filtered range, not just the
+    // current page - same pattern every other report in this
+    // codebase already follows.
+    const allMatching = await WalletTransaction.findAll({ where });
+    const byType = { master: 0, technician: 0, soft_play_exit: 0, party: 0 };
+    for (const t of allMatching) {
+      byType[t.cardType as keyof typeof byType] += 1;
+    }
+    const summary = { totalUses: allMatching.length, byType };
+
+    const total = allMatching.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+    if (total === 0) {
+      return {
+        summary,
+        rows: [],
+        pagination: { total: 0, page, pageSize, totalPages: 1 },
+      };
+    }
+
+    const { rows: txs } = await WalletTransaction.findAndCountAll({
+      where,
+      include: [
+        {
+          model: Card,
+          attributes: ["id", "rfidUid", "cardType", "partyLabel", "expiresAt"],
+        },
+        { model: Location, attributes: ["id", "name"] },
+        { model: User, as: "cashier", attributes: ["id", "name"] },
+      ],
+      order: [["createdAt", "DESC"]],
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+      distinct: true,
+    });
+
+    const results = txs.map((t: any) => ({
+      id: t.id,
+      cardType: t.cardType,
+      rfidUid: t.Card?.rfidUid ?? null,
+      partyLabel: t.Card?.partyLabel ?? null,
+      branchId: t.locationId,
+      branchName: t.Location?.name ?? null,
+      usedAt: t.createdAt,
+      referenceId: t.referenceId,
+    }));
+
+    return {
+      summary,
+      rows: results,
+      pagination: { total, page, pageSize, totalPages },
+    };
+  }
+  // NEW - "how many Party Cards were given out for this package sale."
+  // A simple count + list - lets a manager confirm "10 kids booked,
+  // 10 cards issued" matches, and reprint/reissue a missing one.
+  async getCardsForPackage(creator: CreatorContext, customerPackageId: string) {
+    const cards = await Card.findAll({
+      where: { tenantId: creator.tenantId, customerPackageId },
+      order: [["createdAt", "ASC"]],
+    });
+    return {
+      customerPackageId,
+      totalCards: cards.length,
+      cards: cards.map((c) => this.toSummary(c)),
+    };
   }
 }
 
