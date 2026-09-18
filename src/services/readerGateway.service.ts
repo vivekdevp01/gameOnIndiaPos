@@ -977,8 +977,9 @@ class ReaderGatewayService {
       );
     }
 
-    // VIP dual-price idle screen. Only appears when this device has a
-    // vipPrice configured - a device with vipPrice left null shows
+    // VIP dual-price idle screen (doc's own 4-slot "Happy Hour"
+    // template). Only appears when this device has a vipPrice
+    // configured - a device with vipPrice left null falls through to
     // the plain single-price screen below, exactly as before.
     if (device.vipPrice != null) {
       return wrap(
@@ -986,8 +987,8 @@ class ReaderGatewayService {
           balanceCheckDevice: 0,
           scTmpId: "1",
           scTmpTxtId10: "Swipe your Card to Play",
-          scTmpTxtId11: `Price:${device.price}`,
-          scTmpTxtId12: `VIP Price:${device.vipPrice}`,
+          scTmpTxtId11: `Price: ${device.price}`,
+          scTmpTxtId12: `VIP Price: ${device.vipPrice}`,
           scTmpTxtId13: "",
           ledLightColor: "0,255,0",
         },
@@ -1001,7 +1002,7 @@ class ReaderGatewayService {
         scTmpId: "0",
         scTmpTxtId00: "Swipe your",
         scTmpTxtId01: "Card to Play",
-        scTmpTxtId02: `${device.price}`,
+        scTmpTxtId02: `Price: ${device.price}`,
         ledLightColor: "0,255,0",
       },
       device,
@@ -1111,13 +1112,11 @@ class ReaderGatewayService {
       // card with a play limit) how many plays are left. Still the
       // exact same scTmpId "2" / 20-22 template every authorized play
       // uses - just different text/color content in it.
-      // const display = GAME_CARD_DISPLAY[card.cardType];
-      // card.cardType's type is wrapped by Sequelize's CreationOptional<>
-      // brand (for the "optional at creation" typing), so TypeScript won't
-      // let it index GAME_CARD_DISPLAY directly even though the value
-      // itself is always exactly one of those 4 strings at runtime here
-      // (we're inside the `card.cardType !== "customer"` branch). This
-      // cast only affects the type-check, not the actual value.
+      // card.cardType's TS type is wrapped by Sequelize's
+      // CreationOptional<> brand, so it needs this cast to index
+      // GAME_CARD_DISPLAY - the runtime value is always exactly one
+      // of the 4 keys here, since we're inside the
+      // `card.cardType !== "customer"` branch.
       const display =
         GAME_CARD_DISPLAY[card.cardType as keyof typeof GAME_CARD_DISPLAY];
       const playsRemaining =
