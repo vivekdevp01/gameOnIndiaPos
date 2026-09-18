@@ -328,6 +328,7 @@ class ReaderGatewayService {
     const available = parseFloat(card.totalBalance); // main + bonus, via VIRTUAL on the model
     const authorised = available >= price;
 
+    const balanceAfterThisPlay = (available - price).toFixed(2);
     return wrap(
       {
         deviceId: device.deviceId,
@@ -338,8 +339,11 @@ class ReaderGatewayService {
         scTmpId: authorised ? "2" : "3",
         scTmpTxtId20: authorised ? "Have fun" : "INSUFFICIENT",
         scTmpTxtId21: authorised ? "Playing" : "FUNDS",
+        // scTmpTxtId22: authorised
+        //   ? `Card Balance: ${available}`
+        //   : `${available}`,
         scTmpTxtId22: authorised
-          ? `Card Balance: ${available}`
+          ? `Card Balance: ${balanceAfterThisPlay}`
           : `${available}`,
         ledLightColor: "0,255,0",
         displayTime: authorised ? 3 : 5,
@@ -648,10 +652,7 @@ class ReaderGatewayService {
         updatedTickets = freshCard.ticketBalance;
       }
     }
-    const displayBalance =
-      updatedMain != null && updatedBonus != null
-        ? (parseFloat(updatedMain) + parseFloat(updatedBonus)).toFixed(2)
-        : null;
+
     return wrap(
       {
         deviceId: device.deviceId,
@@ -661,12 +662,9 @@ class ReaderGatewayService {
         // NEW - the actual fix: tell the device the CURRENT balance
         // right in this response, instead of leaving it to find out
         // some other way.
-        scTmpId: "2",
-        scTmpTxtId20: "Have fun",
-        scTmpTxtId21: "Playing",
-        scTmpTxtId22:
-          displayBalance != null ? `Card Balance: ${displayBalance}` : "",
-        ledLightColor: "0,255,0",
+        newMainBalance: updatedMain,
+        newBonusBalance: updatedBonus,
+        newTicketBalance: updatedTickets,
       },
       device,
     );
