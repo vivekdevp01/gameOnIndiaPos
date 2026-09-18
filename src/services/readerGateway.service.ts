@@ -481,12 +481,7 @@ class ReaderGatewayService {
       referenceId,
     );
 
-    // NEW - captured from inside the transaction below (customer
-    // card path) so the response can tell the device the CURRENT
-    // balance, not leave it silent. If the play was skipped for any
-    // reason (already processed, gameStatus wasn't "0", card not
-    // found), these stay null and we fall back to a fresh read
-    // further down instead of returning stale/blank numbers.
+    
     let updatedMain: string | null = null;
     let updatedBonus: string | null = null;
     let updatedTickets: number | null = null;
