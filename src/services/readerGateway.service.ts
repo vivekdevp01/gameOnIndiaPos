@@ -656,13 +656,7 @@ class ReaderGatewayService {
       }
     }
 
-    // NEW - if the transaction above never ran (already processed,
-    // gameStatus wasn't "0", or the card wasn't found), fall back to
-    // a fresh read so the response still carries the CURRENT balance
-    // rather than nothing. This is the actual fix - previously the
-    // response never included any balance at all, so "Pay to Play"
-    // kept showing whatever it last knew, which looked like it never
-    // updated.
+    
     if (updatedMain === null) {
       const freshCard = await cardRepository.findByRfidForTenant(
         device.tenantId,
