@@ -22,6 +22,7 @@ import {
   issueGameCardHandler,
   getGameCardUsageReportHandler,
   getCardsForPackageHandler,
+  listGameCardsHandler,
 } from "../../controllers/card.controller";
 import { validateRequestBody } from "../../validators";
 import {
@@ -678,5 +679,10 @@ cardRouter.get(
   "/package/:packageId/cards",
   authorize("tenant_super_admin", "location_admin"),
   getCardsForPackageHandler,
+);
+cardRouter.get(
+  "/game-cards",
+  authorize("tenant_super_admin", "location_admin"),
+  listGameCardsHandler,
 );
 export default cardRouter;

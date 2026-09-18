@@ -472,3 +472,23 @@ export async function getCardsForPackageHandler(
     success: true,
   });
 }
+
+export async function listGameCardsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await cardService.listGameCards(creator, {
+    cardType: req.query.cardType as any,
+    locationId: req.query.locationId as string | undefined,
+    page: req.query.page ? Number(req.query.page) : undefined,
+    pageSize: req.query.pageSize ? Number(req.query.pageSize) : undefined,
+  });
+
+  res.status(StatusCodes.OK).json({
+    message: "Game cards retrieved successfully",
+    data: result,
+    success: true,
+  });
+}

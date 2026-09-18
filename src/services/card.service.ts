@@ -48,6 +48,8 @@ import CardResetLog from "../db/models/cardResetingLog";
 import CardReissue from "../db/models/cardReissue";
 import User from "../db/models/user";
 import sequelize from "../db/models/sequelize";
+import CardGameEntitlement from "../db/models/cardEntitlement";
+import Device from "../db/models/device";
 
 const locationRepository = new LocationRepository();
 interface CreatorContext {
@@ -2059,6 +2061,88 @@ class CardService {
       customerPackageId,
       totalCards: cards.length,
       cards: cards.map((c) => this.toSummary(c)),
+    };
+  }
+    // NEW - the Game Cards management list. Every master/technician/
+  // soft_play_exit/party card, with its current active entitlements
+  // (which devices, what limit, how many plays used) - this is what
+  // the frontend's "Game Cards" page and its Edit/Reset actions need
+  // to know what to show and pre-fill.
+  async listGameCards(
+    creator: CreatorContext,
+    filters: {
+      cardType?: "master" | "technician" | "soft_play_exit" | "party";
+      locationId?: string;
+      page?: number;
+      pageSize?: number;
+    } = {},
+  ) {
+    const page = filters.page && filters.page > 0 ? filters.page : 1;
+    const pageSize =
+      filters.pageSize && filters.pageSize > 0 ? filters.pageSize : 25;
+
+    const where: any = {
+      tenantId: creator.tenantId,
+      cardType: { [Op.in]: ["master", "technician", "soft_play_exit", "party"] },
+    };
+    if (filters.cardType) where.cardType = filters.cardType;
+
+    if (creator.role !== "tenant_super_admin") {
+      where.issuedLocationId = { [Op.in]: creator.locationIds };
+    }
+    if (
+      filters.locationId &&
+      (creator.role === "tenant_super_admin" ||
+        creator.locationIds.includes(filters.locationId))
+    ) {
+      where.issuedLocationId = filters.locationId;
+    }
+
+    const { rows, count } = await Card.findAndCountAll({
+      where,
+      include: [
+        { model: Location, attributes: ["id", "name"] },
+        {
+          model: CardGameEntitlement,
+          as: "GameEntitlements",
+          where: { isActive: true },
+          required: false,
+          include: [{ model: Device, attributes: ["id", "name"] }],
+        },
+      ],
+      order: [["createdAt", "DESC"]],
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+      distinct: true,
+    });
+
+    const results = rows.map((c: any) => ({
+      id: c.id,
+      rfidUid: c.rfidUid,
+      cardType: c.cardType,
+      status: c.status,
+      partyLabel: c.partyLabel,
+      expiresAt: c.expiresAt,
+      branchId: c.issuedLocationId,
+      branchName: c.Location?.name ?? null,
+      createdAt: c.createdAt,
+      entitlements: (c.GameEntitlements || []).map((e: any) => ({
+        id: e.id,
+        deviceId: e.deviceId,
+        deviceName: e.deviceId ? e.Device?.name ?? "Unknown device" : "All games",
+        maxPlays: e.maxPlays,
+        playsUsed: e.playsUsed,
+      })),
+    }));
+
+    return {
+      cards: results,
+      pagination: {
+        page,
+        pageSize,
+        total: count,
+        totalPages: Math.max(1, Math.ceil(count / pageSize)),
+      },
     };
   }
 }
