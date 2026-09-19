@@ -547,6 +547,112 @@ class CardService {
   // views) and real pagination, plus device name/machine number
   // attached to each row so a play shows WHICH machine it happened
   // on instead of a generic "Play / Deduction".
+  // async getTransactionHistory(
+  //   tenantId: string,
+  //   cardId: string,
+  //   filters: { types?: string[]; page?: number; pageSize?: number } = {},
+  // ) {
+  //   const chain: { cardId: string; assignedAt: Date | null }[] = [];
+  //   const seenCardIds = new Set<string>();
+  //   let current = await cardRepository.findByIdForTenant(tenantId, cardId);
+  //   if (!current) {
+  //     throw new NotFoundError("Card not found");
+  //   }
+
+  //   let hops = 0;
+  //   while (current && hops < 20) {
+  //     if (seenCardIds.has(current.id)) break;
+  //     seenCardIds.add(current.id);
+  //     chain.push({ cardId: current.id, assignedAt: current.assignedAt });
+  //     if (!current.previousCardId) break;
+  //     current = await cardRepository.findByIdForTenant(
+  //       tenantId,
+  //       current.previousCardId,
+  //     );
+  //     hops++;
+  //   }
+
+  //   const txsPerCard = await Promise.all(
+  //     chain.map(async ({ cardId: id, assignedAt }) => {
+  //       const cardTxs = await walletTransactionRepository.findByCardForTenant(
+  //         tenantId,
+  //         id,
+  //       );
+  //       return assignedAt
+  //         ? cardTxs.filter((t) => new Date(t.createdAt) >= assignedAt)
+  //         : cardTxs;
+  //     }),
+  //   );
+  //   const txs = txsPerCard.flat();
+
+  //   const seenTxIds = new Set<string>();
+  //   let dedupedTxs = txs.filter((t) => {
+  //     if (seenTxIds.has(t.id)) return false;
+  //     seenTxIds.add(t.id);
+  //     return true;
+  //   });
+
+  //   // NEW - "Wallet" tab vs "Activity" tab filtering, applied before
+  //   // pagination so each tab's page count is correct for what it's
+  //   // actually showing.
+  //   if (filters.types && filters.types.length > 0) {
+  //     dedupedTxs = dedupedTxs.filter((t) => filters.types!.includes(t.type));
+  //   }
+
+  //   dedupedTxs.sort(
+  //     (a, b) =>
+  //       new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  //   );
+
+  //   const total = dedupedTxs.length;
+  //   const page = filters.page && filters.page > 0 ? filters.page : 1;
+  //   const pageSize =
+  //     filters.pageSize && filters.pageSize > 0 ? filters.pageSize : 20;
+  //   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  //   const pageTxs = dedupedTxs.slice((page - 1) * pageSize, page * pageSize);
+
+  //   // NEW - one batch lookup for every device referenced on this
+  //   // page, instead of a query per row.
+  //   const deviceIds = [
+  //     ...new Set(pageTxs.map((t) => t.deviceId).filter(Boolean)),
+  //   ] as string[];
+  //   const devices =
+  //     deviceIds.length > 0
+  //       ? await Device.findAll({
+  //           where: { id: { [Op.in]: deviceIds }, tenantId },
+  //           attributes: ["id", "name", "machineNo"],
+  //         })
+  //       : [];
+  //   const deviceById = new Map(devices.map((d) => [d.id, d]));
+
+  //   const results = await Promise.all(
+  //     pageTxs.map(async (t) => {
+  //       const splits =
+  //         t.paymentMode === "MIXED"
+  //           ? await paymentSplitRepository.findByTransaction(tenantId, t.id)
+  //           : [];
+  //       const device = t.deviceId ? deviceById.get(t.deviceId) : null;
+  //       return {
+  //         ...(t.toJSON ? t.toJSON() : t),
+  //         splits: splits.map((s) => ({
+  //           paymentMode: s.paymentMode,
+  //           amount: s.amount,
+  //         })),
+  //         deviceName: device?.name ?? null, // NEW
+  //         machineNo: device?.machineNo ?? null, // NEW
+  //       };
+  //     }),
+  //   );
+
+  //   return {
+  //     transactions: results,
+  //     pagination: { total, page, pageSize, totalPages },
+  //   };
+  // }
+  // Pagination + type-filtering + device name/machine number per row.
+  // Previously returned the ENTIRE unpaginated chain every time -
+  // that's why the customer detail page kept growing forever for an
+  // active account.
   async getTransactionHistory(
     tenantId: string,
     cardId: string,
@@ -592,9 +698,8 @@ class CardService {
       return true;
     });
 
-    // NEW - "Wallet" tab vs "Activity" tab filtering, applied before
-    // pagination so each tab's page count is correct for what it's
-    // actually showing.
+    // Wallet-tab vs Activity-tab filtering, applied BEFORE pagination
+    // so each tab's page count is correct for what it's showing.
     if (filters.types && filters.types.length > 0) {
       dedupedTxs = dedupedTxs.filter((t) => filters.types!.includes(t.type));
     }
@@ -611,8 +716,7 @@ class CardService {
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const pageTxs = dedupedTxs.slice((page - 1) * pageSize, page * pageSize);
 
-    // NEW - one batch lookup for every device referenced on this
-    // page, instead of a query per row.
+    // One batch device lookup for the whole page, not a query per row.
     const deviceIds = [
       ...new Set(pageTxs.map((t) => t.deviceId).filter(Boolean)),
     ] as string[];
@@ -638,8 +742,8 @@ class CardService {
             paymentMode: s.paymentMode,
             amount: s.amount,
           })),
-          deviceName: device?.name ?? null, // NEW
-          machineNo: device?.machineNo ?? null, // NEW
+          deviceName: device?.name ?? null,
+          machineNo: device?.machineNo ?? null,
         };
       }),
     );
