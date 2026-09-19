@@ -2063,7 +2063,7 @@ class CardService {
       cards: cards.map((c) => this.toSummary(c)),
     };
   }
-    // NEW - the Game Cards management list. Every master/technician/
+  // NEW - the Game Cards management list. Every master/technician/
   // soft_play_exit/party card, with its current active entitlements
   // (which devices, what limit, how many plays used) - this is what
   // the frontend's "Game Cards" page and its Edit/Reset actions need
@@ -2083,7 +2083,9 @@ class CardService {
 
     const where: any = {
       tenantId: creator.tenantId,
-      cardType: { [Op.in]: ["master", "technician", "soft_play_exit", "party"] },
+      cardType: {
+        [Op.in]: ["master", "technician", "soft_play_exit", "party"],
+      },
     };
     if (filters.cardType) where.cardType = filters.cardType;
 
@@ -2107,7 +2109,16 @@ class CardService {
           as: "GameEntitlements",
           where: { isActive: true },
           required: false,
-          include: [{ model: Device, attributes: ["id", "name"] }],
+          include: [
+            // FIXED - explicit alias required here, matching
+            // cardGameEntitlement.ts's
+            // CardGameEntitlement.belongsTo(Device, { as: "Device" }).
+            // Without it, Sequelize throws "Device is not associated
+            // to CardGameEntitlement!" - a 500 on every call, which
+            // is exactly what showed up as the failing "game-cards"
+            // requests in the network tab.
+            { model: Device, as: "Device", attributes: ["id", "name"] },
+          ],
         },
       ],
       order: [["createdAt", "DESC"]],
@@ -2129,7 +2140,9 @@ class CardService {
       entitlements: (c.GameEntitlements || []).map((e: any) => ({
         id: e.id,
         deviceId: e.deviceId,
-        deviceName: e.deviceId ? e.Device?.name ?? "Unknown device" : "All games",
+        deviceName: e.deviceId
+          ? (e.Device?.name ?? "Unknown device")
+          : "All games",
         maxPlays: e.maxPlays,
         playsUsed: e.playsUsed,
       })),
