@@ -1,5 +1,3 @@
-
-
 // // src/services/readerGateway.service.ts
 // import { Transaction } from "sequelize";
 // import sequelize from "../db/models/sequelize";
@@ -1011,9 +1009,10 @@ class ReaderGatewayService {
 
       const display =
         GAME_CARD_DISPLAY[card.cardType as keyof typeof GAME_CARD_DISPLAY];
+      // here, so this can never go negative.
       const playsRemaining =
         entitlement.maxPlays != null
-          ? `${entitlement.maxPlays - entitlement.playsUsed} plays left`
+          ? `${entitlement.maxPlays - entitlement.playsUsed - 1} plays left`
           : "Unlimited plays";
 
       return wrap(
