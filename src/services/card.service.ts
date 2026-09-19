@@ -2042,6 +2042,110 @@ class CardService {
   // pattern as getCardResetHistory above), with the full detail
   // needed to actually make sense of a row: which card, what type,
   // which device it was used on, which branch, and when.
+  // async getGameCardUsageReport(
+  //   creator: CreatorContext,
+  //   filters: {
+  //     cardType?: "master" | "technician" | "soft_play_exit" | "party";
+  //     cardId?: string;
+  //     locationId?: string;
+  //     startDate?: string;
+  //     endDate?: string;
+  //     page?: number;
+  //     pageSize?: number;
+  //   } = {},
+  // ) {
+  //   const page = filters.page && filters.page > 0 ? filters.page : 1;
+  //   const pageSize =
+  //     filters.pageSize && filters.pageSize > 0 ? filters.pageSize : 25;
+
+  //   const where: any = {
+  //     tenantId: creator.tenantId,
+  //     // Everything except "customer" - every row this report is
+  //     // actually about.
+  //     cardType: {
+  //       [Op.in]: ["master", "technician", "soft_play_exit", "party"],
+  //     },
+  //   };
+  //   if (filters.cardType) where.cardType = filters.cardType;
+  //   if (filters.cardId) where.cardId = filters.cardId;
+  //   if (filters.startDate || filters.endDate) {
+  //     where.createdAt = {};
+  //     if (filters.startDate)
+  //       where.createdAt[Op.gte] = new Date(filters.startDate);
+  //     if (filters.endDate) where.createdAt[Op.lte] = new Date(filters.endDate);
+  //   }
+
+  //   if (creator.role !== "tenant_super_admin") {
+  //     where.locationId = { [Op.in]: creator.locationIds };
+  //   }
+  //   if (
+  //     filters.locationId &&
+  //     (creator.role === "tenant_super_admin" ||
+  //       creator.locationIds.includes(filters.locationId))
+  //   ) {
+  //     where.locationId = filters.locationId;
+  //   }
+
+  //   // Summary always reflects the FULL filtered range, not just the
+  //   // current page - same pattern every other report in this
+  //   // codebase already follows.
+  //   const allMatching = await WalletTransaction.findAll({ where });
+  //   const byType = { master: 0, technician: 0, soft_play_exit: 0, party: 0 };
+  //   for (const t of allMatching) {
+  //     byType[t.cardType as keyof typeof byType] += 1;
+  //   }
+  //   const summary = { totalUses: allMatching.length, byType };
+
+  //   const total = allMatching.length;
+  //   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  //   if (total === 0) {
+  //     return {
+  //       summary,
+  //       rows: [],
+  //       pagination: { total: 0, page, pageSize, totalPages: 1 },
+  //     };
+  //   }
+
+  //   const { rows: txs } = await WalletTransaction.findAndCountAll({
+  //     where,
+  //     include: [
+  //       {
+  //         model: Card,
+  //         attributes: ["id", "rfidUid", "cardType", "partyLabel", "expiresAt"],
+  //       },
+  //       { model: Location, attributes: ["id", "name"] },
+  //       { model: User, as: "cashier", attributes: ["id", "name"] },
+  //     ],
+  //     order: [["createdAt", "DESC"]],
+  //     limit: pageSize,
+  //     offset: (page - 1) * pageSize,
+  //     distinct: true,
+  //   });
+
+  //   const results = txs.map((t: any) => ({
+  //     id: t.id,
+  //     cardType: t.cardType,
+  //     rfidUid: t.Card?.rfidUid ?? null,
+  //     partyLabel: t.Card?.partyLabel ?? null,
+  //     branchId: t.locationId,
+  //     branchName: t.Location?.name ?? null,
+  //     usedAt: t.createdAt,
+  //     referenceId: t.referenceId,
+  //   }));
+
+  //   return {
+  //     summary,
+  //     rows: results,
+  //     pagination: { total, page, pageSize, totalPages },
+  //   };
+  // }
+  // The Game Card usage report. Every play/tap on a master,
+  // technician, soft_play_exit, or party card - potentially a LOT of
+  // rows for a busy master card, so this is properly paginated, with
+  // the full detail needed to actually make sense of a row: which
+  // card, what type, which device/machine it was used on, which
+  // branch, and when.
   async getGameCardUsageReport(
     creator: CreatorContext,
     filters: {
@@ -2060,8 +2164,6 @@ class CardService {
 
     const where: any = {
       tenantId: creator.tenantId,
-      // Everything except "customer" - every row this report is
-      // actually about.
       cardType: {
         [Op.in]: ["master", "technician", "soft_play_exit", "party"],
       },
@@ -2116,6 +2218,9 @@ class CardService {
         },
         { model: Location, attributes: ["id", "name"] },
         { model: User, as: "cashier", attributes: ["id", "name"] },
+        // NEW - which physical machine this play happened on, so the
+        // report can show a device name + machine number per row.
+        { model: Device, attributes: ["id", "name", "machineNo"] },
       ],
       order: [["createdAt", "DESC"]],
       limit: pageSize,
@@ -2130,6 +2235,8 @@ class CardService {
       partyLabel: t.Card?.partyLabel ?? null,
       branchId: t.locationId,
       branchName: t.Location?.name ?? null,
+      deviceName: t.Device?.name ?? null, // NEW
+      machineNo: t.Device?.machineNo ?? null, // NEW
       usedAt: t.createdAt,
       referenceId: t.referenceId,
     }));
@@ -2249,7 +2356,7 @@ class CardService {
       },
     };
   }
-    // NEW - blocks ANY card (customer or Game Card) so it stops
+  // NEW - blocks ANY card (customer or Game Card) so it stops
   // working immediately, anywhere - critical for a lost/stolen card,
   // since a Master card in the wrong hands works on every machine.
   // reason isn't persisted to a DB column (no migration needed) but

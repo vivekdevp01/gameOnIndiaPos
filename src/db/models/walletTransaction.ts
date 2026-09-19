@@ -11,6 +11,7 @@ import Card from "./card";
 import Location from "./location";
 import User from "./user";
 import Package from "./package";
+import Device from "./device";
 
 class WalletTransaction extends Model<
   InferAttributes<WalletTransaction>,
@@ -41,6 +42,7 @@ class WalletTransaction extends Model<
   declare cardType: CreationOptional<
     "customer" | "master" | "technician" | "soft_play_exit" | "party"
   >;
+  declare deviceId: string | null;
   declare amountMain: CreationOptional<string>;
   declare amountBonus: CreationOptional<string>;
   declare amountTickets: CreationOptional<number>;
@@ -133,6 +135,7 @@ WalletTransaction.init(
       allowNull: false,
       defaultValue: "customer",
     },
+    deviceId: { type: DataTypes.UUID, allowNull: true },
     amountMain: {
       type: DataTypes.DECIMAL(10, 2),
       allowNull: false,
@@ -284,4 +287,12 @@ WalletTransaction.belongsTo(User, {
   as: "paymentModeEditor",
 });
 
+Device.hasMany(WalletTransaction, {
+  foreignKey: "deviceId",
+  onDelete: "SET NULL",
+});
+WalletTransaction.belongsTo(Device, {
+  foreignKey: "deviceId",
+  onDelete: "SET NULL",
+});
 export default WalletTransaction;
