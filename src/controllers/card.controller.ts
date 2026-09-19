@@ -102,6 +102,23 @@ export async function rechargeCardHandler(
   });
 }
 
+// export async function getTransactionHistoryHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const tenantId = requireCreatorContext(req).tenantId;
+//   const history = await cardService.getTransactionHistory(
+//     tenantId,
+//     req.params.id,
+//   );
+
+//   res.status(StatusCodes.OK).json({
+//     message: "Transaction history found successfully",
+//     data: history,
+//     success: true,
+//   });
+// }
 export async function getTransactionHistoryHandler(
   req: Request,
   res: Response,
@@ -111,6 +128,14 @@ export async function getTransactionHistoryHandler(
   const history = await cardService.getTransactionHistory(
     tenantId,
     req.params.id,
+    {
+      // NEW - "types=recharge,refund,reissue_fee" style comma-separated
+      // query param, from the Wallet/Activity tab toggle on the
+      // frontend.
+      types: req.query.types ? String(req.query.types).split(",") : undefined,
+      page: req.query.page ? Number(req.query.page) : undefined,
+      pageSize: req.query.pageSize ? Number(req.query.pageSize) : undefined,
+    },
   );
 
   res.status(StatusCodes.OK).json({
@@ -119,7 +144,6 @@ export async function getTransactionHistoryHandler(
     success: true,
   });
 }
-
 export async function registerCustomerWithCardHandler(
   req: Request,
   res: Response,
