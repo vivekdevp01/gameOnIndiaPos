@@ -50,6 +50,7 @@ import User from "../db/models/user";
 import sequelize from "../db/models/sequelize";
 import CardGameEntitlement from "../db/models/cardEntitlement";
 import Device from "../db/models/device";
+import logger from "../config/logger.config";
 
 const locationRepository = new LocationRepository();
 interface CreatorContext {
@@ -1766,16 +1767,83 @@ class CardService {
   // customer, no money - deliberately mirrors issueCard()'s shape
   // (locationId + rfidUid checks) but skips reserveCardStockWithinTransaction
   // and everything money-related, since none of that applies here.
+  // async issueGameCard(creator: CreatorContext, data: IssueGameCardDTO) {
+  //   await this.assertLocationAllowed(creator, data.locationId);
+
+  //   const rfidTaken = await cardRepository.isRfidTaken(
+  //     creator.tenantId,
+  //     data.rfidUid,
+  //   );
+  //   if (rfidTaken) {
+  //     throw new ConflictError(
+  //       `RFID "${data.rfidUid}" is already registered to a card`,
+  //     );
+  //   }
+
+  //   const expiresAt =
+  //     data.cardType === "party" && data.validForMinutes
+  //       ? new Date(Date.now() + data.validForMinutes * 60_000)
+  //       : null;
+
+  //   const card = await sequelize.transaction(async (transaction) => {
+  //     const created = await cardRepository.createForTenant(
+  //       creator.tenantId,
+  //       {
+  //         customerId: null,
+  //         issuedLocationId: data.locationId,
+  //         rfidUid: data.rfidUid,
+  //         cardType: data.cardType,
+  //         expiresAt,
+  //         partyLabel: data.partyLabel ?? null,
+  //         customerPackageId: data.customerPackageId ?? null, // NEW
+  //         mainBalance: "0.00",
+  //         bonusBalance: "0.00",
+  //         status: "active",
+  //         assignedAt: new Date(),
+  //         legacyGuid: null,
+  //       } as any,
+  //       { transaction },
+  //     );
+
+  //     // "master" always gets a single "every device" row. Everyone
+  //     // else gets exactly what was selected.
+  //     const entitlements =
+  //       data.cardType === "master"
+  //         ? [{ deviceId: null, maxPlays: undefined }]
+  //         : (data.devices ?? []).map((d) => ({
+  //             deviceId: d.deviceId,
+  //             maxPlays: d.maxPlays,
+  //           }));
+
+  //     await cardGameEntitlementRepository.createManyForCard(
+  //       creator.tenantId,
+  //       created.id,
+  //       entitlements,
+  //       transaction,
+  //     );
+
+  //     return created;
+  //   });
+
+  //   return this.toSummary(card);
+  // }
+
   async issueGameCard(creator: CreatorContext, data: IssueGameCardDTO) {
     await this.assertLocationAllowed(creator, data.locationId);
 
-    const rfidTaken = await cardRepository.isRfidTaken(
+    // NEW - if this RFID already exists but is "unassigned" (a card
+    // that went through resetCard/recycleLostCard, or was itself a
+    // decommissioned Game Card), it's a blank slate - reuse the same
+    // physical card instead of rejecting the tap. Only a genuinely
+    // in-use RFID (any status other than unassigned) is a real
+    // conflict.
+    const existing = await cardRepository.findByRfidForTenant(
       creator.tenantId,
       data.rfidUid,
     );
-    if (rfidTaken) {
+    if (existing && existing.status !== "unassigned") {
       throw new ConflictError(
-        `RFID "${data.rfidUid}" is already registered to a card`,
+        `RFID "${data.rfidUid}" is already in use (status: ${existing.status})`,
       );
     }
 
@@ -1785,27 +1853,51 @@ class CardService {
         : null;
 
     const card = await sequelize.transaction(async (transaction) => {
-      const created = await cardRepository.createForTenant(
-        creator.tenantId,
-        {
-          customerId: null,
-          issuedLocationId: data.locationId,
-          rfidUid: data.rfidUid,
-          cardType: data.cardType,
-          expiresAt,
-          partyLabel: data.partyLabel ?? null,
-          customerPackageId: data.customerPackageId ?? null, // NEW
-          mainBalance: "0.00",
-          bonusBalance: "0.00",
-          status: "active",
-          assignedAt: new Date(),
-          legacyGuid: null,
-        } as any,
-        { transaction },
-      );
+      let cardRow: Card;
 
-      // "master" always gets a single "every device" row. Everyone
-      // else gets exactly what was selected.
+      if (existing) {
+        await cardRepository.updateForTenant(
+          creator.tenantId,
+          existing.id,
+          {
+            customerId: null,
+            issuedLocationId: data.locationId,
+            cardType: data.cardType,
+            expiresAt,
+            partyLabel: data.partyLabel ?? null,
+            status: "active",
+            assignedAt: new Date(),
+          } as any,
+          { transaction },
+        );
+        // Defensive - clears any leftover entitlements from a
+        // previous life as a different Game Card, so it starts clean.
+        await cardGameEntitlementRepository.deactivateAllForCard(
+          creator.tenantId,
+          existing.id,
+          transaction,
+        );
+        cardRow = existing;
+      } else {
+        cardRow = await cardRepository.createForTenant(
+          creator.tenantId,
+          {
+            customerId: null,
+            issuedLocationId: data.locationId,
+            rfidUid: data.rfidUid,
+            cardType: data.cardType,
+            expiresAt,
+            partyLabel: data.partyLabel ?? null,
+            mainBalance: "0.00",
+            bonusBalance: "0.00",
+            status: "active",
+            assignedAt: new Date(),
+            legacyGuid: null,
+          } as any,
+          { transaction },
+        );
+      }
+
       const entitlements =
         data.cardType === "master"
           ? [{ deviceId: null, maxPlays: undefined }]
@@ -1816,17 +1908,16 @@ class CardService {
 
       await cardGameEntitlementRepository.createManyForCard(
         creator.tenantId,
-        created.id,
+        cardRow.id,
         entitlements,
         transaction,
       );
 
-      return created;
+      return cardRow;
     });
 
     return this.toSummary(card);
   }
-
   // NEW - replaces a technician or party card's device list in place.
   // Does NOT touch expiresAt/partyLabel - a technician card never had
   // either, and a party card mid-party keeps its existing time window
@@ -2157,6 +2248,100 @@ class CardService {
         totalPages: Math.max(1, Math.ceil(count / pageSize)),
       },
     };
+  }
+    // NEW - blocks ANY card (customer or Game Card) so it stops
+  // working immediately, anywhere - critical for a lost/stolen card,
+  // since a Master card in the wrong hands works on every machine.
+  // reason isn't persisted to a DB column (no migration needed) but
+  // is logged via Winston for an audit trail, same as
+  // readerGateway.service.ts's request logging.
+  async blockCard(creator: CreatorContext, cardId: string, reason: string) {
+    const card = await cardRepository.findByIdForTenant(
+      creator.tenantId,
+      cardId,
+    );
+    if (!card) throw new NotFoundError("Card not found");
+    await this.assertLocationAllowed(creator, card.issuedLocationId);
+    if (card.status === "blocked") {
+      throw new BadRequestError("This card is already blocked");
+    }
+
+    logger.info(`[Card] Blocked`, {
+      cardId,
+      rfidUid: card.rfidUid,
+      cardType: card.cardType,
+      blockedBy: creator.userId,
+      reason,
+    });
+
+    await cardRepository.updateForTenant(creator.tenantId, cardId, {
+      status: "blocked",
+    } as any);
+    return this.toSummary(card);
+  }
+
+  // NEW - the undo. Any editing action on a blocked Game Card
+  // (updateGameCardEntitlements, resetPartyCard) already refuses to
+  // run until this is called first.
+  async unblockCard(creator: CreatorContext, cardId: string) {
+    const card = await cardRepository.findByIdForTenant(
+      creator.tenantId,
+      cardId,
+    );
+    if (!card) throw new NotFoundError("Card not found");
+    await this.assertLocationAllowed(creator, card.issuedLocationId);
+    if (card.status !== "blocked") {
+      throw new BadRequestError("This card isn't blocked");
+    }
+    await cardRepository.updateForTenant(creator.tenantId, cardId, {
+      status: "active",
+    } as any);
+    return this.toSummary(card);
+  }
+
+  // NEW - fully decommissions a Game Card back to a blank,
+  // unassigned card - same RFID, but now reusable for ANYTHING next
+  // (a new customer registration, or a different Game Card type
+  // entirely via issueGameCard's reuse path above). This is the
+  // "delete" a Game Card actually needs - the physical card is real
+  // plastic, so we free it up rather than pretending to erase it.
+  async decommissionGameCard(creator: CreatorContext, cardId: string) {
+    return sequelize.transaction(async (transaction) => {
+      const card = await cardRepository.findByIdForUpdate(
+        creator.tenantId,
+        cardId,
+        transaction,
+      );
+      if (!card) throw new NotFoundError("Card not found");
+      if (card.cardType === "customer") {
+        throw new BadRequestError(
+          "This is already a normal customer card, not a Game Card",
+        );
+      }
+      await this.assertLocationAllowed(creator, card.issuedLocationId);
+
+      await cardGameEntitlementRepository.deactivateAllForCard(
+        creator.tenantId,
+        cardId,
+        transaction,
+      );
+
+      await cardRepository.updateForTenant(
+        creator.tenantId,
+        cardId,
+        {
+          cardType: "customer",
+          status: "unassigned",
+          partyLabel: null,
+          expiresAt: null,
+          customerPackageId: null,
+          assignedAt: null,
+        } as any,
+        { transaction },
+      );
+
+      return { cardId, rfidUid: card.rfidUid, status: "decommissioned" };
+    });
   }
 }
 

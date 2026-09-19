@@ -131,13 +131,10 @@ export const issueGameCardSchema = z
       path: ["devices"],
     },
   )
-  .refine(
-    (data) => data.cardType !== "party" || data.validForMinutes != null,
-    {
-      message: "validForMinutes is required for a party card",
-      path: ["validForMinutes"],
-    },
-  );
+  .refine((data) => data.cardType !== "party" || data.validForMinutes != null, {
+    message: "validForMinutes is required for a party card",
+    path: ["validForMinutes"],
+  });
 export type IssueGameCardDTO = z.infer<typeof issueGameCardSchema>;
 
 // NEW - editing which devices a technician or party card can play.
@@ -150,7 +147,8 @@ export const updateGameCardEntitlementsSchema = z.object({
     .array(gameCardDeviceSchema)
     .min(1, { message: "At least one device is required" }),
 });
-export type UpdateGameCardEntitlementsDTO = z.infer<typeof updateGameCardEntitlementsSchema
+export type UpdateGameCardEntitlementsDTO = z.infer<
+  typeof updateGameCardEntitlementsSchema
 >;
 
 // NEW - resetting a party card for a brand-new party. Same physical
@@ -168,3 +166,8 @@ export const resetPartyCardSchema = z.object({
   partyLabel: z.string().max(150).optional(),
 });
 export type ResetPartyCardDTO = z.infer<typeof resetPartyCardSchema>;
+
+export const blockCardSchema = z.object({
+  reason: z.string().min(1, "A reason is required"),
+});
+export type BlockCardDTO = z.infer<typeof blockCardSchema>;

@@ -492,3 +492,49 @@ export async function listGameCardsHandler(
     success: true,
   });
 }
+
+export async function blockCardHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const card = await cardService.blockCard(
+    creator,
+    req.params.id,
+    (req.body as { reason: string }).reason,
+  );
+  res.status(StatusCodes.OK).json({
+    message: "Card blocked",
+    data: card,
+    success: true,
+  });
+}
+
+export async function unblockCardHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const card = await cardService.unblockCard(creator, req.params.id);
+  res.status(StatusCodes.OK).json({
+    message: "Card unblocked",
+    data: card,
+    success: true,
+  });
+}
+
+export async function decommissionGameCardHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await cardService.decommissionGameCard(creator, req.params.id);
+  res.status(StatusCodes.OK).json({
+    message: "Game card decommissioned - free to reuse",
+    data: result,
+    success: true,
+  });
+}

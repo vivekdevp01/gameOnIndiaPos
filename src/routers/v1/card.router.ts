@@ -23,6 +23,9 @@ import {
   getGameCardUsageReportHandler,
   getCardsForPackageHandler,
   listGameCardsHandler,
+  decommissionGameCardHandler,
+  unblockCardHandler,
+  blockCardHandler,
 } from "../../controllers/card.controller";
 import { validateRequestBody } from "../../validators";
 import {
@@ -32,6 +35,7 @@ import {
   resetPartyCardSchema,
   updateGameCardEntitlementsSchema,
   issueGameCardSchema,
+  blockCardSchema,
 } from "../../dto/card.dto";
 import { migrateLegacyCustomerSchema } from "../../dto/migrateCustomer.dto";
 import {
@@ -684,5 +688,21 @@ cardRouter.get(
   "/game-cards",
   authorize("tenant_super_admin", "location_admin"),
   listGameCardsHandler,
+);
+cardRouter.post(
+  "/:id/block",
+  authorize("tenant_super_admin", "location_admin"),
+  validateRequestBody(blockCardSchema),
+  blockCardHandler,
+);
+cardRouter.post(
+  "/:id/unblock",
+  authorize("tenant_super_admin", "location_admin"),
+  unblockCardHandler,
+);
+cardRouter.post(
+  "/:id/decommission",
+  authorize("tenant_super_admin", "location_admin"),
+  decommissionGameCardHandler,
 );
 export default cardRouter;
