@@ -1199,12 +1199,40 @@ class EodService {
       if (DIRECT_SALE_TYPES.includes(t.type)) {
         addToModeTable(directSaleByMode, mode, amount);
       }
+      //   if (t.type === "reversal") {
+      //     reversalTotal += amount;
+      //     reversalCount += 1;
+      //     const delta = Number(t.amountMain) + Number(t.amountBonus);
+      //     if (delta < 0) {
+      //       moneySaleReversedTotal += Math.abs(delta);
+      //       moneySaleReversedCount += 1;
+      //     }
+      //   }
       if (t.type === "reversal") {
         reversalTotal += amount;
         reversalCount += 1;
+        // FIXED - the actual bug. amountMain+amountBonus is the
+        // WALLET balance delta (includes bonus, since bonus really
+        // does leave the customer's wallet on a reversal). But
+        // "sale" was never bonus - bonus was always free money on
+        // top. A reversal's own finalAmount already mirrors the
+        // ORIGINAL transaction's finalAmount exactly (see
+        // reverseLastTransaction: finalAmount =
+        // Math.abs(original.finalAmount)), and a recharge's
+        // finalAmount was always main-only (post-discount) to begin
+        // with - so `amount` (= t.finalAmount) here is already
+        // EXACTLY the sale figure being undone. No bonus math needed
+        // at all; using amountMain+amountBonus was double-counting
+        // bonus into "sale reversed" that was never sale.
+        //
+        // Sign check still uses amountMain+amountBonus purely to
+        // detect WHICH KIND of transaction this reversal undid (a
+        // credit like recharge/refund vs a debit like a play) -
+        // that classification logic is correct as-is; only the
+        // AMOUNT subtracted was wrong.
         const delta = Number(t.amountMain) + Number(t.amountBonus);
         if (delta < 0) {
-          moneySaleReversedTotal += Math.abs(delta);
+          moneySaleReversedTotal += amount;
           moneySaleReversedCount += 1;
         }
       }
