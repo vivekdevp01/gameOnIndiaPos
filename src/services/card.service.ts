@@ -653,10 +653,110 @@ class CardService {
   // Previously returned the ENTIRE unpaginated chain every time -
   // that's why the customer detail page kept growing forever for an
   // active account.
-  async getTransactionHistory(
+  // async getTransactionHistory(
+  //   tenantId: string,
+  //   cardId: string,
+  //   filters: { types?: string[]; page?: number; pageSize?: number } = {},
+  // ) {
+  //   const chain: { cardId: string; assignedAt: Date | null }[] = [];
+  //   const seenCardIds = new Set<string>();
+  //   let current = await cardRepository.findByIdForTenant(tenantId, cardId);
+  //   if (!current) {
+  //     throw new NotFoundError("Card not found");
+  //   }
+
+  //   let hops = 0;
+  //   while (current && hops < 20) {
+  //     if (seenCardIds.has(current.id)) break;
+  //     seenCardIds.add(current.id);
+  //     chain.push({ cardId: current.id, assignedAt: current.assignedAt });
+  //     if (!current.previousCardId) break;
+  //     current = await cardRepository.findByIdForTenant(
+  //       tenantId,
+  //       current.previousCardId,
+  //     );
+  //     hops++;
+  //   }
+
+  //   const txsPerCard = await Promise.all(
+  //     chain.map(async ({ cardId: id, assignedAt }) => {
+  //       const cardTxs = await walletTransactionRepository.findByCardForTenant(
+  //         tenantId,
+  //         id,
+  //       );
+  //       return assignedAt
+  //         ? cardTxs.filter((t) => new Date(t.createdAt) >= assignedAt)
+  //         : cardTxs;
+  //     }),
+  //   );
+  //   const txs = txsPerCard.flat();
+
+  //   const seenTxIds = new Set<string>();
+  //   let dedupedTxs = txs.filter((t) => {
+  //     if (seenTxIds.has(t.id)) return false;
+  //     seenTxIds.add(t.id);
+  //     return true;
+  //   });
+
+  //   // Wallet-tab vs Activity-tab filtering, applied BEFORE pagination
+  //   // so each tab's page count is correct for what it's showing.
+  //   if (filters.types && filters.types.length > 0) {
+  //     dedupedTxs = dedupedTxs.filter((t) => filters.types!.includes(t.type));
+  //   }
+
+  //   dedupedTxs.sort(
+  //     (a, b) =>
+  //       new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  //   );
+
+  //   const total = dedupedTxs.length;
+  //   const page = filters.page && filters.page > 0 ? filters.page : 1;
+  //   const pageSize =
+  //     filters.pageSize && filters.pageSize > 0 ? filters.pageSize : 20;
+  //   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  //   const pageTxs = dedupedTxs.slice((page - 1) * pageSize, page * pageSize);
+
+  //   // One batch device lookup for the whole page, not a query per row.
+  //   const deviceIds = [
+  //     ...new Set(pageTxs.map((t) => t.deviceId).filter(Boolean)),
+  //   ] as string[];
+  //   const devices =
+  //     deviceIds.length > 0
+  //       ? await Device.findAll({
+  //           where: { id: { [Op.in]: deviceIds }, tenantId },
+  //           attributes: ["id", "name", "machineNo"],
+  //         })
+  //       : [];
+  //   const deviceById = new Map(devices.map((d) => [d.id, d]));
+
+  //   const results = await Promise.all(
+  //     pageTxs.map(async (t) => {
+  //       const splits =
+  //         t.paymentMode === "MIXED"
+  //           ? await paymentSplitRepository.findByTransaction(tenantId, t.id)
+  //           : [];
+  //       const device = t.deviceId ? deviceById.get(t.deviceId) : null;
+  //       return {
+  //         ...(t.toJSON ? t.toJSON() : t),
+  //         splits: splits.map((s) => ({
+  //           paymentMode: s.paymentMode,
+  //           amount: s.amount,
+  //         })),
+  //         deviceName: device?.name ?? null,
+  //         machineNo: device?.machineNo ?? null,
+  //       };
+  //     }),
+  //   );
+
+  //   return {
+  //     transactions: results,
+  //     pagination: { total, page, pageSize, totalPages },
+  //   };
+  // }
+    async getTransactionHistory(
     tenantId: string,
     cardId: string,
-    filters: { types?: string[]; page?: number; pageSize?: number } = {},
+    filters: { kind?: "wallet" | "activity"; page?: number; pageSize?: number } = {},
   ) {
     const chain: { cardId: string; assignedAt: Date | null }[] = [];
     const seenCardIds = new Set<string>();
@@ -698,10 +798,43 @@ class CardService {
       return true;
     });
 
-    // Wallet-tab vs Activity-tab filtering, applied BEFORE pagination
-    // so each tab's page count is correct for what it's showing.
-    if (filters.types && filters.types.length > 0) {
-      dedupedTxs = dedupedTxs.filter((t) => filters.types!.includes(t.type));
+    // NEW - "Wallet" = pure money-in-the-wallet events (recharge,
+    // card-creation credit, refund, reissue fee, migration credit,
+    // manual adjustment). "Activity" = what the card was USED for
+    // (a play, a ticket credited/deposited/redeemed). A reversal
+    // CANNOT be a static type in either bucket - reversing a play
+    // hands money back (an Activity-side correction, shown right
+    // next to the deduct it undid); reversing a recharge/refund
+    // takes money away (a Wallet-side correction). The sign already
+    // encodes this: reverseLastTransaction flips the sign for
+    // CREDIT_TYPES (recharge/refund/adjustment/ticket_credit) vs
+    // everything else, so a positive money delta always means "money
+    // came back" (undid a deduct -> Activity) and a negative delta
+    // always means "money left" (undid a wallet credit -> Wallet). A
+    // reversed ticket_credit/ticket_deposit/ticket_redeem stays with
+    // Activity too, since tickets are a gameplay concept, not wallet
+    // cash.
+    const WALLET_TYPES = new Set([
+      "recharge",
+      "refund",
+      "reissue_fee",
+      "migration_credit",
+      "adjustment",
+    ]);
+
+    const classify = (t: any): "wallet" | "activity" => {
+      if (t.type === "reversal") {
+        const ticketDelta = Number(t.amountTickets || 0);
+        if (ticketDelta !== 0) return "activity";
+        const moneyDelta =
+          Number(t.amountMain || 0) + Number(t.amountBonus || 0);
+        return moneyDelta > 0 ? "activity" : "wallet";
+      }
+      return WALLET_TYPES.has(t.type) ? "wallet" : "activity";
+    };
+
+    if (filters.kind) {
+      dedupedTxs = dedupedTxs.filter((t) => classify(t) === filters.kind);
     }
 
     dedupedTxs.sort(
@@ -716,7 +849,6 @@ class CardService {
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const pageTxs = dedupedTxs.slice((page - 1) * pageSize, page * pageSize);
 
-    // One batch device lookup for the whole page, not a query per row.
     const deviceIds = [
       ...new Set(pageTxs.map((t) => t.deviceId).filter(Boolean)),
     ] as string[];
@@ -744,6 +876,7 @@ class CardService {
           })),
           deviceName: device?.name ?? null,
           machineNo: device?.machineNo ?? null,
+          kind: classify(t), // NEW - so the frontend can badge a reversal correctly without re-deriving the logic
         };
       }),
     );
