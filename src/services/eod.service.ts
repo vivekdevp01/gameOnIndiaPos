@@ -999,6 +999,150 @@ class EodService {
     });
 
     // ---------- A. Financial ----------
+    // const cardCollectionByMode: Record<
+    //   string,
+    //   { amount: number; count: number }
+    // > = {};
+    // const directSaleByMode: Record<string, { amount: number; count: number }> =
+    //   {};
+    // const bySource = {
+    //   online: { amount: 0, count: 0 },
+    //   store: { amount: 0, count: 0 },
+    // };
+    // let reversalTotal = 0;
+    // let refundTotal = 0;
+    // let reissueFeeTotal = 0;
+    // let discountTotal = 0;
+    // let discountCount = 0;
+    // let packageSalesTotal = 0;
+    // let packageSalesCount = 0;
+    // let splitTenderTotal = 0;
+    // let splitTenderCount = 0;
+
+    // const addToModeTable = (
+    //   table: Record<string, { amount: number; count: number }>,
+    //   mode: string,
+    //   amount: number,
+    // ) => {
+    //   if (!table[mode]) table[mode] = { amount: 0, count: 0 };
+    //   table[mode].amount += amount;
+    //   table[mode].count += 1;
+    // };
+
+    // for (const t of txs) {
+    //   const amount = Number(t.finalAmount);
+    //   const mode = t.paymentMode || "OTHER";
+
+    //   if (CARD_COLLECTION_TYPES.includes(t.type)) {
+    //     addToModeTable(cardCollectionByMode, mode, amount);
+    //     const source = t.cashierId === null ? "online" : "store";
+    //     bySource[source].amount += amount;
+    //     bySource[source].count += 1;
+    //   }
+    //   if (DIRECT_SALE_TYPES.includes(t.type)) {
+    //     addToModeTable(directSaleByMode, mode, amount);
+    //   }
+    //   if (t.type === "reversal") reversalTotal += amount;
+    //   if (t.type === "refund") refundTotal += amount;
+    //   if (t.type === "reissue_fee") reissueFeeTotal += amount;
+    //   if (Number(t.discountPct) > 0) {
+    //     discountTotal += amount * (Number(t.discountPct) / 100);
+    //     discountCount += 1;
+    //   }
+    //   if (t.packageId && t.type === "recharge") {
+    //     packageSalesTotal += amount;
+    //     packageSalesCount += 1;
+    //   }
+    //   if (mode === "MIXED") {
+    //     splitTenderTotal += amount;
+    //     splitTenderCount += 1;
+    //   }
+    // }
+
+    // const cardCollectionTotal = Object.values(cardCollectionByMode).reduce(
+    //   (s, v) => s + v.amount,
+    //   0,
+    // );
+    // const directSaleTotal = Object.values(directSaleByMode).reduce(
+    //   (s, v) => s + v.amount,
+    //   0,
+    // );
+
+    // const quickPaymentMap = new Map<
+    //   number,
+    //   { amount: number; count: number; total: number }
+    // >();
+    // for (const t of txs) {
+    //   if (t.type !== "recharge") continue;
+    //   const amt = Math.round(Number(t.amountMain));
+    //   if (amt <= 0) continue;
+    //   const existing = quickPaymentMap.get(amt) ?? {
+    //     amount: amt,
+    //     count: 0,
+    //     total: 0,
+    //   };
+    //   existing.count += 1;
+    //   existing.total += amt;
+    //   quickPaymentMap.set(amt, existing);
+    // }
+    // const quickPayment = [...quickPaymentMap.values()].sort(
+    //   (a, b) => b.amount - a.amount,
+    // );
+
+    // const packageIds = [
+    //   ...new Set(
+    //     txs.filter((t) => t.packageId).map((t) => t.packageId as string),
+    //   ),
+    // ];
+    // const packages = packageIds.length
+    //   ? await Package.findAll({
+    //       where: { id: packageIds, tenantId },
+    //       attributes: ["id", "name"],
+    //     })
+    //   : [];
+    // const packageNameById = new Map(packages.map((p) => [p.id, p.name]));
+
+    // const packageMap = new Map<
+    //   string,
+    //   { packageId: string; packageName: string; count: number; total: number }
+    // >();
+    // for (const t of txs) {
+    //   if (t.type !== "recharge" || !t.packageId) continue;
+    //   const existing = packageMap.get(t.packageId) ?? {
+    //     packageId: t.packageId,
+    //     packageName: packageNameById.get(t.packageId) ?? "Unknown package",
+    //     count: 0,
+    //     total: 0,
+    //   };
+    //   existing.count += 1;
+    //   existing.total += Number(t.finalAmount);
+    //   packageMap.set(t.packageId, existing);
+    // }
+    // const packageBreakdown = [...packageMap.values()].sort(
+    //   (a, b) => b.total - a.total,
+    // );
+
+    // const financial = {
+    //   cardCollection: {
+    //     byMode: cardCollectionByMode,
+    //     total: cardCollectionTotal,
+    //   },
+    //   directSale: { byMode: directSaleByMode, total: directSaleTotal },
+    //   bySource,
+    //   quickPayment,
+    //   packageBreakdown,
+    //   totalCollection: cardCollectionTotal + directSaleTotal,
+    //   reversalTotal,
+    //   refundTotal,
+    //   reissueFeeTotal,
+    //   discounts: {
+    //     total: Number(discountTotal.toFixed(2)),
+    //     count: discountCount,
+    //   },
+    //   packageSales: { total: packageSalesTotal, count: packageSalesCount },
+    //   splitTender: { total: splitTenderTotal, count: splitTenderCount },
+    // };
+    // ---------- A. Financial ----------
     const cardCollectionByMode: Record<
       string,
       { amount: number; count: number }
@@ -1010,6 +1154,19 @@ class EodService {
       store: { amount: 0, count: 0 },
     };
     let reversalTotal = 0;
+    let reversalCount = 0; // NEW
+    // NEW - specifically the reversals that undid a MONEY-collecting
+    // transaction (a recharge/refund/adjustment), not a game-play
+    // reversal. reverseLastTransaction's own sign logic already
+    // encodes this: reversing a CREDIT_TYPE (recharge/refund/
+    // adjustment/ticket_credit) flips the delta negative - so a
+    // negative amountMain+amountBonus on a reversal row means real
+    // sale money left the till today. This is exactly what needs to
+    // be subtracted from Total Collection to get a genuinely
+    // reconcilable "what we actually kept" figure - "sale mein minus"
+    // wasn't happening before this.
+    let moneySaleReversedTotal = 0;
+    let moneySaleReversedCount = 0;
     let refundTotal = 0;
     let reissueFeeTotal = 0;
     let discountTotal = 0;
@@ -1042,7 +1199,15 @@ class EodService {
       if (DIRECT_SALE_TYPES.includes(t.type)) {
         addToModeTable(directSaleByMode, mode, amount);
       }
-      if (t.type === "reversal") reversalTotal += amount;
+      if (t.type === "reversal") {
+        reversalTotal += amount;
+        reversalCount += 1;
+        const delta = Number(t.amountMain) + Number(t.amountBonus);
+        if (delta < 0) {
+          moneySaleReversedTotal += Math.abs(delta);
+          moneySaleReversedCount += 1;
+        }
+      }
       if (t.type === "refund") refundTotal += amount;
       if (t.type === "reissue_fee") reissueFeeTotal += amount;
       if (Number(t.discountPct) > 0) {
@@ -1067,6 +1232,11 @@ class EodService {
       (s, v) => s + v.amount,
       0,
     );
+    const grossTotalCollection = cardCollectionTotal + directSaleTotal;
+    // NEW - the actual figure that answers "sale mein minus ho raha
+    // hai na" - gross collection minus whatever sale money was
+    // reversed the same day.
+    const netTotalCollection = grossTotalCollection - moneySaleReversedTotal;
 
     const quickPaymentMap = new Map<
       number,
@@ -1131,8 +1301,12 @@ class EodService {
       bySource,
       quickPayment,
       packageBreakdown,
-      totalCollection: cardCollectionTotal + directSaleTotal,
+      totalCollection: grossTotalCollection,
+      netTotalCollection, // NEW
       reversalTotal,
+      reversalCount, // NEW
+      moneySaleReversedTotal, // NEW
+      moneySaleReversedCount, // NEW
       refundTotal,
       reissueFeeTotal,
       discounts: {
