@@ -611,3 +611,54 @@ export async function decommissionGameCardHandler(
     success: true,
   });
 }
+
+export async function getCardsByPartyLabelHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const label = req.query.label as string | undefined;
+  if (!label) {
+    throw new BadRequestError("Query param 'label' is required");
+  }
+
+  const result = await cardService.getCardsByPartyLabel(creator, {
+    label,
+    locationId: req.query.locationId as string | undefined,
+    date: req.query.date as string | undefined,
+    includeAllDates: req.query.includeAllDates === "true",
+    includeVoided: req.query.includeVoided === "true",
+  });
+
+  res.status(StatusCodes.OK).json({
+    message: "Cards found for this label",
+    data: result,
+    success: true,
+  });
+}
+
+export async function voidPartyCardAssignmentHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const { assignmentId } = req.params;
+  const reason = req.body?.reason as string | undefined;
+  if (!reason) {
+    throw new BadRequestError("A reason is required to void an assignment");
+  }
+
+  const result = await cardService.voidPartyCardAssignment(
+    creator,
+    assignmentId,
+    reason,
+  );
+
+  res.status(StatusCodes.OK).json({
+    message: "Assignment voided",
+    data: result,
+    success: true,
+  });
+}

@@ -26,6 +26,8 @@ import {
   decommissionGameCardHandler,
   unblockCardHandler,
   blockCardHandler,
+  getCardsByPartyLabelHandler,
+  voidPartyCardAssignmentHandler,
 } from "../../controllers/card.controller";
 import { validateRequestBody } from "../../validators";
 import {
@@ -704,5 +706,15 @@ cardRouter.post(
   "/:id/decommission",
   authorize("tenant_super_admin", "location_admin"),
   decommissionGameCardHandler,
+);
+cardRouter.get(
+  "/party-cards-by-label",
+  authorize("tenant_super_admin", "location_admin"),
+  getCardsByPartyLabelHandler,
+);
+cardRouter.post(
+  "/party-assignments/:assignmentId/void",
+  authorize("tenant_super_admin", "location_admin"),
+  voidPartyCardAssignmentHandler,
 );
 export default cardRouter;

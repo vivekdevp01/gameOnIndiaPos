@@ -51,6 +51,7 @@ import sequelize from "../db/models/sequelize";
 import CardGameEntitlement from "../db/models/cardEntitlement";
 import Device from "../db/models/device";
 import logger from "../config/logger.config";
+import PartyCardAssignment from "../db/models/partyCardAssignment";
 
 const locationRepository = new LocationRepository();
 interface CreatorContext {
@@ -753,10 +754,14 @@ class CardService {
   //     pagination: { total, page, pageSize, totalPages },
   //   };
   // }
-    async getTransactionHistory(
+  async getTransactionHistory(
     tenantId: string,
     cardId: string,
-    filters: { kind?: "wallet" | "activity"; page?: number; pageSize?: number } = {},
+    filters: {
+      kind?: "wallet" | "activity";
+      page?: number;
+      pageSize?: number;
+    } = {},
   ) {
     const chain: { cardId: string; assignedAt: Date | null }[] = [];
     const seenCardIds = new Set<string>();
@@ -2258,6 +2263,20 @@ class CardService {
         entitlements,
         transaction,
       );
+      if (data.cardType === "party") {
+        await PartyCardAssignment.create(
+          {
+            tenantId: creator.tenantId,
+            cardId: cardRow.id,
+            rfidUid: cardRow.rfidUid,
+            partyLabel: data.partyLabel ?? null,
+            locationId: data.locationId,
+            assignedBy: creator.userId,
+            expiresAt,
+          },
+          { transaction },
+        );
+      }
 
       return cardRow;
     });
@@ -2376,6 +2395,18 @@ class CardService {
           partyLabel: data.partyLabel ?? card.partyLabel,
           status: "active", // safe now - blocked cards rejected above
         } as any,
+        { transaction },
+      );
+      await PartyCardAssignment.create(
+        {
+          tenantId: creator.tenantId,
+          cardId,
+          rfidUid: card.rfidUid,
+          partyLabel: data.partyLabel ?? card.partyLabel,
+          locationId: card.issuedLocationId,
+          assignedBy: creator.userId,
+          expiresAt,
+        },
         { transaction },
       );
     });
@@ -2605,6 +2636,112 @@ class CardService {
       customerPackageId,
       totalCards: cards.length,
       cards: cards.map((c) => this.toSummary(c)),
+    };
+  }
+  // NEW - "kitni cards is party ke liye bani" - queries the
+  // permanent assignment log, NOT the live cards table, so it stays
+  // accurate even after the physical card has since been reused for
+  // a different party or fully decommissioned. Voided rows (a
+  // mistake, corrected via voidPartyCardAssignment below) are
+  // excluded from the count by default, same as isReversed
+  // transactions are already excluded from revenue everywhere else.
+  async getCardsByPartyLabel(
+    creator: CreatorContext,
+    filters: {
+      label: string;
+      locationId?: string;
+      date?: string;
+      includeAllDates?: boolean;
+      includeVoided?: boolean;
+    },
+  ) {
+    const trimmedLabel = filters.label.trim();
+    if (!trimmedLabel) {
+      throw new BadRequestError("A label is required to look up cards");
+    }
+
+    const where: any = {
+      tenantId: creator.tenantId,
+      partyLabel: trimmedLabel,
+    };
+    if (!filters.includeVoided) {
+      where.isVoided = false;
+    }
+
+    if (creator.role !== "tenant_super_admin") {
+      where.locationId = { [Op.in]: creator.locationIds };
+    }
+    if (
+      filters.locationId &&
+      (creator.role === "tenant_super_admin" ||
+        creator.locationIds.includes(filters.locationId))
+    ) {
+      where.locationId = filters.locationId;
+    }
+
+    if (!filters.includeAllDates) {
+      const dateStr = filters.date ?? new Date().toISOString().slice(0, 10);
+      const start = new Date(`${dateStr}T00:00:00.000`);
+      const end = new Date(`${dateStr}T23:59:59.999`);
+      where.createdAt = { [Op.between]: [start, end] };
+    }
+
+    const assignments = await PartyCardAssignment.findAll({
+      where,
+      order: [["createdAt", "ASC"]],
+    });
+
+    return {
+      label: trimmedLabel,
+      totalCards: assignments.length,
+      cards: assignments.map((a) => ({
+        id: a.id,
+        cardId: a.cardId,
+        rfidUid: a.rfidUid,
+        partyLabel: a.partyLabel,
+        expiresAt: a.expiresAt,
+        assignedAt: a.createdAt,
+        isVoided: a.isVoided,
+        voidReason: a.voidReason,
+      })),
+    };
+  }
+
+  // NEW - marks one assignment as a mistake (an accidental
+  // double-tap, a wrong count) without deleting the row - exactly
+  // the isReversed pattern already used on wallet_transactions. The
+  // physical card itself is untouched here (still active, still
+  // usable) - this only corrects the PARTY BOOKING COUNT. If the
+  // card itself also needs freeing up, decommissionGameCard handles
+  // that separately.
+  async voidPartyCardAssignment(
+    creator: CreatorContext,
+    assignmentId: string,
+    reason: string,
+  ) {
+    const assignment = await PartyCardAssignment.findOne({
+      where: { id: assignmentId, tenantId: creator.tenantId },
+    });
+    if (!assignment) {
+      throw new NotFoundError("Assignment record not found");
+    }
+    await this.assertLocationAllowed(creator, assignment.locationId);
+
+    if (assignment.isVoided) {
+      throw new BadRequestError("This assignment is already voided");
+    }
+
+    await assignment.update({
+      isVoided: true,
+      voidedAt: new Date(),
+      voidedBy: creator.userId,
+      voidReason: reason,
+    } as any);
+
+    return {
+      id: assignment.id,
+      cardId: assignment.cardId,
+      voided: true,
     };
   }
   // NEW - the Game Cards management list. Every master/technician/
