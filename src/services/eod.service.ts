@@ -410,6 +410,7 @@ import Customer from "../db/models/customer";
 import Device from "../db/models/device";
 import Location from "../db/models/location";
 import User from "../db/models/user";
+import Package from "../db/models/package";
 import CardResetLog from "../db/models/cardResetingLog";
 import InventoryMovement from "../db/models/inventoryMovement";
 import InventoryItem from "../db/models/inventoryItem";
@@ -421,20 +422,14 @@ interface CreatorContext {
   locationIds: string[];
 }
 
-// Money-collecting types - what actually adds cash/UPI/card money to the
-// business, as opposed to `deduct` (a play, driven by the device, no
-// tender involved) or a pure balance adjustment.
 const COLLECTION_TYPES = ["recharge", "reissue_fee"];
-// Everything a WALLET/customer-card recharge is - the "Card Collection"
-// section of the reference report.
 const CARD_COLLECTION_TYPES = ["recharge"];
-// Counter/direct items not tied to a wallet top-up.
 const DIRECT_SALE_TYPES = ["reissue_fee"];
 
 class EodService {
   private resolveLocationScope(creator: CreatorContext, locationId?: string) {
     if (creator.role === "tenant_super_admin") {
-      return locationId ? [locationId] : null; // null = every branch
+      return locationId ? [locationId] : null;
     }
     if (locationId && !creator.locationIds.includes(locationId)) {
       throw new BadRequestError("You don't have access to that branch");
@@ -454,9 +449,6 @@ class EodService {
     return { start, end };
   }
 
-  // Same calendar-length window immediately BEFORE the requested one -
-  // "today vs yesterday", "this week vs last week", whatever span was
-  // asked for, shifted back by its own length. Used for the trend %.
   private previousEquivalentRange(start: Date, end: Date) {
     const spanMs = end.getTime() - start.getTime();
     const prevEnd = new Date(start.getTime() - 1);
@@ -535,16 +527,6 @@ class EodService {
     });
 
     // ---------- A. Financial ----------
-    // FIXED - byMode entries now track {amount, count} instead of a
-    // bare number - a cashier needs to see "21 card taps" to actually
-    // reconcile against their receipt count, not just a rupee total.
-    //
-    // NEW - bySource splits collection by who processed it: "online"
-    // (the customer app, no cashier involved - cashierId is null) vs
-    // "store" (a cashier at the till). Matches the exact online/store
-    // distinction customerAuth.service.ts's getMyTransactions already
-    // uses, so this is consistent with how the rest of the system
-    // already labels the same distinction.
     const cardCollectionByMode: Record<
       string,
       { amount: number; count: number }
@@ -614,13 +596,75 @@ class EodService {
       0,
     );
 
+    // NEW - "Quick Payment Report": grouped by the exact recharge
+    // amount charged (₹1000 × 21, ₹2000 × 12...), matching the
+    // reference report's own section by that name - lets a manager
+    // verify "21 people paid exactly ₹1000", not just one lump total.
+    const quickPaymentMap = new Map<
+      number,
+      { amount: number; count: number; total: number }
+    >();
+    for (const t of txs) {
+      if (t.type !== "recharge") continue;
+      const amt = Math.round(Number(t.amountMain));
+      if (amt <= 0) continue;
+      const existing = quickPaymentMap.get(amt) ?? {
+        amount: amt,
+        count: 0,
+        total: 0,
+      };
+      existing.count += 1;
+      existing.total += amt;
+      quickPaymentMap.set(amt, existing);
+    }
+    const quickPayment = [...quickPaymentMap.values()].sort(
+      (a, b) => b.amount - a.amount,
+    );
+
+    // NEW - "konsa package ke kitne card bane" - grouped by
+    // packageId with the package's real name looked up.
+    const packageIds = [
+      ...new Set(
+        txs.filter((t) => t.packageId).map((t) => t.packageId as string),
+      ),
+    ];
+    const packages = packageIds.length
+      ? await Package.findAll({
+          where: { id: packageIds, tenantId },
+          attributes: ["id", "name"],
+        })
+      : [];
+    const packageNameById = new Map(packages.map((p) => [p.id, p.name]));
+
+    const packageMap = new Map<
+      string,
+      { packageId: string; packageName: string; count: number; total: number }
+    >();
+    for (const t of txs) {
+      if (t.type !== "recharge" || !t.packageId) continue;
+      const existing = packageMap.get(t.packageId) ?? {
+        packageId: t.packageId,
+        packageName: packageNameById.get(t.packageId) ?? "Unknown package",
+        count: 0,
+        total: 0,
+      };
+      existing.count += 1;
+      existing.total += Number(t.finalAmount);
+      packageMap.set(t.packageId, existing);
+    }
+    const packageBreakdown = [...packageMap.values()].sort(
+      (a, b) => b.total - a.total,
+    );
+
     const financial = {
       cardCollection: {
         byMode: cardCollectionByMode,
         total: cardCollectionTotal,
       },
       directSale: { byMode: directSaleByMode, total: directSaleTotal },
-      bySource, // NEW
+      bySource,
+      quickPayment,
+      packageBreakdown,
       totalCollection: cardCollectionTotal + directSaleTotal,
       reversalTotal,
       refundTotal,
@@ -677,8 +721,6 @@ class EodService {
       ).map((c) => c.id),
     );
 
-    // Need each tx's owning customer - cheapest way without an extra
-    // query per row is via the card the tx is against.
     const cardIds = [...new Set(txs.map((t) => t.cardId).filter(Boolean))];
     const cardsForTxs = cardIds.length
       ? await Card.findAll({
@@ -735,16 +777,11 @@ class EodService {
       (a, b) => b.amount - a.amount,
     );
     const topGames = gameReport.slice(0, 5);
-    // A machine with real play activity but zero revenue - likely a
-    // pricing misconfiguration or a payment-recording gap worth a
-    // manager's attention (this exact pattern showed up in the
-    // reference PDF: PUNK BLUE and SOFT PLAY OUT, both ₹0 despite
-    // 50-80 plays each).
     const zeroRevenueMachines = gameReport.filter(
       (g) => g.playCount > 0 && g.amount === 0,
     );
 
-    // ---------- D. Game Card usage (master/technician/soft_play_exit/party) ----------
+    // ---------- D. Game Card usage ----------
     const gameCardByType: Record<string, number> = {
       master: 0,
       technician: 0,
@@ -804,7 +841,7 @@ class EodService {
       where: {
         tenantId,
         createdAt: { [Op.between]: [start, end] },
-        reason: { [Op.ne]: "card_issued" }, // card stock deductions aren't a "sale"
+        reason: { [Op.ne]: "card_issued" },
       },
       include: [{ model: InventoryItem, attributes: ["id", "name"] }],
     });
@@ -815,9 +852,6 @@ class EodService {
         count: ticketsRedeemedCount,
         total: ticketsRedeemedTotal,
       },
-      // Raw movement rows for the period - the precise "which prize,
-      // how many" breakdown needs the Prize/Redemption model, which
-      // I haven't seen yet - flagged in the reply, not guessed at here.
       movements: inventoryMovements.map((m: any) => ({
         itemName: m.InventoryItem?.name ?? "Unknown item",
         changeQty: m.changeQty,
