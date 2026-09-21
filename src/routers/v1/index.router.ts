@@ -39,6 +39,7 @@ import expenseReportRouter from "./expenseReport.router";
 import platformRouter from "./platform.router";
 import appStatusRouter from "./appStatus.router";
 import eodRouter from "./eod.router";
+import eodEmailSettingsRouter from "./eodEmailSettings.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
 const v1Router = express.Router();
@@ -83,6 +84,7 @@ v1Router.use("/reports", expenseReportRouter);
 v1Router.use("/platform", platformRouter);
 v1Router.use("/app-status", appStatusRouter);
 v1Router.use("/eod", eodRouter);
+v1Router.use("/eod-email-settings", eodEmailSettingsRouter);
 // v1Router.use("/customer-profile", customerProfileRouter);
 
 export default v1Router;

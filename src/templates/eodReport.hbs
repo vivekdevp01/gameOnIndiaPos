@@ -1,0 +1,267 @@
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; padding: 0;
+        background-color: #e9ebf0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .wrapper { width: 100%; padding: 40px 16px; }
+      .card {
+        max-width: 500px;
+        margin: 0 auto;
+        background: #ffffff;
+        border-radius: 22px;
+        overflow: hidden;
+        box-shadow: 0 8px 30px rgba(20,23,31,0.10), 0 2px 8px rgba(20,23,31,0.06);
+      }
+      .header {
+        background: linear-gradient(135deg,{{primaryColor}}0%,{{primaryColorDark}}100%);
+           padding: 34px 34px 38px;
+           color: #ffffff;
+         }
+         .header-top { display: flex; align-items: center; gap: 14px; }
+         .header-logo {
+           width: 48px; height: 48px;
+           border-radius: 13px;
+           background: #ffffff;
+           display: flex; align-items: center; justify-content: center;
+           font-weight: 800; font-size: 20px; color:{{primaryColor}};
+            flex-shrink: 0;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.15);
+          }
+          .header-logo img { width: 100%; height: 100%; object-fit: contain; border-radius: 13px; }
+          .header .brand { font-size: 11.5px; font-weight: 700; opacity: 0.75; letter-spacing: 1.2px; text-transform: uppercase; }
+          .header .title { font-size: 25px; font-weight: 800; margin-top: 4px; letter-spacing: -0.3px; }
+          .meta-row { margin-top: 18px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+          .meta-chip {
+            display: inline-flex; align-items: center; gap: 5px;
+            background: rgba(255,255,255,0.15);
+            border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 999px;
+            padding: 5px 12px 5px 10px;
+            font-size: 12px; font-weight: 600;
+          }
+          .body { padding: 32px 34px 8px; }
+
+          .hero {
+            background: linear-gradient(180deg, #fafbfc 0%, #f3f5f8 100%);
+            border: 1px solid #eef0f4;
+            border-radius: 16px;
+            padding: 26px 26px 24px;
+            margin-bottom: 22px;
+            text-align: center;
+          }
+          .hero .label { font-size: 11.5px; font-weight: 700; color: #98a0ae; text-transform: uppercase; letter-spacing: 1px; }
+          .hero .amount { font-size: 42px; font-weight: 800; color: #131620; margin-top: 8px; letter-spacing: -1px; }
+          .hero .amount .currency { font-size: 23px; font-weight: 700; color: #9aa2b1; vertical-align: 5px; margin-right: 2px; }
+
+          .section-label {
+            font-size: 10.5px; font-weight: 700; color: #98a0ae;
+            text-transform: uppercase; letter-spacing: 0.8px;
+            margin: 0 0 12px;
+          }
+          .mode-row { display: flex; align-items: center; gap: 12px; margin-bottom: 11px; }
+          .mode-row:last-child { margin-bottom: 0; }
+          .mode-dot { width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
+          .mode-dot.cash { background: #16a34a; }
+          .mode-dot.upi { background: #f59e0b; }
+          .mode-dot.card { background: #6366f1; }
+          .mode-dot.app { background: #a855f7; }
+          .mode-name { font-size: 13px; font-weight: 700; color: #374151; width: 46px; flex-shrink: 0; }
+          .mode-track { flex: 1; height: 8px; background: #f1f2f5; border-radius: 999px; overflow: hidden; }
+          .mode-fill { height: 100%; border-radius: 999px; }
+          .mode-fill.cash { background: #16a34a; }
+          .mode-fill.upi { background: #f59e0b; }
+          .mode-fill.card { background: #6366f1; }
+          .mode-fill.app { background: #a855f7; }
+          .mode-amount { font-size: 13.5px; font-weight: 800; color: #131620; width: 78px; text-align: right; flex-shrink: 0; }
+          .modes-box {
+            background: #ffffff;
+            border: 1px solid #eef0f4;
+            border-radius: 14px;
+            padding: 18px 18px 18px;
+            margin-bottom: 22px;
+          }
+
+          .reversal-note {
+            display: flex; align-items: center; gap: 12px;
+            background: #fff8ec;
+            border: 1px solid #fce8bf;
+            border-radius: 13px;
+            padding: 14px 16px;
+            font-size: 12.5px; color: #7a5900;
+            margin-bottom: 20px;
+            line-height: 1.4;
+          }
+          .reversal-note .icon-box {
+            width: 32px; height: 32px; border-radius: 9px;
+            background: #f5a623;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 15px; flex-shrink: 0; color: #fff;
+          }
+
+          .divider {
+            height: 1px;
+            background: linear-gradient(90deg, transparent, #eaecf0 20%, #eaecf0 80%, transparent);
+            margin: 4px 0 20px;
+          }
+          .attachment-note {
+            display: flex; align-items: center; gap: 13px;
+            background: linear-gradient(135deg, #f0fbfc 0%, #eaf6f8 100%);
+            border: 1px solid #d4eef1;
+            border-radius: 14px;
+            padding: 16px 18px;
+            font-size: 13px; color: #375a63; line-height: 1.45;
+          }
+          .attachment-note .icon-box {
+            width: 38px; height: 38px; border-radius: 11px;
+            background:{{primaryColor}};
+            display: flex; align-items: center; justify-content: center;
+            font-size: 18px; flex-shrink: 0;
+            box-shadow: 0 3px 8px{{primaryColor}}4d;
+          }
+          .attachment-note strong { color:{{primaryColor}}; font-weight: 700; }
+
+          .footer {
+            padding: 26px 34px 30px;
+            font-size: 11.5px; color: #aab1bd;
+            text-align: center;
+            background: #fbfbfc;
+            border-top: 1px solid #f0f1f4;
+          }
+          .footer-brand { font-weight: 800; color: #5c6370; font-size: 13px; letter-spacing: 0.2px; }
+          .footer a { color: #98a0ae; text-decoration: none; }
+    </style>
+  </head>
+  <body>
+    <div class="wrapper">
+      <div class="card">
+        <div class="header">
+          <div class="header-top">
+            <div class="header-logo">
+              {{#if tenantLogoUrl}}
+                <img src="{{tenantLogoUrl}}" alt="{{tenantName}}" />
+              {{else}}
+                {{tenantInitial}}
+              {{/if}}
+            </div>
+            <div>
+              <div class="brand">{{tenantName}}</div>
+              <div class="title">Daily Sale Report</div>
+            </div>
+          </div>
+          <div class="meta-row">
+            <span class="meta-chip">📍 {{branchLabel}}</span>
+            <span class="meta-chip">📅 {{dateLabel}}</span>
+            {{#if managerName}}
+              <span class="meta-chip">👤 {{managerName}}</span>
+            {{/if}}
+          </div>
+        </div>
+
+        <div class="body">
+          <div class="hero">
+            <div class="label">Total Sale</div>
+            <div class="amount"><span
+                class="currency"
+              >₹</span>{{totalSaleAmount}}</div>
+          </div>
+
+          {{#if hasModeBreakdown}}
+            <div class="section-label">Collection by Mode</div>
+            <div class="modes-box">
+              {{#if cashAmount}}
+                <div class="mode-row">
+                  <span class="mode-dot cash"></span>
+                  <span class="mode-name">Cash</span>
+                  <div class="mode-track"><div
+                      class="mode-fill cash"
+                      style="width: {{cashPct}}%;"
+                    ></div></div>
+                  <span class="mode-amount">₹{{cashAmount}}</span>
+                </div>
+              {{/if}}
+              {{#if upiAmount}}
+                <div class="mode-row">
+                  <span class="mode-dot upi"></span>
+                  <span class="mode-name">UPI</span>
+                  <div class="mode-track"><div
+                      class="mode-fill upi"
+                      style="width: {{upiPct}}%;"
+                    ></div></div>
+                  <span class="mode-amount">₹{{upiAmount}}</span>
+                </div>
+              {{/if}}
+              {{#if cardAmount}}
+                <div class="mode-row">
+                  <span class="mode-dot card"></span>
+                  <span class="mode-name">Card</span>
+                  <div class="mode-track"><div
+                      class="mode-fill card"
+                      style="width: {{cardPct}}%;"
+                    ></div></div>
+                  <span class="mode-amount">₹{{cardAmount}}</span>
+                </div>
+              {{/if}}
+              {{#if appAmount}}
+                <div class="mode-row">
+                  <span class="mode-dot app"></span>
+                  <span class="mode-name">App</span>
+                  <div class="mode-track"><div
+                      class="mode-fill app"
+                      style="width: {{appPct}}%;"
+                    ></div></div>
+                  <span class="mode-amount">₹{{appAmount}}</span>
+                </div>
+              {{/if}}
+            </div>
+          {{/if}}
+
+          {{#if hasReversal}}
+            <div class="reversal-note">
+              <div class="icon-box">⚠</div>
+              <span>₹{{reversalAmount}}
+                reversed today ({{reversalCount}}
+                transaction{{#if reversalPlural}}s{{/if}}) — already subtracted
+                from the total above.</span>
+            </div>
+          {{/if}}
+
+          <div class="divider"></div>
+
+          <div class="attachment-note">
+            <div class="icon-box">📎</div>
+            <span>The
+              <strong>full report</strong>
+              — every section, machine-wise breakdown and charts — is attached
+              as a PDF.</span>
+          </div>
+        </div>
+
+        <div class="footer">
+          <div style="margin-bottom: 14px; color: #c2c8d1;">— Generated
+            automatically at
+            {{sendTimeLabel}}
+            —</div>
+          <div class="footer-brand">{{tenantName}}</div>
+          {{#if branchAddress}}
+            <div style="margin-top: 5px; line-height: 1.7;">
+              {{branchAddress}}<br />
+              {{#if branchPhone}}{{branchPhone}}{{/if}}{{#if supportEmail}}
+                &nbsp;·&nbsp;
+                {{supportEmail}}{{/if}}
+              {{#if website}}<br /><a
+                  href="{{website}}"
+                >{{websiteLabel}}</a>{{/if}}
+            </div>
+          {{/if}}
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

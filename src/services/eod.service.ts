@@ -9,6 +9,7 @@
 // import CardResetLog from "../db/models/cardResetingLog";
 // import InventoryMovement from "../db/models/inventoryMovement";
 // import InventoryItem from "../db/models/inventoryItem";
+// import PartyCardAssignment from "../db/models/partyCardAssignment";
 // import { BadRequestError } from "../utils/errors/app.error";
 
 // interface CreatorContext {
@@ -122,150 +123,6 @@
 //     });
 
 //     // ---------- A. Financial ----------
-//     // const cardCollectionByMode: Record<
-//     //   string,
-//     //   { amount: number; count: number }
-//     // > = {};
-//     // const directSaleByMode: Record<string, { amount: number; count: number }> =
-//     //   {};
-//     // const bySource = {
-//     //   online: { amount: 0, count: 0 },
-//     //   store: { amount: 0, count: 0 },
-//     // };
-//     // let reversalTotal = 0;
-//     // let refundTotal = 0;
-//     // let reissueFeeTotal = 0;
-//     // let discountTotal = 0;
-//     // let discountCount = 0;
-//     // let packageSalesTotal = 0;
-//     // let packageSalesCount = 0;
-//     // let splitTenderTotal = 0;
-//     // let splitTenderCount = 0;
-
-//     // const addToModeTable = (
-//     //   table: Record<string, { amount: number; count: number }>,
-//     //   mode: string,
-//     //   amount: number,
-//     // ) => {
-//     //   if (!table[mode]) table[mode] = { amount: 0, count: 0 };
-//     //   table[mode].amount += amount;
-//     //   table[mode].count += 1;
-//     // };
-
-//     // for (const t of txs) {
-//     //   const amount = Number(t.finalAmount);
-//     //   const mode = t.paymentMode || "OTHER";
-
-//     //   if (CARD_COLLECTION_TYPES.includes(t.type)) {
-//     //     addToModeTable(cardCollectionByMode, mode, amount);
-//     //     const source = t.cashierId === null ? "online" : "store";
-//     //     bySource[source].amount += amount;
-//     //     bySource[source].count += 1;
-//     //   }
-//     //   if (DIRECT_SALE_TYPES.includes(t.type)) {
-//     //     addToModeTable(directSaleByMode, mode, amount);
-//     //   }
-//     //   if (t.type === "reversal") reversalTotal += amount;
-//     //   if (t.type === "refund") refundTotal += amount;
-//     //   if (t.type === "reissue_fee") reissueFeeTotal += amount;
-//     //   if (Number(t.discountPct) > 0) {
-//     //     discountTotal += amount * (Number(t.discountPct) / 100);
-//     //     discountCount += 1;
-//     //   }
-//     //   if (t.packageId && t.type === "recharge") {
-//     //     packageSalesTotal += amount;
-//     //     packageSalesCount += 1;
-//     //   }
-//     //   if (mode === "MIXED") {
-//     //     splitTenderTotal += amount;
-//     //     splitTenderCount += 1;
-//     //   }
-//     // }
-
-//     // const cardCollectionTotal = Object.values(cardCollectionByMode).reduce(
-//     //   (s, v) => s + v.amount,
-//     //   0,
-//     // );
-//     // const directSaleTotal = Object.values(directSaleByMode).reduce(
-//     //   (s, v) => s + v.amount,
-//     //   0,
-//     // );
-
-//     // const quickPaymentMap = new Map<
-//     //   number,
-//     //   { amount: number; count: number; total: number }
-//     // >();
-//     // for (const t of txs) {
-//     //   if (t.type !== "recharge") continue;
-//     //   const amt = Math.round(Number(t.amountMain));
-//     //   if (amt <= 0) continue;
-//     //   const existing = quickPaymentMap.get(amt) ?? {
-//     //     amount: amt,
-//     //     count: 0,
-//     //     total: 0,
-//     //   };
-//     //   existing.count += 1;
-//     //   existing.total += amt;
-//     //   quickPaymentMap.set(amt, existing);
-//     // }
-//     // const quickPayment = [...quickPaymentMap.values()].sort(
-//     //   (a, b) => b.amount - a.amount,
-//     // );
-
-//     // const packageIds = [
-//     //   ...new Set(
-//     //     txs.filter((t) => t.packageId).map((t) => t.packageId as string),
-//     //   ),
-//     // ];
-//     // const packages = packageIds.length
-//     //   ? await Package.findAll({
-//     //       where: { id: packageIds, tenantId },
-//     //       attributes: ["id", "name"],
-//     //     })
-//     //   : [];
-//     // const packageNameById = new Map(packages.map((p) => [p.id, p.name]));
-
-//     // const packageMap = new Map<
-//     //   string,
-//     //   { packageId: string; packageName: string; count: number; total: number }
-//     // >();
-//     // for (const t of txs) {
-//     //   if (t.type !== "recharge" || !t.packageId) continue;
-//     //   const existing = packageMap.get(t.packageId) ?? {
-//     //     packageId: t.packageId,
-//     //     packageName: packageNameById.get(t.packageId) ?? "Unknown package",
-//     //     count: 0,
-//     //     total: 0,
-//     //   };
-//     //   existing.count += 1;
-//     //   existing.total += Number(t.finalAmount);
-//     //   packageMap.set(t.packageId, existing);
-//     // }
-//     // const packageBreakdown = [...packageMap.values()].sort(
-//     //   (a, b) => b.total - a.total,
-//     // );
-
-//     // const financial = {
-//     //   cardCollection: {
-//     //     byMode: cardCollectionByMode,
-//     //     total: cardCollectionTotal,
-//     //   },
-//     //   directSale: { byMode: directSaleByMode, total: directSaleTotal },
-//     //   bySource,
-//     //   quickPayment,
-//     //   packageBreakdown,
-//     //   totalCollection: cardCollectionTotal + directSaleTotal,
-//     //   reversalTotal,
-//     //   refundTotal,
-//     //   reissueFeeTotal,
-//     //   discounts: {
-//     //     total: Number(discountTotal.toFixed(2)),
-//     //     count: discountCount,
-//     //   },
-//     //   packageSales: { total: packageSalesTotal, count: packageSalesCount },
-//     //   splitTender: { total: splitTenderTotal, count: splitTenderCount },
-//     // };
-//     // ---------- A. Financial ----------
 //     const cardCollectionByMode: Record<
 //       string,
 //       { amount: number; count: number }
@@ -277,17 +134,7 @@
 //       store: { amount: 0, count: 0 },
 //     };
 //     let reversalTotal = 0;
-//     let reversalCount = 0; // NEW
-//     // NEW - specifically the reversals that undid a MONEY-collecting
-//     // transaction (a recharge/refund/adjustment), not a game-play
-//     // reversal. reverseLastTransaction's own sign logic already
-//     // encodes this: reversing a CREDIT_TYPE (recharge/refund/
-//     // adjustment/ticket_credit) flips the delta negative - so a
-//     // negative amountMain+amountBonus on a reversal row means real
-//     // sale money left the till today. This is exactly what needs to
-//     // be subtracted from Total Collection to get a genuinely
-//     // reconcilable "what we actually kept" figure - "sale mein minus"
-//     // wasn't happening before this.
+//     let reversalCount = 0;
 //     let moneySaleReversedTotal = 0;
 //     let moneySaleReversedCount = 0;
 //     let refundTotal = 0;
@@ -322,37 +169,9 @@
 //       if (DIRECT_SALE_TYPES.includes(t.type)) {
 //         addToModeTable(directSaleByMode, mode, amount);
 //       }
-//       //   if (t.type === "reversal") {
-//       //     reversalTotal += amount;
-//       //     reversalCount += 1;
-//       //     const delta = Number(t.amountMain) + Number(t.amountBonus);
-//       //     if (delta < 0) {
-//       //       moneySaleReversedTotal += Math.abs(delta);
-//       //       moneySaleReversedCount += 1;
-//       //     }
-//       //   }
 //       if (t.type === "reversal") {
 //         reversalTotal += amount;
 //         reversalCount += 1;
-//         // FIXED - the actual bug. amountMain+amountBonus is the
-//         // WALLET balance delta (includes bonus, since bonus really
-//         // does leave the customer's wallet on a reversal). But
-//         // "sale" was never bonus - bonus was always free money on
-//         // top. A reversal's own finalAmount already mirrors the
-//         // ORIGINAL transaction's finalAmount exactly (see
-//         // reverseLastTransaction: finalAmount =
-//         // Math.abs(original.finalAmount)), and a recharge's
-//         // finalAmount was always main-only (post-discount) to begin
-//         // with - so `amount` (= t.finalAmount) here is already
-//         // EXACTLY the sale figure being undone. No bonus math needed
-//         // at all; using amountMain+amountBonus was double-counting
-//         // bonus into "sale reversed" that was never sale.
-//         //
-//         // Sign check still uses amountMain+amountBonus purely to
-//         // detect WHICH KIND of transaction this reversal undid (a
-//         // credit like recharge/refund vs a debit like a play) -
-//         // that classification logic is correct as-is; only the
-//         // AMOUNT subtracted was wrong.
 //         const delta = Number(t.amountMain) + Number(t.amountBonus);
 //         if (delta < 0) {
 //           moneySaleReversedTotal += amount;
@@ -384,9 +203,6 @@
 //       0,
 //     );
 //     const grossTotalCollection = cardCollectionTotal + directSaleTotal;
-//     // NEW - the actual figure that answers "sale mein minus ho raha
-//     // hai na" - gross collection minus whatever sale money was
-//     // reversed the same day.
 //     const netTotalCollection = grossTotalCollection - moneySaleReversedTotal;
 
 //     const quickPaymentMap = new Map<
@@ -453,11 +269,11 @@
 //       quickPayment,
 //       packageBreakdown,
 //       totalCollection: grossTotalCollection,
-//       netTotalCollection, // NEW
+//       netTotalCollection,
 //       reversalTotal,
-//       reversalCount, // NEW
-//       moneySaleReversedTotal, // NEW
-//       moneySaleReversedCount, // NEW
+//       reversalCount,
+//       moneySaleReversedTotal,
+//       moneySaleReversedCount,
 //       refundTotal,
 //       reissueFeeTotal,
 //       discounts: {
@@ -532,13 +348,6 @@
 //       if (custId && vipCustomerIds.has(custId)) vipRevenue += amount;
 //     }
 
-//     // NEW - card stock. Physical card stock is inherently a
-//     // per-branch concept (each branch keeps its own box of blank
-//     // cards) - doesn't make sense summed across branches, so this
-//     // only populates when scoped to exactly ONE branch. When "All
-//     // branches" is selected (locationScope null or multiple), this
-//     // stays null and the frontend shows a neutral "pick one branch"
-//     // message rather than a misleading combined number.
 //     let cardStock: {
 //       itemName: string;
 //       remaining: number;
@@ -570,8 +379,36 @@
 //       newCustomerRevenue,
 //       returningCustomerRevenue,
 //       vipRevenue,
-//       cardStock, // NEW
+//       cardStock,
 //     };
+
+//     // ---------- NEW - Party bookings ----------
+//     // Uses the permanent assignment log, filtered to this range and
+//     // excluding voided (mistake) entries - grouped by label so
+//     // "Sharma Birthday: 10 cards" shows up exactly like a genuine EOD
+//     // line item, unaffected by tomorrow's reuse/decommission of the
+//     // same physical cards, and unaffected by a corrected double-tap.
+//     const partyLocWhere = locationScope
+//       ? { locationId: { [Op.in]: locationScope } }
+//       : {};
+//     const partyAssignments = await PartyCardAssignment.findAll({
+//       where: {
+//         tenantId,
+//         createdAt: { [Op.between]: [start, end] },
+//         isVoided: false,
+//         ...partyLocWhere,
+//       },
+//     });
+//     const partyBookingMap = new Map<string, { label: string; count: number }>();
+//     for (const a of partyAssignments) {
+//       const key = a.partyLabel || "(no label)";
+//       const existing = partyBookingMap.get(key) ?? { label: key, count: 0 };
+//       existing.count += 1;
+//       partyBookingMap.set(key, existing);
+//     }
+//     const partyBookings = [...partyBookingMap.values()].sort(
+//       (a, b) => b.count - a.count,
+//     );
 
 //     // ---------- C. Game report (deduct = a play) ----------
 //     const gameMap = new Map<
@@ -596,8 +433,6 @@
 //       existing.amount += Number(t.finalAmount);
 //       gameMap.set(key, existing);
 //     }
-//     // NEW - avgPerPlay, derived straight from the two numbers already
-//     // being tracked per machine - no extra query needed.
 //     const gameReport = [...gameMap.values()]
 //       .map((g) => ({
 //         ...g,
@@ -692,6 +527,7 @@
 //       range: { start, end },
 //       financial,
 //       cardIssuance,
+//       partyBookings, // NEW
 //       gameReport,
 //       topGames,
 //       zeroRevenueMachines,
@@ -839,6 +675,17 @@ class EodService {
       online: { amount: 0, count: 0 },
       store: { amount: 0, count: 0 },
     };
+    // NEW - the mutually-exclusive App/Cash/UPI/Card split, purely
+    // for the EOD email's per-mode breakdown (cardCollectionByMode
+    // above stays as-is for the existing PDF/dashboard, which don't
+    // need this distinction). "app" always means an ONLINE (customer
+    // app) recharge regardless of its own paymentMode - since an app
+    // recharge is almost always UPI/gateway under the hood, folding
+    // it into the UPI bucket too would double-count that money. Only
+    // IN-STORE transactions get split by mode; every app recharge
+    // goes into its own bucket instead. app + cash + upi + card +
+    // other always sums exactly to cardCollectionTotal.
+    const saleModes: Record<string, { amount: number; count: number }> = {};
     let reversalTotal = 0;
     let reversalCount = 0;
     let moneySaleReversedTotal = 0;
@@ -871,6 +718,15 @@ class EodService {
         const source = t.cashierId === null ? "online" : "store";
         bySource[source].amount += amount;
         bySource[source].count += 1;
+
+        // NEW - see saleModes comment above.
+        if (source === "online") {
+          addToModeTable(saleModes, "app", amount);
+        } else if (mode === "CASH" || mode === "UPI" || mode === "CARD") {
+          addToModeTable(saleModes, mode.toLowerCase(), amount);
+        } else {
+          addToModeTable(saleModes, "other", amount);
+        }
       }
       if (DIRECT_SALE_TYPES.includes(t.type)) {
         addToModeTable(directSaleByMode, mode, amount);
@@ -972,6 +828,7 @@ class EodService {
       },
       directSale: { byMode: directSaleByMode, total: directSaleTotal },
       bySource,
+      saleModes, // NEW - {cash, upi, card, app, other?} each {amount, count}, mutually exclusive
       quickPayment,
       packageBreakdown,
       totalCollection: grossTotalCollection,
@@ -1233,7 +1090,7 @@ class EodService {
       range: { start, end },
       financial,
       cardIssuance,
-      partyBookings, // NEW
+      partyBookings,
       gameReport,
       topGames,
       zeroRevenueMachines,

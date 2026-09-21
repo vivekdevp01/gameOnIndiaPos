@@ -1,0 +1,708 @@
+// utils/eodPdfServer.ts
+//
+// REQUIRES: npm install jspdf jspdf-autotable
+//
+// Server-side port of the frontend's eodPdf.js - same visual design
+// (pt units, "Rs." amounts, stat cards, bar charts), adapted to
+// return a Node Buffer instead of triggering a browser download.
+// jsPDF's core drawing API has no DOM dependency, so this runs fine
+// in a plain Node process (called from the nightly/per-minute cron,
+// not a request handler).
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
+
+function plainAmount(v: number): string {
+  return Number(v ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+}
+function rsAmount(v: number): string {
+  return `Rs. ${plainAmount(v)}`;
+}
+
+const BRAND_DEFAULT: [number, number, number] = [16, 129, 186];
+const INK: [number, number, number] = [20, 23, 31];
+const MUTED: [number, number, number] = [78, 84, 98];
+const LINE: [number, number, number] = [214, 214, 226];
+const HAIRLINE: [number, number, number] = [220, 221, 228];
+const SUCCESS: [number, number, number] = [15, 138, 66];
+const DANGER: [number, number, number] = [200, 30, 30];
+const WARNING: [number, number, number] = [180, 95, 6];
+const PAGE_BOTTOM_SAFE = 60;
+
+function hexToRgb(hex?: string | null): [number, number, number] | null {
+  if (!hex) return null;
+  const m = hex.replace("#", "");
+  const bigint = parseInt(m, 16);
+  if (isNaN(bigint)) return null;
+  return [(bigint >> 16) & 255, (bigint >> 8) & 255, bigint & 255];
+}
+function lightTint(
+  rgb: [number, number, number],
+  t = 0.08,
+): [number, number, number] {
+  return rgb.map((c) => Math.round(255 - t * (255 - c))) as [
+    number,
+    number,
+    number,
+  ];
+}
+
+async function fetchImageAsDataUrl(
+  url?: string | null,
+): Promise<string | null> {
+  if (!url) return null;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const arrayBuffer = await res.arrayBuffer();
+    const base64 = Buffer.from(arrayBuffer).toString("base64");
+    const contentType = res.headers.get("content-type") || "image/png";
+    return `data:${contentType};base64,${base64}`;
+  } catch {
+    return null;
+  }
+}
+
+function truncate(doc: jsPDF, text: string, maxWidth: number): string {
+  let s = String(text);
+  if (doc.getTextWidth(s) <= maxWidth) return s;
+  while (s.length > 1 && doc.getTextWidth(s + "…") > maxWidth) {
+    s = s.slice(0, -1);
+  }
+  return s + "…";
+}
+
+const TABLE_HEAD = (dark: [number, number, number]) => ({
+  fillColor: dark,
+  textColor: 255,
+  fontSize: 8.6,
+  fontStyle: "bold" as const,
+  valign: "middle" as const,
+});
+
+export interface EODPdfInput {
+  tenantName: string;
+  tenantLogoUrl?: string | null;
+  tenantColor?: string | null;
+  dateRangeLabel: string;
+  branchLabel: string;
+  data: any; // the exact shape eod.service.ts's getEODSummary returns
+}
+
+export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
+  const {
+    tenantName,
+    tenantLogoUrl,
+    tenantColor,
+    dateRangeLabel,
+    branchLabel,
+    data,
+  } = input;
+
+  const doc = new jsPDF({ unit: "pt", format: "a4" });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 40;
+  const contentRight = pageWidth - margin;
+  const contentWidth = pageWidth - margin * 2;
+  const inset = 14;
+
+  const brand = hexToRgb(tenantColor) || BRAND_DEFAULT;
+  const CARD_BG = lightTint(brand, 0.07);
+
+  const logoData = await fetchImageAsDataUrl(tenantLogoUrl);
+
+  const decoratePage = () => {
+    doc.setFillColor(...brand);
+    doc.rect(0, 0, pageWidth, 4, "F");
+  };
+
+  let y = 0;
+  const newPage = () => {
+    doc.addPage();
+    decoratePage();
+    y = margin + 8;
+  };
+  const ensureSpace = (needed: number) => {
+    if (y + needed > pageHeight - PAGE_BOTTOM_SAFE) newPage();
+  };
+
+  const sectionHeading = (text: string, ly: number) => {
+    doc.setFillColor(...brand);
+    doc.rect(margin, ly - 12, 3.5, 15, "F");
+    doc.setFontSize(13);
+    doc.setFont(undefined as any, "bold");
+    doc.setTextColor(...INK);
+    doc.text(text, margin + 11, ly);
+    doc.setFont(undefined as any, "normal");
+    return ly + 23;
+  };
+
+  const CARD_H = 64;
+  const drawStatCard = (
+    x: number,
+    cardY: number,
+    w: number,
+    item: {
+      label: string;
+      value: string | number;
+      sub?: string;
+      color?: [number, number, number];
+    },
+  ) => {
+    const { label, value, sub, color } = item;
+    doc.setFillColor(...CARD_BG);
+    doc.roundedRect(x, cardY, w, CARD_H, 6, 6, "F");
+    doc.setFillColor(...(color || brand));
+    doc.rect(x, cardY, 3.5, CARD_H, "F");
+
+    const textX = x + inset;
+    const textW = w - inset - 10;
+
+    doc.setFontSize(7.6);
+    doc.setFont(undefined as any, "bold");
+    doc.setTextColor(...MUTED);
+    doc.text(truncate(doc, label.toUpperCase(), textW), textX, cardY + 18);
+
+    doc.setFontSize(15.5);
+    doc.setFont(undefined as any, "bold");
+    doc.setTextColor(...(color || INK));
+    doc.text(truncate(doc, String(value), textW), textX, cardY + 39);
+
+    if (sub) {
+      doc.setFontSize(7.6);
+      doc.setFont(undefined as any, "bold");
+      doc.setTextColor(...MUTED);
+      doc.text(truncate(doc, sub, textW), textX, cardY + 54);
+    }
+  };
+
+  const MAX_PER_ROW = 3;
+  const drawStatRow = (startY: number, items: any[]) => {
+    const gap = 8;
+    let localY = startY;
+    for (let i = 0; i < items.length; i += MAX_PER_ROW) {
+      const rowItems = items.slice(i, i + MAX_PER_ROW);
+      const w = (contentWidth - gap * (rowItems.length - 1)) / rowItems.length;
+      rowItems.forEach((it, idx) =>
+        drawStatCard(margin + idx * (w + gap), localY, w, it),
+      );
+      localY += CARD_H + 10;
+    }
+    return localY + 10;
+  };
+
+  const drawBarChart = (params: {
+    x: number;
+    y: number;
+    width: number;
+    rows: any[];
+    valueKey: string;
+    labelKey: string;
+    color: [number, number, number];
+  }) => {
+    const { x, y: startY, width, rows, valueKey, labelKey, color } = params;
+    const barHeight = 9;
+    const gap = 7;
+    const labelWidth = 100;
+    const chartWidth = width - labelWidth - 70;
+    const max = Math.max(...rows.map((r) => r[valueKey]), 1);
+
+    rows.forEach((row, i) => {
+      const rowY = startY + i * (barHeight + gap);
+      doc.setFontSize(8.3);
+      doc.setFont(undefined as any, "normal");
+      doc.setTextColor(...INK);
+      doc.text(
+        truncate(doc, row[labelKey], labelWidth - 6),
+        x,
+        rowY + barHeight - 1.5,
+      );
+
+      doc.setFillColor(...HAIRLINE);
+      doc.roundedRect(x + labelWidth, rowY, chartWidth, barHeight, 2, 2, "F");
+      const barW = Math.max(2, (row[valueKey] / max) * chartWidth);
+      doc.setFillColor(...color);
+      doc.roundedRect(x + labelWidth, rowY, barW, barHeight, 2, 2, "F");
+
+      doc.setFontSize(8.3);
+      doc.setFont(undefined as any, "bold");
+      doc.setTextColor(...MUTED);
+      doc.text(
+        rsAmount(row[valueKey]),
+        x + labelWidth + chartWidth + 6,
+        rowY + barHeight - 1.5,
+      );
+      doc.setFont(undefined as any, "normal");
+    });
+
+    return startY + rows.length * (barHeight + gap);
+  };
+
+  /* ── Header ─────────────────────────────────────────────── */
+  decoratePage();
+  y = 48;
+
+  if (logoData) {
+    try {
+      doc.addImage(logoData, "PNG", margin, 20, 40, 40);
+    } catch {
+      // a broken logo must never block the report
+    }
+  }
+  const titleX = logoData ? margin + 52 : margin;
+
+  doc.setFontSize(19);
+  doc.setFont(undefined as any, "bold");
+  doc.setTextColor(...INK);
+  doc.text(truncate(doc, tenantName || "GameOn India", 280), titleX, y - 8);
+  doc.setFontSize(10.5);
+  doc.setFont(undefined as any, "bold");
+  doc.setTextColor(...brand);
+  doc.text("Daily Sale / End of Day Report", titleX, y + 8);
+
+  const branchText = branchLabel || "All Branches";
+  doc.setFontSize(9);
+  doc.setFont(undefined as any, "bold");
+  const pillW = doc.getTextWidth(branchText) + 20;
+  doc.setFillColor(...brand);
+  doc.roundedRect(contentRight - pillW, 28, pillW, 18, 9, 9, "F");
+  doc.setTextColor(255, 255, 255);
+  doc.text(branchText, contentRight - pillW / 2, 40, { align: "center" });
+
+  doc.setFontSize(8.8);
+  doc.setFont(undefined as any, "bold");
+  doc.setTextColor(...MUTED);
+  doc.text(dateRangeLabel, contentRight, 58, { align: "right" });
+
+  y = 78;
+  doc.setDrawColor(...HAIRLINE);
+  doc.setLineWidth(0.6);
+  doc.line(margin, y, contentRight, y);
+  y += 24;
+
+  /* ── Hero: Gross + Net Collection ────────────────────────── */
+  const heroH = 64;
+  const heroColW = (contentWidth - 12) / 2;
+  doc.setFillColor(...CARD_BG);
+  doc.roundedRect(margin, y, heroColW, heroH, 6, 6, "F");
+  doc.setFontSize(8.6);
+  doc.setFont(undefined as any, "bold");
+  doc.setTextColor(...MUTED);
+  doc.text("GROSS COLLECTION", margin + inset, y + 20);
+  doc.setFontSize(21);
+  doc.setFont(undefined as any, "bold");
+  doc.setTextColor(...brand);
+  doc.text(rsAmount(data.financial.totalCollection), margin + inset, y + 43);
+
+  const netX = margin + heroColW + 12;
+  const hasReversal = data.financial.moneySaleReversedTotal > 0;
+  doc.setFillColor(
+    ...(hasReversal ? lightTint(WARNING, 0.12) : lightTint(SUCCESS, 0.1)),
+  );
+  doc.roundedRect(netX, y, heroColW, heroH, 6, 6, "F");
+  doc.setFontSize(8.6);
+  doc.setFont(undefined as any, "bold");
+  doc.setTextColor(...MUTED);
+  doc.text("NET COLLECTION", netX + inset, y + 20);
+  doc.setFontSize(21);
+  doc.setFont(undefined as any, "bold");
+  doc.setTextColor(...(hasReversal ? WARNING : SUCCESS));
+  doc.text(rsAmount(data.financial.netTotalCollection), netX + inset, y + 43);
+  doc.setFontSize(7.8);
+  doc.setFont(undefined as any, "bold");
+  doc.setTextColor(...(hasReversal ? WARNING : MUTED));
+  doc.text(
+    hasReversal
+      ? truncate(
+          doc,
+          `- ${rsAmount(data.financial.moneySaleReversedTotal)} reversed (${data.financial.moneySaleReversedCount})`,
+          heroColW - inset * 2,
+        )
+      : "No sale reversals today",
+    netX + inset,
+    y + 56,
+  );
+  doc.setFont(undefined as any, "normal");
+  y += heroH + 14;
+
+  if (data.comparison?.changePct != null) {
+    const up = data.comparison.changePct >= 0;
+    const trendColor = up ? SUCCESS : DANGER;
+    doc.setFontSize(9.5);
+    doc.setFont(undefined as any, "bold");
+    doc.setTextColor(...trendColor);
+    doc.text(
+      `${up ? "UP" : "DOWN"} ${Math.abs(data.comparison.changePct)}% vs previous period`,
+      margin,
+      y,
+    );
+    doc.setFont(undefined as any, "normal");
+    y += 22;
+  } else {
+    y += 6;
+  }
+
+  /* ── Collection by Source ────────────────────────────────── */
+  y = sectionHeading("Collection by Source", y);
+  const src = data.financial.bySource;
+  y = drawStatRow(y, [
+    {
+      label: "In-Store (Cashier)",
+      value: rsAmount(src.store.amount),
+      sub: `${src.store.count} transactions`,
+      color: INK,
+    },
+    {
+      label: "App",
+      value: rsAmount(src.online.amount),
+      sub: `${src.online.count} transactions`,
+      color: brand,
+    },
+  ]);
+
+  /* ── Collection by Payment Mode ─────────────────────────── */
+  ensureSpace(140);
+  y = sectionHeading("Collection by Payment Mode", y);
+  const modeBody = (obj: Record<string, { amount: number; count: number }>) =>
+    Object.entries(obj).map(([mode, v]) => [
+      mode,
+      String(v.count),
+      rsAmount(v.amount),
+    ]);
+  const cardModeRows = modeBody(data.financial.cardCollection.byMode);
+  const directModeRows = modeBody(data.financial.directSale.byMode);
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: margin, right: pageWidth / 2 + 6 },
+    tableWidth: pageWidth / 2 - margin - 6,
+    head: [["Card Collection", "Count", "Amount"]],
+    body: cardModeRows.length
+      ? [
+          ...cardModeRows,
+          ["Total", "", rsAmount(data.financial.cardCollection.total)],
+        ]
+      : [["No card collection today", "", "Rs. 0"]],
+    theme: "plain",
+    styles: {
+      cellPadding: { top: 6, bottom: 6, left: 8, right: 8 },
+      fontSize: 8.6,
+      textColor: INK,
+      fontStyle: "bold",
+    },
+    headStyles: TABLE_HEAD(brand),
+    columnStyles: { 1: { halign: "center" }, 2: { halign: "right" } },
+    willDrawPage: decoratePage,
+  });
+  autoTable(doc, {
+    startY: y,
+    margin: { left: pageWidth / 2 + 6, right: margin },
+    tableWidth: pageWidth / 2 - margin - 6,
+    head: [["Direct Sale", "Count", "Amount"]],
+    body: directModeRows.length
+      ? [
+          ...directModeRows,
+          ["Total", "", rsAmount(data.financial.directSale.total)],
+        ]
+      : [["No direct sale today", "", "Rs. 0"]],
+    theme: "plain",
+    styles: {
+      cellPadding: { top: 6, bottom: 6, left: 8, right: 8 },
+      fontSize: 8.6,
+      textColor: INK,
+      fontStyle: "bold",
+    },
+    headStyles: TABLE_HEAD(brand),
+    columnStyles: { 1: { halign: "center" }, 2: { halign: "right" } },
+    willDrawPage: decoratePage,
+  });
+  y = (doc as any).lastAutoTable.finalY + 20;
+
+  /* ── Quick Payment + Package Breakdown ──────────────────── */
+  ensureSpace(110);
+  y = sectionHeading("Quick Payment & Package Sales", y);
+  autoTable(doc, {
+    startY: y,
+    margin: { left: margin, right: pageWidth / 2 + 6 },
+    tableWidth: pageWidth / 2 - margin - 6,
+    head: [["Amount", "Count", "Total"]],
+    body: data.financial.quickPayment?.length
+      ? data.financial.quickPayment.map((r: any) => [
+          rsAmount(r.amount),
+          `x ${r.count}`,
+          rsAmount(r.total),
+        ])
+      : [["No recharges today", "", "Rs. 0"]],
+    theme: "striped",
+    styles: { fontSize: 8.3, textColor: INK },
+    headStyles: TABLE_HEAD(brand),
+    columnStyles: { 1: { halign: "center" }, 2: { halign: "right" } },
+    willDrawPage: decoratePage,
+  });
+  autoTable(doc, {
+    startY: y,
+    margin: { left: pageWidth / 2 + 6, right: margin },
+    tableWidth: pageWidth / 2 - margin - 6,
+    head: [["Package", "Sold", "Amount"]],
+    body: data.financial.packageBreakdown?.length
+      ? data.financial.packageBreakdown.map((p: any) => [
+          p.packageName,
+          `x ${p.count}`,
+          rsAmount(p.total),
+        ])
+      : [["No packages sold today", "", "Rs. 0"]],
+    theme: "striped",
+    styles: { fontSize: 8.3, textColor: INK },
+    headStyles: TABLE_HEAD(brand),
+    columnStyles: { 1: { halign: "center" }, 2: { halign: "right" } },
+    willDrawPage: decoratePage,
+  });
+  y = (doc as any).lastAutoTable.finalY + 20;
+
+  /* ── Adjustments & Fees ──────────────────────────────────── */
+  ensureSpace(150);
+  y = sectionHeading("Adjustments & Fees", y);
+  y = drawStatRow(y, [
+    {
+      label: "Reversals",
+      value: rsAmount(data.financial.reversalTotal),
+      sub: `${data.financial.reversalCount} transactions`,
+      color: DANGER,
+    },
+    {
+      label: "Refunds",
+      value: rsAmount(data.financial.refundTotal),
+      color: WARNING,
+    },
+    {
+      label: "Reissue Fees",
+      value: rsAmount(data.financial.reissueFeeTotal),
+      color: INK,
+    },
+  ]);
+  y = drawStatRow(y, [
+    {
+      label: "Discounts Given",
+      value: rsAmount(data.financial.discounts.total),
+      sub: `${data.financial.discounts.count} used`,
+      color: SUCCESS,
+    },
+    {
+      label: "Split Payments",
+      value: rsAmount(data.financial.splitTender.total),
+      sub: `${data.financial.splitTender.count} transactions`,
+      color: INK,
+    },
+  ]);
+
+  /* ── Card Issuance ───────────────────────────────────────── */
+  ensureSpace(150);
+  y = sectionHeading("Card Issuance", y);
+  y = drawStatRow(y, [
+    {
+      label: "New Cards Issued",
+      value: data.cardIssuance.newCardsIssued,
+      color: brand,
+    },
+    { label: "Cards Reset", value: data.cardIssuance.cardsReset, color: INK },
+    {
+      label: "New Customers",
+      value: data.cardIssuance.newCustomerCount,
+      sub: `${rsAmount(data.cardIssuance.newCustomerRevenue)} from them`,
+      color: SUCCESS,
+    },
+  ]);
+  y = drawStatRow(y, [
+    {
+      label: "Returning Revenue",
+      value: rsAmount(data.cardIssuance.returningCustomerRevenue),
+      color: INK,
+    },
+    {
+      label: "VIP Revenue",
+      value: rsAmount(data.cardIssuance.vipRevenue),
+      color: WARNING,
+    },
+  ]);
+
+  if (data.cardIssuance.cardStock) {
+    const cs = data.cardIssuance.cardStock;
+    const stockColor = cs.outOfStock ? DANGER : cs.lowStock ? WARNING : MUTED;
+    doc.setFontSize(8.5);
+    doc.setFont(undefined as any, "bold");
+    doc.setTextColor(...stockColor);
+    doc.text(
+      `Card stock (${cs.itemName}): ${cs.remaining} left${cs.outOfStock ? " — OUT OF STOCK" : cs.lowStock ? " — running low" : ""}`,
+      margin,
+      y,
+    );
+    doc.setFont(undefined as any, "normal");
+    y += 20;
+  }
+
+  /* ── Game Card usage ─────────────────────────────────────── */
+  const gc = data.gameCardByType;
+  const gcTotal =
+    (gc?.master || 0) +
+    (gc?.technician || 0) +
+    (gc?.soft_play_exit || 0) +
+    (gc?.party || 0);
+  if (gcTotal > 0) {
+    ensureSpace(150);
+    y = sectionHeading("Game Card Usage", y);
+    y = drawStatRow(y, [
+      { label: "Master", value: gc.master || 0, color: [217, 119, 6] as any },
+      {
+        label: "Technician",
+        value: gc.technician || 0,
+        color: [37, 99, 235] as any,
+      },
+      {
+        label: "Soft Play Exit",
+        value: gc.soft_play_exit || 0,
+        color: [8, 145, 178] as any,
+      },
+    ]);
+    y = drawStatRow(y, [
+      { label: "Party", value: gc.party || 0, color: [192, 38, 211] as any },
+    ]);
+  }
+
+  /* ── Top Machines — bar chart ────────────────────────────── */
+  if (data.topGames?.length) {
+    ensureSpace(140);
+    y = sectionHeading("Top Machines", y);
+    y = drawBarChart({
+      x: margin,
+      y,
+      width: contentWidth,
+      rows: data.topGames,
+      valueKey: "amount",
+      labelKey: "deviceName",
+      color: brand,
+    });
+    y += 20;
+  }
+
+  /* ── Full Game Report ────────────────────────────────────── */
+  if (data.gameReport?.length) {
+    ensureSpace(60);
+    y = sectionHeading("Game Report — Every Machine", y);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [["Machine", "Play Count", "Avg / Play", "Amount"]],
+      body: data.gameReport.map((g: any) => [
+        g.deviceName,
+        String(g.playCount),
+        rsAmount(g.avgPerPlay),
+        g.playCount > 0 && g.amount === 0
+          ? `${rsAmount(g.amount)}  !`
+          : rsAmount(g.amount),
+      ]),
+      theme: "striped",
+      styles: { fontSize: 8.6, cellPadding: 6, textColor: INK },
+      headStyles: TABLE_HEAD(brand),
+      columnStyles: {
+        1: { halign: "right" },
+        2: { halign: "right" },
+        3: { halign: "right" },
+      },
+      willDrawPage: decoratePage,
+    });
+    y = (doc as any).lastAutoTable.finalY + 20;
+  }
+
+  /* ── Cashier collection ──────────────────────────────────── */
+  if (data.staffBreakdown?.length) {
+    ensureSpace(140);
+    y = sectionHeading("Cashier-wise Collection", y);
+    y = drawBarChart({
+      x: margin,
+      y,
+      width: contentWidth,
+      rows: data.staffBreakdown.slice(0, 6),
+      valueKey: "total",
+      labelKey: "cashierName",
+      color: SUCCESS,
+    });
+    y += 12;
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [["Cashier", "Transactions", "Total"]],
+      body: data.staffBreakdown.map((c: any) => [
+        c.cashierName,
+        String(c.count),
+        rsAmount(c.total),
+      ]),
+      theme: "striped",
+      styles: { fontSize: 8.6, cellPadding: 6, textColor: INK },
+      headStyles: TABLE_HEAD(brand),
+      columnStyles: { 1: { halign: "right" }, 2: { halign: "right" } },
+      willDrawPage: decoratePage,
+    });
+    y = (doc as any).lastAutoTable.finalY + 20;
+  }
+
+  /* ── Tickets & Inventory ─────────────────────────────────── */
+  ensureSpace(120);
+  y = sectionHeading("Tickets & Inventory", y);
+  y = drawStatRow(y, [
+    {
+      label: "Tickets Won",
+      value: data.inventory.ticketsWon.total,
+      sub: `${data.inventory.ticketsWon.count} credits`,
+      color: WARNING,
+    },
+    {
+      label: "Tickets Redeemed",
+      value: data.inventory.ticketsRedeemed.total,
+      sub: `${data.inventory.ticketsRedeemed.count} redemptions`,
+      color: SUCCESS,
+    },
+  ]);
+
+  if (data.inventory.movements?.length) {
+    ensureSpace(60);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [["Item", "Change", "Reason"]],
+      body: data.inventory.movements.map((m: any) => [
+        m.itemName,
+        m.changeQty > 0 ? `+${m.changeQty}` : String(m.changeQty),
+        m.reason || "—",
+      ]),
+      theme: "striped",
+      styles: { fontSize: 8.6, cellPadding: 6, textColor: INK },
+      headStyles: TABLE_HEAD(brand),
+      willDrawPage: decoratePage,
+    });
+  }
+
+  /* ── Footer ───────────────────────────────────────────────── */
+  const pageCount = (doc.internal as any).getNumberOfPages();
+  for (let p = 1; p <= pageCount; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(...LINE);
+    doc.setLineWidth(0.6);
+    doc.line(margin, pageHeight - 40, contentRight, pageHeight - 40);
+    doc.setFontSize(7.8);
+    doc.setFont(undefined as any, "bold");
+    doc.setTextColor(...MUTED);
+    doc.text(
+      `Generated ${new Date().toLocaleString("en-IN")}  •  ${branchLabel || "All Branches"}`,
+      margin,
+      pageHeight - 26,
+    );
+    doc.setFontSize(9);
+    doc.setTextColor(...INK);
+    doc.text(`Page ${p} of ${pageCount}`, contentRight, pageHeight - 26, {
+      align: "right",
+    });
+  }
+
+  const arrayBuffer = doc.output("arraybuffer");
+  return Buffer.from(arrayBuffer);
+}
