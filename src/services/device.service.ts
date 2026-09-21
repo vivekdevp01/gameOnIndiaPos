@@ -26,6 +26,63 @@
 //     return UnlistedDevice.findAll({ order: [["lastSeen", "DESC"]] });
 //   }
 
+//   // async createDevice(
+//   //   creator: CreatorContext,
+//   //   data: {
+//   //     name: string;
+//   //     macAddress: string;
+//   //     locationId: string;
+//   //     price: number;
+//   //     vipPrice?: number; // NEW - optional VIP rate for this device
+//   //     deviceId: string;
+//   //     machineNo?: string;
+//   //     secretKey?: string;
+//   //     balanceCheckDevice?: 0 | 1 | 2 | 3;
+//   //   },
+//   // ) {
+//   //   if (
+//   //     creator.role !== "tenant_super_admin" &&
+//   //     !creator.locationIds.includes(data.locationId)
+//   //   ) {
+//   //     throw new BadRequestError("You can only add devices to your own branch");
+//   //   }
+
+//   //   try {
+//   //     const device = await Device.create({
+//   //       tenantId: creator.tenantId,
+//   //       locationId: data.locationId,
+//   //       name: data.name,
+//   //       macAddress: data.macAddress.toUpperCase(),
+//   //       price: data.price.toFixed(2),
+//   //       // vipPrice: data.vipPrice ? data.vipPrice.toFixed(2) : null,
+//   //       vipPrice: data.vipPrice != null ? data.vipPrice.toFixed(2) : null, // NEW
+//   //       deviceId: data.deviceId,
+//   //       machineNo: data.machineNo,
+//   //       secretKey: data.secretKey,
+//   //       balanceCheckDevice: data.balanceCheckDevice ?? 0,
+//   //     } as any);
+
+//   //     await UnlistedDevice.destroy({ where: { deviceId: data.deviceId } });
+//   //     return this.toSummary(device);
+//   //   } catch (err) {
+//   //     if (err instanceof UniqueConstraintError) {
+//   //       throw new BadRequestError(
+//   //         `deviceId "${data.deviceId}" is already registered to another device`,
+//   //       );
+//   //     }
+//   //     throw err;
+//   //   }
+//   // }
+
+//   // NEW - this is the piece that was missing. The reader-gateway's
+//   // GET_BPARAM/DEV_INFO responses read straight from this row, so
+//   // editing here is how price/mode/VIP-price/cooldown changes
+//   // actually reach the hardware - there is no separate "push" step,
+//   // the reader picks it up on its next poll.
+//   //
+//   // FIXED - vipPrice restored here (it was accidentally dropped when
+//   // rfidTapDelay support was added in an earlier pass - this function
+//   // now carries BOTH).
 //   async createDevice(
 //     creator: CreatorContext,
 //     data: {
@@ -33,11 +90,15 @@
 //       macAddress: string;
 //       locationId: string;
 //       price: number;
-//       vipPrice?: number; // NEW - optional VIP rate for this device
+//       vipPrice?: number;
 //       deviceId: string;
 //       machineNo?: string;
 //       secretKey?: string;
 //       balanceCheckDevice?: 0 | 1 | 2 | 3;
+//       // Per-device tap cooldown, in milliseconds. Optional - a
+//       // device with none set falls back to the DEV_INFO default
+//       // (5000ms) in readerGateway.service.ts's DEFAULT_DEVICE_CONFIG.
+//       rfidTapDelay?: number;
 //     },
 //   ) {
 //     if (
@@ -54,12 +115,17 @@
 //         name: data.name,
 //         macAddress: data.macAddress.toUpperCase(),
 //         price: data.price.toFixed(2),
-//         // vipPrice: data.vipPrice ? data.vipPrice.toFixed(2) : null,
-//         vipPrice: data.vipPrice != null ? data.vipPrice.toFixed(2) : null, // NEW
+//         vipPrice: data.vipPrice != null ? data.vipPrice.toFixed(2) : null,
 //         deviceId: data.deviceId,
 //         machineNo: data.machineNo,
 //         secretKey: data.secretKey,
 //         balanceCheckDevice: data.balanceCheckDevice ?? 0,
+//         // Stored in the same config JSON column getDeviceInfo already
+//         // reads device-specific overrides from.
+//         config:
+//           data.rfidTapDelay != null
+//             ? { rfidTapDelay: data.rfidTapDelay }
+//             : undefined,
 //       } as any);
 
 //       await UnlistedDevice.destroy({ where: { deviceId: data.deviceId } });
@@ -74,32 +140,88 @@
 //     }
 //   }
 
-//   // NEW - this is the piece that was missing. The reader-gateway's
-//   // GET_BPARAM/DEV_INFO responses read straight from this row, so
-//   // editing here is how price/mode changes actually reach the hardware -
-//   // there is no separate "push" step, the reader picks it up on its
-//   // next poll.
+//   // async updateDevice(
+//   //   creator: CreatorContext,
+//   //   id: string,
+//   //   data: Partial<{
+//   //     name: string;
+//   //     price: number;
+//   //     vipPrice: number | null; // NEW - null clears it back to "no VIP rate"
+//   //     status: "active" | "inactive";
+//   //     machineNo: string;
+//   //     secretKey: string;
+//   //     balanceCheckDevice: 0 | 1 | 2 | 3;
+//   //     // NEW - mark this exact device row as the soft-play entrance
+//   //     // reader. Every other device defaults to 'game' and needs no
+//   //     // change at all.
+//   //     deviceType: "game" | "soft_play";
+//   //     // NEW - only meaningful when deviceType is 'soft_play'. Merged
+//   //     // into the existing config JSON column (same column
+//   //     // getDeviceInfo already reads device-specific overrides from)
+//   //     // rather than a new dedicated column - one place for "extra
+//   //     // settings a device might have."
+//   //     softPlayDurationMinutes: number;
+//   //   }>,
+//   // ) {
+//   //   const where =
+//   //     creator.role === "tenant_super_admin"
+//   //       ? { id, tenantId: creator.tenantId }
+//   //       : { id, tenantId: creator.tenantId, locationId: creator.locationIds };
+
+//   //   const device = await Device.findOne({ where: where as any });
+//   //   if (!device) throw new NotFoundError("Device not found");
+
+//   //   const { softPlayDurationMinutes, ...rest } = data;
+//   //   const nextConfig =
+//   //     softPlayDurationMinutes !== undefined
+//   //       ? {
+//   //           ...((device.config as Record<string, unknown>) ?? {}),
+//   //           softPlayDurationMinutes,
+//   //         }
+//   //       : undefined;
+
+//   //   await device.update({
+//   //     ...rest,
+//   //     price: rest.price !== undefined ? rest.price.toFixed(2) : undefined,
+//   //     // NEW
+//   //     vipPrice:
+//   //       rest.vipPrice !== undefined
+//   //         ? rest.vipPrice != null
+//   //           ? rest.vipPrice.toFixed(2)
+//   //           : null
+//   //         : undefined,
+//   //     config: nextConfig,
+//   //   } as any);
+
+//   //   return this.toSummary(device);
+//   // }
+
+//   // The reader-gateway's GET_BPARAM/DEV_INFO responses read straight
+//   // from this row, so editing here is how price/mode/VIP-price/cooldown
+//   // changes actually reach the hardware - there is no separate "push"
+//   // step, the reader picks it up on its next poll.
+//   //
+//   // FIXED - vipPrice restored here too (same accidental drop as
+//   // createDevice above) - this function now carries BOTH vipPrice
+//   // and rfidTapDelay alongside everything that was already here.
 //   async updateDevice(
 //     creator: CreatorContext,
 //     id: string,
 //     data: Partial<{
 //       name: string;
 //       price: number;
-//       vipPrice: number | null; // NEW - null clears it back to "no VIP rate"
+//       vipPrice: number | null;
 //       status: "active" | "inactive";
 //       machineNo: string;
 //       secretKey: string;
 //       balanceCheckDevice: 0 | 1 | 2 | 3;
-//       // NEW - mark this exact device row as the soft-play entrance
-//       // reader. Every other device defaults to 'game' and needs no
-//       // change at all.
 //       deviceType: "game" | "soft_play";
-//       // NEW - only meaningful when deviceType is 'soft_play'. Merged
-//       // into the existing config JSON column (same column
-//       // getDeviceInfo already reads device-specific overrides from)
-//       // rather than a new dedicated column - one place for "extra
-//       // settings a device might have."
 //       softPlayDurationMinutes: number;
+//       // Per-device tap cooldown, in milliseconds. A bowling machine
+//       // (long play, fine to re-tap almost immediately) needs a very
+//       // different value from a quick game (needs more of a gap so
+//       // the same tap doesn't fire twice).
+//       rfidTapDelay: number;
 //     }>,
 //   ) {
 //     const where =
@@ -110,19 +232,25 @@
 //     const device = await Device.findOne({ where: where as any });
 //     if (!device) throw new NotFoundError("Device not found");
 
-//     const { softPlayDurationMinutes, ...rest } = data;
+//     const { softPlayDurationMinutes, rfidTapDelay, ...rest } = data;
+//     const configChanges: Record<string, unknown> = {};
+//     if (softPlayDurationMinutes !== undefined) {
+//       configChanges.softPlayDurationMinutes = softPlayDurationMinutes;
+//     }
+//     if (rfidTapDelay !== undefined) {
+//       configChanges.rfidTapDelay = rfidTapDelay;
+//     }
 //     const nextConfig =
-//       softPlayDurationMinutes !== undefined
+//       Object.keys(configChanges).length > 0
 //         ? {
 //             ...((device.config as Record<string, unknown>) ?? {}),
-//             softPlayDurationMinutes,
+//             ...configChanges,
 //           }
 //         : undefined;
 
 //     await device.update({
 //       ...rest,
 //       price: rest.price !== undefined ? rest.price.toFixed(2) : undefined,
-//       // NEW
 //       vipPrice:
 //         rest.vipPrice !== undefined
 //           ? rest.vipPrice != null
@@ -142,10 +270,12 @@
 //       macAddress: device.macAddress,
 //       locationId: device.locationId,
 //       price: device.price,
-//       vipPrice: device.vipPrice, // NEW
+//       vipPrice: device.vipPrice,
 //       status: device.status,
 //       deviceId: device.deviceId,
 //       balanceCheckDevice: device.balanceCheckDevice,
+//       rfidTapDelay:
+//         (device.config as Record<string, unknown> | null)?.rfidTapDelay ?? null,
 //     };
 //   }
 // }
@@ -153,8 +283,10 @@
 // export default new DeviceService();
 
 import { UniqueConstraintError } from "sequelize";
+import { v4 as uuidv4 } from "uuid";
 import Device from "../db/models/device";
 import UnlistedDevice from "../db/models/unlistedDevice";
+import DeviceThemeAsset from "../db/models/deviceThemeAsset";
 import { BadRequestError, NotFoundError } from "../utils/errors/app.error";
 
 interface CreatorContext {
@@ -180,63 +312,10 @@ class DeviceService {
     return UnlistedDevice.findAll({ order: [["lastSeen", "DESC"]] });
   }
 
-  // async createDevice(
-  //   creator: CreatorContext,
-  //   data: {
-  //     name: string;
-  //     macAddress: string;
-  //     locationId: string;
-  //     price: number;
-  //     vipPrice?: number; // NEW - optional VIP rate for this device
-  //     deviceId: string;
-  //     machineNo?: string;
-  //     secretKey?: string;
-  //     balanceCheckDevice?: 0 | 1 | 2 | 3;
-  //   },
-  // ) {
-  //   if (
-  //     creator.role !== "tenant_super_admin" &&
-  //     !creator.locationIds.includes(data.locationId)
-  //   ) {
-  //     throw new BadRequestError("You can only add devices to your own branch");
-  //   }
-
-  //   try {
-  //     const device = await Device.create({
-  //       tenantId: creator.tenantId,
-  //       locationId: data.locationId,
-  //       name: data.name,
-  //       macAddress: data.macAddress.toUpperCase(),
-  //       price: data.price.toFixed(2),
-  //       // vipPrice: data.vipPrice ? data.vipPrice.toFixed(2) : null,
-  //       vipPrice: data.vipPrice != null ? data.vipPrice.toFixed(2) : null, // NEW
-  //       deviceId: data.deviceId,
-  //       machineNo: data.machineNo,
-  //       secretKey: data.secretKey,
-  //       balanceCheckDevice: data.balanceCheckDevice ?? 0,
-  //     } as any);
-
-  //     await UnlistedDevice.destroy({ where: { deviceId: data.deviceId } });
-  //     return this.toSummary(device);
-  //   } catch (err) {
-  //     if (err instanceof UniqueConstraintError) {
-  //       throw new BadRequestError(
-  //         `deviceId "${data.deviceId}" is already registered to another device`,
-  //       );
-  //     }
-  //     throw err;
-  //   }
-  // }
-
-  // NEW - this is the piece that was missing. The reader-gateway's
-  // GET_BPARAM/DEV_INFO responses read straight from this row, so
-  // editing here is how price/mode/VIP-price/cooldown changes
-  // actually reach the hardware - there is no separate "push" step,
-  // the reader picks it up on its next poll.
-  //
-  // FIXED - vipPrice restored here (it was accidentally dropped when
-  // rfidTapDelay support was added in an earlier pass - this function
-  // now carries BOTH).
+  // The reader-gateway's GET_BPARAM/DEV_INFO responses read straight
+  // from this row, so editing here is how price/mode/VIP-price/cooldown
+  // changes actually reach the hardware - there is no separate "push"
+  // step, the reader picks it up on its next poll.
   async createDevice(
     creator: CreatorContext,
     data: {
@@ -249,10 +328,13 @@ class DeviceService {
       machineNo?: string;
       secretKey?: string;
       balanceCheckDevice?: 0 | 1 | 2 | 3;
-      // Per-device tap cooldown, in milliseconds. Optional - a
-      // device with none set falls back to the DEV_INFO default
-      // (5000ms) in readerGateway.service.ts's DEFAULT_DEVICE_CONFIG.
       rfidTapDelay?: number;
+      // NEW - V22 doc additions, exposed at creation time too (a
+      // physical machine setup often knows these upfront, no need to
+      // force a second edit).
+      ticketType?: 0 | 1;
+      dbpInterval?: number;
+      numberOfPulses?: number;
     },
   ) {
     if (
@@ -274,8 +356,9 @@ class DeviceService {
         machineNo: data.machineNo,
         secretKey: data.secretKey,
         balanceCheckDevice: data.balanceCheckDevice ?? 0,
-        // Stored in the same config JSON column getDeviceInfo already
-        // reads device-specific overrides from.
+        ticketType: data.ticketType ?? 1, // Physical - matches this tenant's real hardware
+        dbpInterval: data.dbpInterval ?? 60,
+        numberOfPulses: data.numberOfPulses ?? 1,
         config:
           data.rfidTapDelay != null
             ? { rfidTapDelay: data.rfidTapDelay }
@@ -294,70 +377,10 @@ class DeviceService {
     }
   }
 
-  // async updateDevice(
-  //   creator: CreatorContext,
-  //   id: string,
-  //   data: Partial<{
-  //     name: string;
-  //     price: number;
-  //     vipPrice: number | null; // NEW - null clears it back to "no VIP rate"
-  //     status: "active" | "inactive";
-  //     machineNo: string;
-  //     secretKey: string;
-  //     balanceCheckDevice: 0 | 1 | 2 | 3;
-  //     // NEW - mark this exact device row as the soft-play entrance
-  //     // reader. Every other device defaults to 'game' and needs no
-  //     // change at all.
-  //     deviceType: "game" | "soft_play";
-  //     // NEW - only meaningful when deviceType is 'soft_play'. Merged
-  //     // into the existing config JSON column (same column
-  //     // getDeviceInfo already reads device-specific overrides from)
-  //     // rather than a new dedicated column - one place for "extra
-  //     // settings a device might have."
-  //     softPlayDurationMinutes: number;
-  //   }>,
-  // ) {
-  //   const where =
-  //     creator.role === "tenant_super_admin"
-  //       ? { id, tenantId: creator.tenantId }
-  //       : { id, tenantId: creator.tenantId, locationId: creator.locationIds };
-
-  //   const device = await Device.findOne({ where: where as any });
-  //   if (!device) throw new NotFoundError("Device not found");
-
-  //   const { softPlayDurationMinutes, ...rest } = data;
-  //   const nextConfig =
-  //     softPlayDurationMinutes !== undefined
-  //       ? {
-  //           ...((device.config as Record<string, unknown>) ?? {}),
-  //           softPlayDurationMinutes,
-  //         }
-  //       : undefined;
-
-  //   await device.update({
-  //     ...rest,
-  //     price: rest.price !== undefined ? rest.price.toFixed(2) : undefined,
-  //     // NEW
-  //     vipPrice:
-  //       rest.vipPrice !== undefined
-  //         ? rest.vipPrice != null
-  //           ? rest.vipPrice.toFixed(2)
-  //           : null
-  //         : undefined,
-  //     config: nextConfig,
-  //   } as any);
-
-  //   return this.toSummary(device);
-  // }
-
   // The reader-gateway's GET_BPARAM/DEV_INFO responses read straight
   // from this row, so editing here is how price/mode/VIP-price/cooldown
   // changes actually reach the hardware - there is no separate "push"
   // step, the reader picks it up on its next poll.
-  //
-  // FIXED - vipPrice restored here too (same accidental drop as
-  // createDevice above) - this function now carries BOTH vipPrice
-  // and rfidTapDelay alongside everything that was already here.
   async updateDevice(
     creator: CreatorContext,
     id: string,
@@ -371,11 +394,11 @@ class DeviceService {
       balanceCheckDevice: 0 | 1 | 2 | 3;
       deviceType: "game" | "soft_play";
       softPlayDurationMinutes: number;
-      // Per-device tap cooldown, in milliseconds. A bowling machine
-      // (long play, fine to re-tap almost immediately) needs a very
-      // different value from a quick game (needs more of a gap so
-      // the same tap doesn't fire twice).
       rfidTapDelay: number;
+      // NEW - V22 doc additions
+      ticketType: 0 | 1;
+      dbpInterval: number;
+      numberOfPulses: number;
     }>,
   ) {
     const where =
@@ -417,7 +440,98 @@ class DeviceService {
     return this.toSummary(device);
   }
 
+  // NEW - per-device theme upload (logo, background, idle-ad
+  // images). The Cloudinary URLs come in already-uploaded (the
+  // controller handles the multer/upload.service.ts step) - this
+  // just does the bookkeeping: writes a server-generated UUID
+  // filename into device.theme (what getDeviceTheme/DownloadImg
+  // actually use), and inserts a matching row into
+  // device_theme_assets so downloadImg() can look it up fast, by
+  // filename alone, with no deviceId needed in that request.
+  //
+  // A re-upload of the SAME asset type replaces the old filename/URL
+  // in device.theme but does NOT delete the old device_theme_assets
+  // row - harmless leftover (Cloudinary storage, not a security
+  // issue), simpler than chasing down and cleaning up an old
+  // filename mid-update.
+  async updateDeviceTheme(
+    creator: CreatorContext,
+    id: string,
+    data: {
+      shopLogoUrl?: string;
+      backImgUrl?: string;
+      frontColor?: string;
+      idleAdState?: 0 | 1;
+      idleAdInterval?: number;
+      soundCoin?: 0 | 1;
+      soundTicket?: 0 | 1;
+      adImageUrls?: string[]; // max 3
+    },
+  ) {
+    const where =
+      creator.role === "tenant_super_admin"
+        ? { id, tenantId: creator.tenantId }
+        : { id, tenantId: creator.tenantId, locationId: creator.locationIds };
+
+    const device = await Device.findOne({ where: where as any });
+    if (!device) throw new NotFoundError("Device not found");
+
+    const existing = (device.theme as Record<string, any>) ?? {};
+    const nextTheme: Record<string, any> = { ...existing };
+    const assetRows: {
+      filename: string;
+      assetType: "logo" | "background" | "ad";
+      cloudinaryUrl: string;
+    }[] = [];
+
+    if (data.shopLogoUrl) {
+      const filename = `${uuidv4()}.png`;
+      nextTheme.shopLogo = filename;
+      assetRows.push({
+        filename,
+        assetType: "logo",
+        cloudinaryUrl: data.shopLogoUrl,
+      });
+    }
+    if (data.backImgUrl) {
+      const filename = `${uuidv4()}.png`;
+      nextTheme.backImg = filename;
+      assetRows.push({
+        filename,
+        assetType: "background",
+        cloudinaryUrl: data.backImgUrl,
+      });
+    }
+    if (data.frontColor !== undefined) nextTheme.frontColor = data.frontColor;
+    if (data.idleAdState !== undefined)
+      nextTheme.idleAdState = data.idleAdState;
+    if (data.idleAdInterval !== undefined)
+      nextTheme.idleAdInterval = data.idleAdInterval;
+    if (data.soundCoin !== undefined) nextTheme.soundCoin = data.soundCoin;
+    if (data.soundTicket !== undefined)
+      nextTheme.soundTicket = data.soundTicket;
+    if (data.adImageUrls) {
+      const imageList = data.adImageUrls.slice(0, 3).map((url) => {
+        const filename = `${uuidv4()}.png`;
+        assetRows.push({ filename, assetType: "ad", cloudinaryUrl: url });
+        return { path: filename };
+      });
+      nextTheme.imageList = imageList;
+    }
+
+    await device.update({ theme: nextTheme } as any);
+
+    if (assetRows.length > 0) {
+      await DeviceThemeAsset.bulkCreate(
+        assetRows.map((row) => ({ ...row, deviceId: device.id })),
+      );
+    }
+
+    return this.toSummary(device);
+  }
+
   private toSummary(device: Device) {
+    const theme = (device.theme as Record<string, any>) ?? null;
     return {
       id: device.id,
       name: device.name,
@@ -430,6 +544,26 @@ class DeviceService {
       balanceCheckDevice: device.balanceCheckDevice,
       rfidTapDelay:
         (device.config as Record<string, unknown> | null)?.rfidTapDelay ?? null,
+      // NEW - V22 doc fields
+      ticketType: device.ticketType,
+      dbpInterval: device.dbpInterval,
+      numberOfPulses: device.numberOfPulses,
+      // NEW - theme summary (not full raw JSON) so the frontend can
+      // show "logo set / not set" etc. without guessing the shape.
+      theme: theme
+        ? {
+            hasLogo: !!theme.shopLogo,
+            hasBackground: !!theme.backImg,
+            frontColor: theme.frontColor ?? null,
+            idleAdState: theme.idleAdState ?? 0,
+            idleAdInterval: theme.idleAdInterval ?? 3,
+            soundCoin: theme.soundCoin ?? 1,
+            soundTicket: theme.soundTicket ?? 1,
+            adImageCount: Array.isArray(theme.imageList)
+              ? theme.imageList.length
+              : 0,
+          }
+        : null,
     };
   }
 }

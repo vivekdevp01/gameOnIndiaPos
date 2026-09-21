@@ -9,8 +9,6 @@
 // import { signResponseResult } from "../utils/helpers/sign.helper";
 // import cardGameEntitlementRepository from "../repositories/cardGameEntitlement.repository";
 
-// // Doc §3.2 DEV_INFO response - default values, applied device.config on top.
-// // "ouputPulseWidth" (missing "t") is the vendor's own typo - kept as-is.
 // const DEFAULT_DEVICE_CONFIG = {
 //   scErrorTxtId0: "OUT OF",
 //   scErrorTxtId1: "ORDER",
@@ -27,23 +25,18 @@
 //   maximumPoints: 10000,
 // };
 
-// // One place defining how each Game Card type looks on screen. Every
-// // type still uses the exact same scTmpId "2" / scTmpTxtId20-22
-// // template the doc defines for an authorized play - only the label
-// // text and LED color change per type, nothing about the protocol
-// // shape itself.
 // const GAME_CARD_DISPLAY: Record<
 //   "master" | "technician" | "soft_play_exit" | "party",
 //   { label: string; sub: string; color: string }
 // > = {
-//   master: { label: "MASTER CARD", sub: "Unlimited Access", color: "255,215,0" }, // gold
-//   technician: { label: "TECHNICIAN", sub: "Test Mode", color: "0,150,255" }, // blue
+//   master: { label: "MASTER CARD", sub: "Unlimited Access", color: "255,215,0" },
+//   technician: { label: "TECHNICIAN", sub: "Test Mode", color: "0,150,255" },
 //   soft_play_exit: {
 //     label: "GATE ACCESS",
 //     sub: "Have a great time",
 //     color: "0,255,255",
-//   }, // cyan
-//   party: { label: "PARTY CARD", sub: "Have fun Playing", color: "255,0,255" }, // pink/magenta
+//   },
+//   party: { label: "PARTY CARD", sub: "Have fun Playing", color: "255,0,255" },
 // };
 
 // function wrap(result: Record<string, unknown>, device: Device) {
@@ -57,21 +50,10 @@
 //   };
 // }
 
-// // cards has no `name` column - it belongs to customer_id. Card.belongsTo(Customer)
-// // has no `as:` alias, so Sequelize's default alias is the model name
-// // itself: "Customer" (capital C). Only populated when the card was
-// // fetched via findByRfidForTenantWithCustomer (not the plain, unlocked one).
-// // `card: any` here (and the `as any` used below on cardSwipe's card) is
-// // deliberate - Customer is never `declare`d on the Card model's TS type,
-// // even though Sequelize populates it at runtime via that eager-load.
 // function resolveCardName(card: any): string | undefined {
 //   return card?.Customer?.name;
 // }
 
-// // A customer card's applicable price. VIP customers pay
-// // device.vipPrice if the device has one set; everyone else (and any
-// // device with no vipPrice configured) pays the normal price. Never
-// // applies to a Game Card - those never touch money at all.
 // function effectivePrice(device: Device, isVip: boolean): number {
 //   if (isVip && device.vipPrice != null) {
 //     return parseFloat(device.vipPrice);
@@ -80,7 +62,6 @@
 // }
 
 // class ReaderGatewayService {
-//   // Doc §3.1 - no package, no sign, on request or response.
 //   getTime() {
 //     return {
 //       return_code: 0,
@@ -90,7 +71,6 @@
 //     };
 //   }
 
-//   // Doc §3.2
 //   getDeviceInfo(device: Device) {
 //     return wrap(
 //       {
@@ -102,13 +82,6 @@
 //     );
 //   }
 
-//   // Doc §3.3 - modes 0/1/3 implemented; mode 2 (ticket-deposit-machine)
-//   // has no sample in the doc, deferred until you have that hardware.
-//   //
-//   // scTmpId "1" is the doc's OWN mechanism for a second price display
-//   // (its own example shows "Happy Hour / 50% OFF / 1.25€" using this
-//   // exact template) - used here for VIP pricing on the idle screen
-//   // when a device has a vipPrice configured, not something invented.
 //   getBusinessParams(device: Device) {
 //     if (device.balanceCheckDevice === 1) {
 //       return wrap(
@@ -129,17 +102,12 @@
 //           scTmpId: "0",
 //           scTmpTxtId00: "Swipe your",
 //           scTmpTxtId01: "Card to Play",
-//           // scTmpTxtId02 omitted - reserved for button placement per doc
 //           ledLightColor: "0,255,0",
 //         },
 //         device,
 //       );
 //     }
 
-//     // VIP dual-price idle screen (doc's own 4-slot "Happy Hour"
-//     // template). Only appears when this device has a vipPrice
-//     // configured - a device with vipPrice left null falls through to
-//     // the plain single-price screen below, exactly as before.
 //     if (device.vipPrice != null) {
 //       return wrap(
 //         {
@@ -168,15 +136,54 @@
 //     );
 //   }
 
-//   // Doc §3.4 - authorization check only, no deduction. Uses the
-//   // Customer-eager-loaded lookup since all branches display `name`.
 //   async cardSwipe(device: Device, body: { cardNo: string; requestId: number }) {
 //     const card = await cardRepository.findByRfidForTenantWithCustomer(
 //       device.tenantId,
 //       body.cardNo,
 //     );
 
-//     if (!card || card.status !== "active") {
+//     if (!card) {
+//       return wrap(
+//         {
+//           requestId: body.requestId,
+//           cardNo: body.cardNo,
+//           authorisedToPlay: 0,
+//           scTmpId: "3",
+//           scTmpTxtId30: "CARD NOT",
+//           scTmpTxtId31: "FOUND",
+//           scTmpTxtId32: "",
+//           ledLightColor: "255,0,0",
+//           displayTime: 5,
+//         },
+//         device,
+//       );
+//     }
+
+//     // NEW - distinct message for a blocked card, instead of a generic
+//     // "CARD NOT FOUND" - staff can immediately tell the difference
+//     // between "no such card" and "this card was deliberately blocked"
+//     // (e.g. reported lost/stolen). Still scTmpId "3" / red LED, same
+//     // as every other rejection - just clearer text for this one case.
+//     if (card.status === "blocked") {
+//       return wrap(
+//         {
+//           deviceId: device.deviceId,
+//           requestId: body.requestId,
+//           cardNo: body.cardNo,
+//           name: resolveCardName(card),
+//           authorisedToPlay: 0,
+//           scTmpId: "3",
+//           scTmpTxtId30: "CARD",
+//           scTmpTxtId31: "BLOCKED",
+//           scTmpTxtId32: "",
+//           ledLightColor: "255,0,0",
+//           displayTime: 5,
+//         },
+//         device,
+//       );
+//     }
+
+//     if (card.status !== "active") {
 //       return wrap(
 //         {
 //           requestId: body.requestId,
@@ -195,10 +202,6 @@
 
 //     const name = resolveCardName(card);
 
-//     // Game Card path (master/technician/soft_play_exit/party). Skips
-//     // all money logic entirely - governed purely by
-//     // card_game_entitlements rows and (for party cards) expiresAt.
-//     // Untouched by VIP pricing - Game Cards never involve money.
 //     if (card.cardType !== "customer") {
 //       if (card.expiresAt && new Date() > new Date(card.expiresAt)) {
 //         return wrap(
@@ -267,20 +270,12 @@
 //         );
 //       }
 
-//       // Distinct label + color per Game Card type, and (for a party
-//       // card with a play limit) how many plays are left. Still the
-//       // exact same scTmpId "2" / 20-22 template every authorized play
-//       // uses - just different text/color content in it.
-//       // card.cardType's TS type is wrapped by Sequelize's
-//       // CreationOptional<> brand, so it needs this cast to index
-//       // GAME_CARD_DISPLAY - the runtime value is always exactly one
-//       // of the 4 keys here, since we're inside the
-//       // `card.cardType !== "customer"` branch.
 //       const display =
 //         GAME_CARD_DISPLAY[card.cardType as keyof typeof GAME_CARD_DISPLAY];
+//       // here, so this can never go negative.
 //       const playsRemaining =
 //         entitlement.maxPlays != null
-//           ? `${entitlement.maxPlays - entitlement.playsUsed} plays left`
+//           ? `${entitlement.maxPlays - entitlement.playsUsed - 1} plays left`
 //           : "Unlimited plays";
 
 //       return wrap(
@@ -301,28 +296,6 @@
 //       );
 //     }
 
-//     // if (device.balanceCheckDevice === 1) {
-//     //   return wrap(
-//     //     {
-//     //       deviceId: device.deviceId,
-//     //       requestId: body.requestId,
-//     //       cardNo: card.rfidUid,
-//     //       name,
-//     //       scTmpId: "6",
-//     //       scTmpTxtId60: "Cash Balance",
-//     //       scTmpTxtId61: `${card.mainBalance}`,
-//     //       scTmpTxtId62: "Bonus Balance",
-//     //       scTmpTxtId63: `${card.bonusBalance}`,
-//     //       scTmpTxtId64: "TimePlay Balance",
-//     //       scTmpTxtId65: `${card.timePlayBalance ?? 0}`,
-//     //       scTmpTxtId66: "Ticket Balance",
-//     //       scTmpTxtId67: `${card.ticketBalance ?? 0}`,
-//     //       ledLightColor: "0,255,0",
-//     //       displayTime: 5,
-//     //     },
-//     //     device,
-//     //   );
-//     // }
 //     if (device.balanceCheckDevice === 1) {
 //       return wrap(
 //         {
@@ -336,7 +309,7 @@
 //           scTmpTxtId62: "Bonus Points",
 //           scTmpTxtId63: `${card.bonusBalance}`,
 //           scTmpTxtId64: "Total Points",
-//           scTmpTxtId65: `${card.totalBalance}`, // VIRTUAL - main + bonus, no TimePlay
+//           scTmpTxtId65: `${card.totalBalance}`,
 //           scTmpTxtId66: "Total Tickets",
 //           scTmpTxtId67: `${card.ticketBalance ?? 0}`,
 //           ledLightColor: "0,255,0",
@@ -346,25 +319,12 @@
 //       );
 //     }
 
-//     // VIP pricing. card.Customer is eager-loaded here (that's what
-//     // findByRfidForTenantWithCustomer is for), so isVip is already
-//     // available with no extra query. (card as any) - see the comment
-//     // on resolveCardName above for why the cast is needed.
 //     const isVip = (card as any).Customer?.isVip === true;
 //     const price = effectivePrice(device, isVip);
-//     const available = parseFloat(card.totalBalance); // main + bonus, via VIRTUAL on the model
+//     const available = parseFloat(card.totalBalance);
 //     const authorised = available >= price;
-//     // Shows the balance AFTER this play's price is deducted, right
-//     // at swipe time - a preview of what confirmPlay will actually
-//     // apply. This is the documented mechanism for showing an updated
-//     // number without a second tap - CONFIRM_PLAY's own response
-//     // carries no display data at all (see confirmPlay below), so the
-//     // screen only ever refreshes from a CARD_SWIPE/GET_BPARAM
-//     // response, never from CONFIRM_PLAY's.
 //     const balanceAfterThisPlay = (available - price).toFixed(2);
 
-//     // Doc-confirmed shape: scTmpId "3" reads from
-//     // scTmpTxtId30/31/32, NOT 20/21/22 (those belong to scTmpId "2").
 //     if (!authorised) {
 //       return wrap(
 //         {
@@ -394,8 +354,6 @@
 //         scTmpId: "2",
 //         scTmpTxtId20: "Have fun",
 //         scTmpTxtId21: "Playing",
-//         // Labels the balance as VIP when the VIP rate actually
-//         // applied, so the customer can see the discount took effect.
 //         scTmpTxtId22: isVip
 //           ? `VIP Card Balance: ${balanceAfterThisPlay}`
 //           : `Card Balance: ${balanceAfterThisPlay}`,
@@ -406,15 +364,6 @@
 //     );
 //   }
 
-//   // Doc §3.5 - only fires if CARD_SWIPE returned scTmpId=2. Idempotent
-//   // on (deviceId, requestId). Row-locks the card inside the transaction
-//   // (findByIdForUpdate) so two near-simultaneous confirms on the same
-//   // card can't both read the same starting balance.
-//   //
-//   // Response shape is doc-exact: {deviceId, requestId, confirmedSucces}
-//   // ONLY - no balance fields. The doc's own diagram confirms the
-//   // screen updates from CARD_SWIPE/GET_BPARAM, never from this
-//   // response.
 //   async confirmPlay(
 //     device: Device,
 //     body: { cardNo: string; requestId: number; gameStatus: string },
@@ -439,9 +388,6 @@
 //           );
 //           if (!card) return;
 
-//           // Game Card path: no money touched at all, so no balance to
-//           // update - just increment the entitlement's play count.
-//           // Customer cards fall through to the money logic below.
 //           if (card.cardType !== "customer") {
 //             const entitlement =
 //               await cardGameEntitlementRepository.findActiveForCardAndDeviceForUpdate(
@@ -488,17 +434,13 @@
 //                 balanceAfterBonus: card.bonusBalance,
 //                 balanceAfterTickets: card.ticketBalance,
 //                 cardType: card.cardType,
+//                 deviceId: device.id, // FIXED - was missing, needed by the Usage Report to show which machine
 //               },
 //               transaction,
 //             );
 //             return;
 //           }
 
-//           // VIP pricing, matching cardSwipe's calculation exactly.
-//           // findByIdForUpdate (used for `card` here) doesn't
-//           // eager-load Customer, so isVip needs its own small lookup
-//           // - a plain read, no lock needed, since VIP status isn't
-//           // something this transaction is changing.
 //           const customerRecord = card.customerId
 //             ? await Customer.findOne({
 //                 where: { id: card.customerId, tenantId: device.tenantId },
@@ -509,8 +451,6 @@
 //           const price = effectivePrice(device, isVip);
 //           const currentMain = parseFloat(card.mainBalance);
 //           const currentBonus = parseFloat(card.bonusBalance);
-//           // FIXED - main balance drains FIRST, bonus only covers
-//           // whatever's left over.
 //           const mainUsed = Math.min(currentMain, price);
 //           const bonusUsed = price - mainUsed;
 //           const newMain = (currentMain - mainUsed).toFixed(2);
@@ -546,6 +486,7 @@
 //               balanceAfterBonus: newBonus,
 //               balanceAfterTickets: card.ticketBalance,
 //               cardType: card.cardType,
+//               deviceId: device.id, // FIXED - was missing, needed by the Usage Report to show which machine
 //             },
 //             transaction,
 //           );
@@ -580,11 +521,6 @@
 //     );
 //   }
 
-//   // Doc §3.6 - requestId is spec-mandated for dedup (direct quote from
-//   // the doc). ticketType=1 sends cardNo="". Row-locked, and uses the
-//   // "ticket_credit" type/amountTickets/balanceAfterTickets fields that
-//   // actually exist on your wallet_transactions table - "credit" isn't
-//   // a valid ENUM value there and would fail the insert outright.
 //   async winTickets(
 //     device: Device,
 //     body: {
@@ -640,14 +576,13 @@
 //             balanceAfterMain: card.mainBalance,
 //             balanceAfterBonus: card.bonusBalance,
 //             balanceAfterTickets: newTicketBalance,
+//             deviceId: device.id, // NEW - consistent device tracking on every wallet transaction
 //           },
 //           transaction,
 //         );
 //       });
 //     }
 
-//     // Re-fetch with Customer for the response - cardRef above has no
-//     // name loaded, and may be stale (pre-lock) or null (ticketType=1).
 //     const cardForResponse = body.cardNo
 //       ? await cardRepository.findByRfidForTenantWithCustomer(
 //           device.tenantId,
@@ -671,11 +606,6 @@
 //     );
 //   }
 
-//   // Doc §5.2 - ticket-deposit machines. Not testable without that
-//   // hardware yet, but wired up correctly. Row-locked, uses "ticket_deposit"
-//   // type. No requestId on this endpoint per the doc - referenceId is a
-//   // best-effort substitute, worth asking the vendor whether a real dedup
-//   // id exists for this event.
 //   async saveTicket(
 //     device: Device,
 //     body: { comment?: string; value: number; cardNo: string },
@@ -723,6 +653,7 @@
 //             balanceAfterMain: card.mainBalance,
 //             balanceAfterBonus: card.bonusBalance,
 //             balanceAfterTickets: newTicketBalance,
+//             deviceId: device.id, // NEW
 //           },
 //           transaction,
 //         );
@@ -741,6 +672,8 @@ import sequelize from "../db/models/sequelize";
 import Device from "../db/models/device";
 import SoftPlaySession from "../db/models/softPlaySession";
 import Customer from "../db/models/customer";
+import DeviceThemeAsset from "../db/models/deviceThemeAsset";
+import DeviceFirmwareVersion from "../db/models/deviceFirmwareVersion";
 import cardRepository from "../repositories/card.repository";
 import walletTransactionRepository from "../repositories/wallettrnasaction.repository";
 import { signResponseResult } from "../utils/helpers/sign.helper";
@@ -798,6 +731,17 @@ function effectivePrice(device: Device, isVip: boolean): number {
   return parseFloat(device.price);
 }
 
+// §3.2 DEV_INFO's V15/V22 additions (ticketType, DBPInterval,
+// numberOfPulses), per-device from the columns added in this round -
+// falls back to sane defaults for devices created before this change.
+function buildDeviceInfoExtras(device: Device) {
+  return {
+    ticketType: device.ticketType ?? 1, // 0: E-ticket, 1: Physical - this tenant's real hardware always dispenses physical
+    DBPInterval: device.dbpInterval ?? 60,
+    numberOfPulses: device.numberOfPulses ?? 1,
+  };
+}
+
 class ReaderGatewayService {
   getTime() {
     return {
@@ -813,6 +757,7 @@ class ReaderGatewayService {
       {
         ...DEFAULT_DEVICE_CONFIG,
         ...((device.config as Record<string, unknown>) ?? {}),
+        ...buildDeviceInfoExtras(device),
         disableState: device.status === "active" ? 0 : 1,
       },
       device,
@@ -832,6 +777,27 @@ class ReaderGatewayService {
         device,
       );
     }
+
+    // "Only Save Ticket" mode (§3.3). Already a valid value per
+    // device.controller.ts's own Swagger docs, but GET_BPARAM never
+    // had a branch for it before. The doc gives no dedicated scTmpId
+    // for this state, so this reuses the plain template (scTmpId
+    // "0") with save-ticket wording - a judgment call in the absence
+    // of a specified template.
+    if (device.balanceCheckDevice === 2) {
+      return wrap(
+        {
+          balanceCheckDevice: 2,
+          scTmpId: "0",
+          scTmpTxtId00: "Insert Tickets",
+          scTmpTxtId01: "to Save",
+          scTmpTxtId02: "",
+          ledLightColor: "0,255,0",
+        },
+        device,
+      );
+    }
+
     if (device.balanceCheckDevice === 3) {
       return wrap(
         {
@@ -896,11 +862,6 @@ class ReaderGatewayService {
       );
     }
 
-    // NEW - distinct message for a blocked card, instead of a generic
-    // "CARD NOT FOUND" - staff can immediately tell the difference
-    // between "no such card" and "this card was deliberately blocked"
-    // (e.g. reported lost/stolen). Still scTmpId "3" / red LED, same
-    // as every other rejection - just clearer text for this one case.
     if (card.status === "blocked") {
       return wrap(
         {
@@ -1009,7 +970,6 @@ class ReaderGatewayService {
 
       const display =
         GAME_CARD_DISPLAY[card.cardType as keyof typeof GAME_CARD_DISPLAY];
-      // here, so this can never go negative.
       const playsRemaining =
         entitlement.maxPlays != null
           ? `${entitlement.maxPlays - entitlement.playsUsed - 1} plays left`
@@ -1041,13 +1001,13 @@ class ReaderGatewayService {
           cardNo: card.rfidUid,
           name,
           scTmpId: "6",
-          scTmpTxtId60: "Main Points",
+          scTmpTxtId60: "Cash Balance",
           scTmpTxtId61: `${card.mainBalance}`,
-          scTmpTxtId62: "Bonus Points",
+          scTmpTxtId62: "BonusBalance",
           scTmpTxtId63: `${card.bonusBalance}`,
-          scTmpTxtId64: "Total Points",
-          scTmpTxtId65: `${card.totalBalance}`,
-          scTmpTxtId66: "Total Tickets",
+          scTmpTxtId64: "TimePlay Balance",
+          scTmpTxtId65: `${card.timePlayBalance ?? 0}`,
+          scTmpTxtId66: "Ticket Balance",
           scTmpTxtId67: `${card.ticketBalance ?? 0}`,
           ledLightColor: "0,255,0",
           displayTime: 5,
@@ -1171,7 +1131,7 @@ class ReaderGatewayService {
                 balanceAfterBonus: card.bonusBalance,
                 balanceAfterTickets: card.ticketBalance,
                 cardType: card.cardType,
-                deviceId: device.id, // FIXED - was missing, needed by the Usage Report to show which machine
+                deviceId: device.id,
               },
               transaction,
             );
@@ -1223,7 +1183,7 @@ class ReaderGatewayService {
               balanceAfterBonus: newBonus,
               balanceAfterTickets: card.ticketBalance,
               cardType: card.cardType,
-              deviceId: device.id, // FIXED - was missing, needed by the Usage Report to show which machine
+              deviceId: device.id,
             },
             transaction,
           );
@@ -1273,6 +1233,15 @@ class ReaderGatewayService {
       referenceId,
     );
 
+    // Per the doc: "When ticketType=1, cardNo is set to """. This
+    // tenant's hardware always reports ticketType=1 (Physical), so
+    // cardNo will genuinely always arrive empty here in practice -
+    // meaning this credit-to-card block never runs for this tenant's
+    // real machines. That's doc-consistent behavior, not a bug: a
+    // physical-ticket machine just dispenses tickets; SAVE_TICKET is
+    // the separate event that actually deposits counted tickets onto
+    // a card. Left exactly as-is pending explicit confirmation to
+    // change it.
     const cardRef = body.cardNo
       ? await cardRepository.findByRfidForTenant(device.tenantId, body.cardNo)
       : null;
@@ -1313,7 +1282,13 @@ class ReaderGatewayService {
             balanceAfterMain: card.mainBalance,
             balanceAfterBonus: card.bonusBalance,
             balanceAfterTickets: newTicketBalance,
-            deviceId: device.id, // NEW - consistent device tracking on every wallet transaction
+            deviceId: device.id,
+            // body.ticketType (0: E-ticket, 1: Physical, sent on
+            // every WIN_TICKETS call) is now genuinely persisted on
+            // wallet_transactions.ticket_type. Falls back to 1
+            // (Physical) to match this tenant's real hardware when
+            // the reader omits it.
+            ticketType: (body.ticketType as 0 | 1) ?? 1,
           },
           transaction,
         );
@@ -1390,7 +1365,7 @@ class ReaderGatewayService {
             balanceAfterMain: card.mainBalance,
             balanceAfterBonus: card.bonusBalance,
             balanceAfterTickets: newTicketBalance,
-            deviceId: device.id, // NEW
+            deviceId: device.id,
           },
           transaction,
         );
@@ -1398,6 +1373,119 @@ class ReaderGatewayService {
     }
 
     return wrap({ ticket: newTicketBalance, displayTime: 5 }, device);
+  }
+
+  // §3.7 getDeviceTheme. Reads device.theme (populated by the
+  // admin-side theme upload, not by this call) and reformats it into
+  // the vendor's exact response shape. Also tells the reader whether
+  // a firmware update is pending by comparing the version it reports
+  // (ModuleVer, confirmed as the field the vendor's own demo tool
+  // compares against) to whichever firmware row is currently marked
+  // isCurrent.
+  async getDeviceTheme(
+    device: Device,
+    body: { deviceId: string; ModuleVer?: string; ReaderVer?: string },
+  ) {
+    const theme = (device.theme as Record<string, any>) ?? {};
+
+    const currentFirmware = await DeviceFirmwareVersion.findOne({
+      where: { isCurrent: true },
+    });
+    const deviceVersion = body.ModuleVer ?? body.ReaderVer;
+    const updateFirmware =
+      currentFirmware &&
+      deviceVersion &&
+      deviceVersion !== currentFirmware.version
+        ? 1
+        : 0;
+
+    // Matches the doc field-for-field. soundTicket/soundCoin/
+    // idleAdState/idleAdInterval always present with defaults (the
+    // doc shows them present in every example); shopLogo/back/
+    // updateFirmware/imageList are OMITTED entirely when there's
+    // nothing to say ("没有时，无此属性" appears next to each of
+    // these in the doc).
+    const result: Record<string, unknown> = {
+      soundTicket: theme.soundTicket ?? 1,
+      soundCoin: theme.soundCoin ?? 1,
+      idleAdState: theme.idleAdState ?? 0,
+      idleAdInterval: theme.idleAdInterval ?? 3,
+    };
+    if (theme.shopLogo) result.shopLogo = theme.shopLogo;
+    if (theme.backImg || theme.frontColor) {
+      result.back = {
+        ...(theme.backImg ? { backImg: theme.backImg } : {}),
+        ...(theme.frontColor ? { frontColor: theme.frontColor } : {}),
+      };
+    }
+    if (Array.isArray(theme.imageList) && theme.imageList.length > 0) {
+      // Doc shows imageList as an array of {path: "..."} OBJECTS,
+      // not plain filename strings.
+      result.imageList = theme.imageList
+        .slice(0, 3)
+        .map((img: any) => ({ path: img.path }));
+    }
+    if (updateFirmware) result.updateFirmware = 1;
+
+    return wrap(result, device);
+  }
+
+  // §3.8 DownloadImg. Looks the image up by filename ALONE
+  // (device_theme_assets.filename has a UNIQUE constraint) - the
+  // vendor protocol's own DownloadImg request carries no deviceId at
+  // all, so filenames are server-generated UUIDs at upload time
+  // (see device.service.ts's updateDeviceTheme), making this lookup
+  // both fast (indexed) and safe (a filename can never be guessed
+  // across tenants). Images here are always well under the vendor's
+  // own stated size limits (65-100KB), so this always returns the
+  // FULL file regardless of the offset/len the reader asked for - no
+  // chunking needed at this size.
+  async downloadImg(params: {
+    name: string;
+    type: number;
+  }): Promise<{ buffer: Buffer; contentType: string } | null> {
+    const asset = await DeviceThemeAsset.findOne({
+      where: { filename: params.name },
+    });
+    if (!asset) return null;
+
+    const res = await fetch(asset.cloudinaryUrl);
+    if (!res.ok) return null;
+    const arrayBuffer = await res.arrayBuffer();
+    return {
+      buffer: Buffer.from(arrayBuffer),
+      contentType: res.headers.get("content-type") ?? "image/png",
+    };
+  }
+
+  // §3.9 getUpdateFile. Genuinely chunked, unlike downloadImg -
+  // firmware files run 1MB+, so offset+len is respected via an HTTP
+  // Range request against Cloudinary's own CDN URL (Cloudinary
+  // supports Range on "raw" resources), rather than fetching and
+  // re-slicing the whole file on every chunk request. deviceId is
+  // present in the vendor doc's own getUpdateFile example, unlike
+  // DownloadImg, so no filename-based workaround is needed here.
+  async getUpdateFile(params: {
+    deviceId: string;
+    currver: string;
+    offset: number;
+    len: number;
+  }): Promise<{ buffer: Buffer; totalSize: number } | null> {
+    const firmware = await DeviceFirmwareVersion.findOne({
+      where: { isCurrent: true },
+    });
+    if (!firmware) return null;
+
+    const rangeEnd = params.offset + params.len - 1;
+    const res = await fetch(firmware.fileUrl, {
+      headers: { Range: `bytes=${params.offset}-${rangeEnd}` },
+    });
+    if (!res.ok && res.status !== 206) return null;
+    const arrayBuffer = await res.arrayBuffer();
+    return {
+      buffer: Buffer.from(arrayBuffer),
+      totalSize: firmware.fileSizeBytes,
+    };
   }
 }
 
