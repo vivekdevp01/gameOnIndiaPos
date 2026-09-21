@@ -2210,6 +2210,7 @@ class ReaderGatewayService {
     device: Device,
     body: { deviceId: string; ModuleVer?: string; ReaderVer?: string },
   ) {
+    console.log("[DEBUG getDeviceTheme] raw body:", JSON.stringify(body));
     const theme = (device.theme as Record<string, any>) ?? {};
 
     const currentFirmware = await DeviceFirmwareVersion.findOne({
