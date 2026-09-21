@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && npm run copy-templates",
+    "copy-templates": "mkdir -p dist/templates && cp -r src/templates/*.hbs dist/templates/",
     "start": "npm run migrate && node dist/server.js",
     "dev": "nodemon src/server.ts",
     "migrate": "sequelize-cli db:migrate",
