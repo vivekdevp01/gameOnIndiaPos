@@ -2686,24 +2686,67 @@ class CardService {
       where.createdAt = { [Op.between]: [start, end] };
     }
 
+    //   const assignments = await PartyCardAssignment.findAll({
+    //     where,
+    //     order: [["createdAt", "ASC"]],
+    //   });
+
+    //   return {
+    //     label: trimmedLabel,
+    //     totalCards: assignments.length,
+    //     cards: assignments.map((a) => ({
+    //       id: a.id,
+    //       cardId: a.cardId,
+    //       rfidUid: a.rfidUid,
+    //       partyLabel: a.partyLabel,
+    //       expiresAt: a.expiresAt,
+    //       assignedAt: a.createdAt,
+    //       isVoided: a.isVoided,
+    //       voidReason: a.voidReason,
+    //     })),
+    //   };
+    // }
     const assignments = await PartyCardAssignment.findAll({
       where,
       order: [["createdAt", "ASC"]],
     });
 
+    // NEW - the actual fix for "decommissioned status disappears on
+    // reopen". This used to only carry the assignment's OWN history
+    // (label, voided-or-not) - never the physical card's CURRENT
+    // live status. So "is this card decommissioned" had nowhere real
+    // to come from, and the frontend had to track it in throwaway
+    // local state that reset every time the modal was reopened. One
+    // batch lookup of the actual Card rows fixes that permanently.
+    const cardIds = [...new Set(assignments.map((a) => a.cardId))];
+    const liveCards = cardIds.length
+      ? await Card.findAll({
+          where: { id: cardIds, tenantId: creator.tenantId },
+          attributes: ["id", "cardType", "status"],
+        })
+      : [];
+    const liveCardById = new Map(liveCards.map((c) => [c.id, c]));
+
     return {
       label: trimmedLabel,
       totalCards: assignments.length,
-      cards: assignments.map((a) => ({
-        id: a.id,
-        cardId: a.cardId,
-        rfidUid: a.rfidUid,
-        partyLabel: a.partyLabel,
-        expiresAt: a.expiresAt,
-        assignedAt: a.createdAt,
-        isVoided: a.isVoided,
-        voidReason: a.voidReason,
-      })),
+      cards: assignments.map((a) => {
+        const liveCard = liveCardById.get(a.cardId);
+        return {
+          id: a.id,
+          cardId: a.cardId,
+          rfidUid: a.rfidUid,
+          partyLabel: a.partyLabel,
+          expiresAt: a.expiresAt,
+          assignedAt: a.createdAt,
+          isVoided: a.isVoided,
+          voidReason: a.voidReason,
+          // NEW - the card's REAL current state, straight from the
+          // cards table, not inferred or remembered client-side.
+          isDecommissioned: liveCard ? liveCard.cardType === "customer" : true,
+          liveCardStatus: liveCard?.status ?? null,
+        };
+      }),
     };
   }
 
