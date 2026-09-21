@@ -322,6 +322,27 @@ export async function getDeviceThemeHandler(
 // event uses. No device lookup here at all - the doc's own example
 // URL carries no deviceId, and downloadImg() looks the file up by
 // filename alone (see the service's comment on why that's safe).
+// export async function downloadImgHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   try {
+//     const name = String(req.query.name ?? "");
+//     const type = Number(req.query.type ?? 0);
+//     logger.info(`[ReaderGateway] DownloadImg`, { name, type });
+
+//     const file = await readerGatewayService.downloadImg({ name, type });
+//     if (!file) {
+//       res.status(404).end();
+//       return;
+//     }
+//     res.set("Content-Type", file.contentType);
+//     res.send(file.buffer);
+//   } catch (err) {
+//     next(err);
+//   }
+// }
 export async function downloadImgHandler(
   req: Request,
   res: Response,
@@ -330,9 +351,21 @@ export async function downloadImgHandler(
   try {
     const name = String(req.query.name ?? "");
     const type = Number(req.query.type ?? 0);
-    logger.info(`[ReaderGateway] DownloadImg`, { name, type });
 
     const file = await readerGatewayService.downloadImg({ name, type });
+
+    // FIXED - now logs whether the lookup actually succeeded, and
+    // the resulting byte-size/content-type - without this, a 404
+    // (asset row missing, or Cloudinary fetch failing) looked
+    // identical in the logs to a genuine success.
+    logger.info(`[ReaderGateway] DownloadImg`, {
+      name,
+      type,
+      found: !!file,
+      contentType: file?.contentType,
+      bytes: file?.buffer?.length,
+    });
+
     if (!file) {
       res.status(404).end();
       return;
