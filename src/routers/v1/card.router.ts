@@ -28,6 +28,7 @@ import {
   blockCardHandler,
   getCardsByPartyLabelHandler,
   voidPartyCardAssignmentHandler,
+  getRecentPartyLabelsHandler,
 } from "../../controllers/card.controller";
 import { validateRequestBody } from "../../validators";
 import {
@@ -716,5 +717,10 @@ cardRouter.post(
   "/party-assignments/:assignmentId/void",
   authorize("tenant_super_admin", "location_admin"),
   voidPartyCardAssignmentHandler,
+);
+cardRouter.get(
+  "/party-labels/recent",
+  authorize("tenant_super_admin", "location_admin"),
+  getRecentPartyLabelsHandler,
 );
 export default cardRouter;

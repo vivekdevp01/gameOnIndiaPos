@@ -2933,6 +2933,60 @@ class CardService {
       return { cardId, rfidUid: card.rfidUid, status: "decommissioned" };
     });
   }
+  // NEW - "existing party select karo, ya naya type karo" - distinct
+  // party labels from TODAY (same-day scope, matching
+  // getCardsByPartyLabel's own default), so a manager issuing a
+  // second/third card for an already-running party sees it as a
+  // one-click suggestion instead of having to retype the exact same
+  // label (and risk a typo that would split one party into two
+  // separate counts). Voided assignments are excluded - a voided
+  // label was a mistake, shouldn't be suggested back.
+  async getRecentPartyLabels(
+    creator: CreatorContext,
+    filters: { locationId?: string; date?: string } = {},
+  ) {
+    const where: any = {
+      tenantId: creator.tenantId,
+      isVoided: false,
+      partyLabel: { [Op.ne]: null },
+    };
+
+    if (creator.role !== "tenant_super_admin") {
+      where.locationId = { [Op.in]: creator.locationIds };
+    }
+    if (
+      filters.locationId &&
+      (creator.role === "tenant_super_admin" ||
+        creator.locationIds.includes(filters.locationId))
+    ) {
+      where.locationId = filters.locationId;
+    }
+
+    const dateStr = filters.date ?? new Date().toISOString().slice(0, 10);
+    const start = new Date(`${dateStr}T00:00:00.000`);
+    const end = new Date(`${dateStr}T23:59:59.999`);
+    where.createdAt = { [Op.between]: [start, end] };
+
+    const assignments = await PartyCardAssignment.findAll({
+      where,
+      order: [["createdAt", "DESC"]],
+      attributes: ["partyLabel", "createdAt"],
+    });
+
+    // Dedupe by label, most-recently-assigned first (assignments are
+    // already DESC-ordered, so the first occurrence of each label is
+    // its most recent one).
+    const seen = new Set<string>();
+    const labels: string[] = [];
+    for (const a of assignments) {
+      if (a.partyLabel && !seen.has(a.partyLabel)) {
+        seen.add(a.partyLabel);
+        labels.push(a.partyLabel);
+      }
+    }
+
+    return { labels };
+  }
 }
 
 export default new CardService();

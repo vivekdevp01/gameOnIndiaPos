@@ -662,3 +662,21 @@ export async function voidPartyCardAssignmentHandler(
     success: true,
   });
 }
+
+export async function getRecentPartyLabelsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await cardService.getRecentPartyLabels(creator, {
+    locationId: req.query.locationId as string | undefined,
+    date: req.query.date as string | undefined,
+  });
+
+  res.status(StatusCodes.OK).json({
+    message: "Recent party labels retrieved",
+    data: result,
+    success: true,
+  });
+}
