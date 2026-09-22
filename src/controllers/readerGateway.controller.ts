@@ -625,12 +625,10 @@ export async function downloadImgHandler(
   res: Response,
   next: NextFunction,
 ) {
+  const startedAt = Date.now(); // NEW
   try {
     const name = String(req.query.name ?? "");
     const type = Number(req.query.type ?? 0);
-    // NEW - log whatever Range header the reader actually sends, so
-    // we can confirm whether it's requesting chunked downloads even
-    // for images (not just firmware).
     const rangeHeader = req.headers.range;
 
     const file = await readerGatewayService.downloadImg({ name, type });
@@ -641,38 +639,9 @@ export async function downloadImgHandler(
       found: !!file,
       contentType: file?.contentType,
       bytes: file?.buffer?.length,
-      rangeHeader, // NEW
+      rangeHeader: rangeHeader || "NONE",
+      durationMs: Date.now() - startedAt, // NEW
     });
-
-    if (!file) {
-      res.status(404).end();
-      return;
-    }
-
-    // FIXED - if the reader sends a Range header (matching its
-    // getUpdateFile chunking behavior), honor it with a proper 206
-    // Partial Content response instead of always returning the full
-    // file as a 200 - a reader whose download logic is chunk-based
-    // may otherwise never register the download as progressing.
-    if (rangeHeader) {
-      const match = /bytes=(\d+)-(\d+)?/.exec(rangeHeader);
-      const start = match ? Number(match[1]) : 0;
-      const end = match && match[2] ? Number(match[2]) : file.buffer.length - 1;
-      const chunk = file.buffer.subarray(start, end + 1);
-
-      res.status(206);
-      res.set("Content-Type", file.contentType);
-      res.set("Content-Range", `bytes ${start}-${end}/${file.buffer.length}`);
-      res.set("Accept-Ranges", "bytes");
-      res.set("x-no-compression", "1");
-      res.send(chunk);
-      return;
-    }
-
-    res.set("Content-Type", file.contentType);
-    res.set("Accept-Ranges", "bytes");
-    res.set("x-no-compression", "1");
-    res.send(file.buffer);
   } catch (err) {
     next(err);
   }
