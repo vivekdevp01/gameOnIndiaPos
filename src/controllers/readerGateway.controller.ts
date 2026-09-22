@@ -625,7 +625,7 @@ export async function downloadImgHandler(
   res: Response,
   next: NextFunction,
 ) {
-  const startedAt = Date.now(); // NEW
+  const startedAt = Date.now();
   try {
     const name = String(req.query.name ?? "");
     const type = Number(req.query.type ?? 0);
@@ -640,8 +640,30 @@ export async function downloadImgHandler(
       contentType: file?.contentType,
       bytes: file?.buffer?.length,
       rangeHeader: rangeHeader || "NONE",
-      durationMs: Date.now() - startedAt, // NEW
+      durationMs: Date.now() - startedAt,
     });
+
+    if (!file) {
+      res.status(404).end();
+      return;
+    }
+
+    // FIXED - always respond with the SAME 206 + Content-Range shape
+    // getUpdateFile uses for firmware, even when the reader didn't
+    // send an explicit Range header. The reader's progress-bar
+    // reported staying stuck at 0% despite the file downloading
+    // correctly (confirmed via curl and server logs) - the working
+    // theory is its progress-tracking is shared code with the
+    // firmware-update path, and only ever reads the total size from
+    // Content-Range's third number, never from a plain 200 response's
+    // Content-Length.
+    const total = file.buffer.length;
+    res.status(206);
+    res.set("Content-Type", file.contentType);
+    res.set("Content-Range", `bytes 0-${total - 1}/${total}`);
+    res.set("Accept-Ranges", "bytes");
+    res.set("x-no-compression", "1");
+    res.send(file.buffer);
   } catch (err) {
     next(err);
   }
