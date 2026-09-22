@@ -150,11 +150,17 @@ const MAX_RAW_SIZE_BYTES = 50 * 1024 * 1024; // 50MB - firmware files
 // environment as "https://pos.gameonplay.in", the custom domain) -
 // not a new APP_BASE_URL var, matching the naming this codebase
 // already uses elsewhere for the same purpose.
+// FIXED - uses APP_BASE_URL (points at Railway's own raw domain),
+// NOT BACKEND_BASE_URL (the custom domain, pos.gameonplay.in). The
+// custom domain's own routing/proxy setup may not forward /files/*
+// paths through to this service - pointing file-serving URLs
+// straight at Railway's domain sidesteps that entirely, independent
+// of however the custom domain is configured.
 function buildPublicUrl(key: string): string {
-  const base = process.env.BACKEND_BASE_URL?.replace(/\/$/, "");
+  const base = process.env.APP_BASE_URL?.replace(/\/$/, "");
   if (!base) {
     throw new Error(
-      "BACKEND_BASE_URL environment variable is not set - cannot build a valid file URL",
+      "APP_BASE_URL environment variable is not set - cannot build a valid file URL",
     );
   }
   return `${base}/files/${key}`;
