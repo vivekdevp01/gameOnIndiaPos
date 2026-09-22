@@ -2474,7 +2474,7 @@ class ReaderGatewayService {
           scTmpTxtId11: `Price:${device.price}`,
           scTmpTxtId13: `VIP:${device.vipPrice}`,
           scTmpTxtId12: "",
-          ledLightColor: "0,255,0",
+          ledLightColor: "0,0,0",
         },
         device,
       );
