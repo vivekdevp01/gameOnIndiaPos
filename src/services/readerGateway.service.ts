@@ -2512,7 +2512,7 @@ class ReaderGatewayService {
           ledLightColor: "255,0,0",
           displayTime: 5,
         },
-        device,\
+        device,
       );
     }
 
