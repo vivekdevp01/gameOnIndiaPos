@@ -19,6 +19,7 @@ import { attachCorrelationIdMiddleware } from "./middlewares/correlation.middlew
 import { swaggerSpec } from "./config/swagger.config";
 import { startScheduler } from "./cron/scheduler";
 import healthRouter from "./routers/v1/health.router";
+import filesRouter from "./routers/v1/files.router";
 // import readerGatewayRouter from "./routers/v1/readerGateway.router";
 const app = express();
 
@@ -54,7 +55,7 @@ app.use("/api/v2", v2Router);
 /**
  * Add the error handler middleware
  */
-
+app.use("/files", filesRouter);
 app.use(appErrorHandler);
 app.use(genericErrorHandler);
 
