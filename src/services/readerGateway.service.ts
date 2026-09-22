@@ -2505,7 +2505,6 @@ class ReaderGatewayService {
           requestId: body.requestId,
           cardNo: body.cardNo,
           authorisedToPlay: 0,
-          soundCoin: 1,
           scTmpId: "3",
           scTmpTxtId30: "CARD NOT",
           scTmpTxtId31: "FOUND",
@@ -2513,7 +2512,7 @@ class ReaderGatewayService {
           ledLightColor: "255,0,0",
           displayTime: 5,
         },
-        device,
+        device,\
       );
     }
 
