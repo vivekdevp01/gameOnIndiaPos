@@ -247,6 +247,37 @@ class DeviceFirmwareService {
       return target;
     });
   }
+  // NEW - a genuine hard-delete, unlike this codebase's usual
+  // never-delete/flip-a-flag pattern (wallet_transactions.isReversed,
+  // party_card_assignments.isVoided). Those exist for audit/reporting
+  // trails; a firmware row has none of that significance - it's
+  // purely "which file does a reader currently download," and a row
+  // pointing at a now-stale storage backend (e.g. the old Cloudinary
+  // upload, from before the S3 migration) has zero value once
+  // replaced. Lets a version string be reused immediately - the
+  // device's own ModuleVer is a fixed real-world number we don't
+  // control, so "just pick a different version string" isn't a real
+  // option here the way it would be for most unique-constraint
+  // conflicts.
+  async deleteVersion(creator: CreatorContext, id: string) {
+    if (creator.role !== "tenant_super_admin") {
+      throw new ForbiddenError("Only a tenant admin can delete firmware");
+    }
+    const tenant = await Tenant.findByPk(creator.tenantId);
+    if (!tenant?.isInternal) {
+      throw new ForbiddenError(
+        "Firmware management is available for internal tenants only",
+      );
+    }
+
+    const target = await DeviceFirmwareVersion.findByPk(id);
+    if (!target) {
+      throw new BadRequestError("Firmware version not found");
+    }
+
+    await target.destroy();
+    return { deleted: true, version: target.version };
+  }
 }
 
 export default new DeviceFirmwareService();

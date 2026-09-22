@@ -6,6 +6,7 @@ import {
   listFirmwareHandler,
   getCurrentFirmwareHandler,
   setCurrentFirmwareHandler,
+  deleteFirmwareVersionHandler,
 } from "../../controllers/deviceFirmware.controller";
 import { authenticate } from "../../middlewares/authenticate.middleware";
 import { authorize } from "../../middlewares/authorize.middleware";
@@ -128,6 +129,11 @@ deviceFirmwareRouter.patch(
   "/:id/set-current",
   authorize("tenant_super_admin"),
   setCurrentFirmwareHandler,
+);
+deviceFirmwareRouter.delete(
+  "/:id",
+  authorize("tenant_super_admin"),
+  deleteFirmwareVersionHandler,
 );
 
 export default deviceFirmwareRouter;

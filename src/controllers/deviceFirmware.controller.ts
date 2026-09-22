@@ -79,3 +79,20 @@ export async function setCurrentFirmwareHandler(
     success: true,
   });
 }
+
+export async function deleteFirmwareVersionHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await deviceFirmwareService.deleteVersion(
+    creator,
+    req.params.id,
+  );
+  res.status(StatusCodes.OK).json({
+    message: `Firmware version "${result.version}" deleted`,
+    data: result,
+    success: true,
+  });
+}
