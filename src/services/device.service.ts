@@ -1068,7 +1068,7 @@ class DeviceService {
     }[] = [];
 
     if (data.shopLogoUrl) {
-      const filename = `${shortId()}.webp`;
+      const filename = `${shortId()}.png`;
       nextTheme.shopLogo = filename;
       assetRows.push({
         filename,
@@ -1077,7 +1077,7 @@ class DeviceService {
       });
     }
     if (data.backImgUrl) {
-      const filename = `${shortId()}.webp`;
+      const filename = `${shortId()}.png`;
       nextTheme.backImg = filename;
       assetRows.push({
         filename,
@@ -1095,7 +1095,7 @@ class DeviceService {
       nextTheme.soundTicket = data.soundTicket;
     if (data.adImageUrls) {
       const imageList = data.adImageUrls.slice(0, 3).map((url) => {
-        const filename = `${shortId()}.webp`;
+        const filename = `${shortId()}.png`;
         assetRows.push({ filename, assetType: "ad", cloudinaryUrl: url });
         return { path: filename };
       });
