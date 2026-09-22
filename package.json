@@ -17,6 +17,7 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1137.0",
     "@phonepe-pg/pg-sdk-node": "^2.0.6",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.11.0",
@@ -39,6 +40,7 @@
     "resend": "^6.28.0",
     "sequelize": "^6.37.8",
     "sequelize-cli": "^6.6.5",
+    "sharp": "^0.35.4",
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1",
     "ts-node": "^10.9.2",

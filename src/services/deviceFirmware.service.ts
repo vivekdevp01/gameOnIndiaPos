@@ -1,6 +1,7 @@
 // // src/services/deviceFirmware.service.ts
 // import DeviceFirmwareVersion from "../db/models/deviceFirmwareVersion";
 // import User from "../db/models/user";
+// import Tenant from "../db/models/tenant";
 // import uploadService from "./upload.service";
 // import sequelize from "../db/models/sequelize";
 // import { BadRequestError, ForbiddenError } from "../utils/errors/app.error";
@@ -14,10 +15,15 @@
 // class DeviceFirmwareService {
 //   // Deliberately NOT branch-scoped - firmware is a hardware-model
 //   // concern (T12A/P08A), shared across every tenant's readers, not
-//   // per-tenant business data. Only tenant_super_admin can upload,
-//   // precisely because a bad firmware push could affect every reader
-//   // everywhere, not just one branch - unlike device theme, which is
-//   // scoped per-branch and open to location_admin too.
+//   // per-tenant business data.
+//   //
+//   // FIXED - firmware being global (no tenantId column at all) means
+//   // a plain tenant_super_admin check was a real cross-tenant risk:
+//   // any future paying tenant's own admin could push firmware that
+//   // breaks every OTHER tenant's hardware too. Restricted to the
+//   // platform owner's own internal tenant, same gate as
+//   // eodEmailSettings.controller.ts's isInternal check - not just
+//   // "an admin somewhere," but specifically this company's own admin.
 //   async uploadNewVersion(
 //     creator: CreatorContext,
 //     version: string,
@@ -25,6 +31,12 @@
 //   ) {
 //     if (creator.role !== "tenant_super_admin") {
 //       throw new ForbiddenError("Only a tenant admin can upload firmware");
+//     }
+//     const tenant = await Tenant.findByPk(creator.tenantId);
+//     if (!tenant?.isInternal) {
+//       throw new ForbiddenError(
+//         "Firmware management is available for internal tenants only",
+//       );
 //     }
 //     if (!version || !version.trim()) {
 //       throw new BadRequestError("A version string is required");
@@ -74,14 +86,24 @@
 //     return DeviceFirmwareVersion.findOne({ where: { isCurrent: true } });
 //   }
 
-//   // NEW - lets a super admin manually roll back to an older version
+//   // Lets a super admin manually roll back to an older version
 //   // without re-uploading the same file again (the file is already
 //   // sitting in Cloudinary from its original upload) - just flips
 //   // which row is marked current.
+//   //
+//   // FIXED - same isInternal gate as uploadNewVersion above, for the
+//   // same reason: this also mutates the single GLOBAL current-firmware
+//   // pointer that every tenant's readers check against.
 //   async setCurrentVersion(creator: CreatorContext, id: string) {
 //     if (creator.role !== "tenant_super_admin") {
 //       throw new ForbiddenError(
 //         "Only a tenant admin can change the active firmware version",
+//       );
+//     }
+//     const tenant = await Tenant.findByPk(creator.tenantId);
+//     if (!tenant?.isInternal) {
+//       throw new ForbiddenError(
+//         "Firmware management is available for internal tenants only",
 //       );
 //     }
 
@@ -121,15 +143,10 @@ interface CreatorContext {
 class DeviceFirmwareService {
   // Deliberately NOT branch-scoped - firmware is a hardware-model
   // concern (T12A/P08A), shared across every tenant's readers, not
-  // per-tenant business data.
-  //
-  // FIXED - firmware being global (no tenantId column at all) means
-  // a plain tenant_super_admin check was a real cross-tenant risk:
-  // any future paying tenant's own admin could push firmware that
-  // breaks every OTHER tenant's hardware too. Restricted to the
-  // platform owner's own internal tenant, same gate as
-  // eodEmailSettings.controller.ts's isInternal check - not just
-  // "an admin somewhere," but specifically this company's own admin.
+  // per-tenant business data. Restricted to the platform owner's own
+  // internal tenant (isInternal check) - not just "an admin
+  // somewhere," but specifically this company's own admin, since a
+  // bad push here affects every reader everywhere.
   async uploadNewVersion(
     creator: CreatorContext,
     version: string,
@@ -170,7 +187,13 @@ class DeviceFirmwareService {
       const created = await DeviceFirmwareVersion.create(
         {
           version: version.trim(),
-          fileUrl: uploaded.url,
+          // FIXED - uploadRawFile now returns { key, sizeBytes }, not
+          // { url, sizeBytes } (Railway Buckets are private, so
+          // there's no direct-fetchable URL to store). fileUrl now
+          // holds the raw S3 KEY - readerGateway.service.ts's
+          // getUpdateFile() fetches it via the S3 SDK directly, not
+          // a plain fetch(url) like it did under Cloudinary.
+          fileUrl: uploaded.key,
           fileSizeBytes: uploaded.sizeBytes,
           isCurrent: true,
           uploadedBy: creator.userId,
@@ -194,12 +217,8 @@ class DeviceFirmwareService {
 
   // Lets a super admin manually roll back to an older version
   // without re-uploading the same file again (the file is already
-  // sitting in Cloudinary from its original upload) - just flips
+  // sitting in the Bucket from its original upload) - just flips
   // which row is marked current.
-  //
-  // FIXED - same isInternal gate as uploadNewVersion above, for the
-  // same reason: this also mutates the single GLOBAL current-firmware
-  // pointer that every tenant's readers check against.
   async setCurrentVersion(creator: CreatorContext, id: string) {
     if (creator.role !== "tenant_super_admin") {
       throw new ForbiddenError(
