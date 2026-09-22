@@ -577,6 +577,49 @@ export async function getDeviceThemeHandler(
 // uses. No device lookup here at all - the doc's own example URL
 // carries no deviceId, and downloadImg() looks the file up by
 // filename alone (see the service's comment on why that's safe).
+// export async function downloadImgHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   try {
+//     const name = String(req.query.name ?? "");
+//     const type = Number(req.query.type ?? 0);
+
+//     const file = await readerGatewayService.downloadImg({ name, type });
+
+//     // Logs whether the lookup actually succeeded, and the resulting
+//     // byte-size/content-type - without this, a 404 (asset row
+//     // missing, or S3 fetch failing) looked identical in the logs to
+//     // a genuine success.
+//     logger.info(`[ReaderGateway] DownloadImg`, {
+//       name,
+//       type,
+//       found: !!file,
+//       contentType: file?.contentType,
+//       bytes: file?.buffer?.length,
+//     });
+
+//     if (!file) {
+//       res.status(404).end();
+//       return;
+//     }
+//     res.set("Content-Type", file.contentType);
+//     // FIXED - the actual root cause: without this, Express's
+//     // compression() middleware could gzip this binary response. Our
+//     // own byte-count logging above happens BEFORE compression runs,
+//     // so it always looked correct even though the physical reader -
+//     // a minimal embedded HTTP client that can't decode gzip - was
+//     // silently receiving corrupted bytes and discarding the file.
+//     // This header tells server.ts's compression filter to skip
+//     // compressing this specific response entirely.
+//     res.set("x-no-compression", "1");
+//     res.send(file.buffer);
+//   } catch (err) {
+//     next(err);
+//   }
+// }
+
 export async function downloadImgHandler(
   req: Request,
   res: Response,
@@ -585,41 +628,55 @@ export async function downloadImgHandler(
   try {
     const name = String(req.query.name ?? "");
     const type = Number(req.query.type ?? 0);
+    // NEW - log whatever Range header the reader actually sends, so
+    // we can confirm whether it's requesting chunked downloads even
+    // for images (not just firmware).
+    const rangeHeader = req.headers.range;
 
     const file = await readerGatewayService.downloadImg({ name, type });
 
-    // Logs whether the lookup actually succeeded, and the resulting
-    // byte-size/content-type - without this, a 404 (asset row
-    // missing, or S3 fetch failing) looked identical in the logs to
-    // a genuine success.
     logger.info(`[ReaderGateway] DownloadImg`, {
       name,
       type,
       found: !!file,
       contentType: file?.contentType,
       bytes: file?.buffer?.length,
+      rangeHeader, // NEW
     });
 
     if (!file) {
       res.status(404).end();
       return;
     }
+
+    // FIXED - if the reader sends a Range header (matching its
+    // getUpdateFile chunking behavior), honor it with a proper 206
+    // Partial Content response instead of always returning the full
+    // file as a 200 - a reader whose download logic is chunk-based
+    // may otherwise never register the download as progressing.
+    if (rangeHeader) {
+      const match = /bytes=(\d+)-(\d+)?/.exec(rangeHeader);
+      const start = match ? Number(match[1]) : 0;
+      const end = match && match[2] ? Number(match[2]) : file.buffer.length - 1;
+      const chunk = file.buffer.subarray(start, end + 1);
+
+      res.status(206);
+      res.set("Content-Type", file.contentType);
+      res.set("Content-Range", `bytes ${start}-${end}/${file.buffer.length}`);
+      res.set("Accept-Ranges", "bytes");
+      res.set("x-no-compression", "1");
+      res.send(chunk);
+      return;
+    }
+
     res.set("Content-Type", file.contentType);
-    // FIXED - the actual root cause: without this, Express's
-    // compression() middleware could gzip this binary response. Our
-    // own byte-count logging above happens BEFORE compression runs,
-    // so it always looked correct even though the physical reader -
-    // a minimal embedded HTTP client that can't decode gzip - was
-    // silently receiving corrupted bytes and discarding the file.
-    // This header tells server.ts's compression filter to skip
-    // compressing this specific response entirely.
+    res.set("Accept-Ranges", "bytes");
     res.set("x-no-compression", "1");
     res.send(file.buffer);
   } catch (err) {
     next(err);
   }
 }
-
 // getUpdateFile is also a raw byte-stream response, chunked -
 // Content-Range tells the reader how much of the whole file this
 // response chunk represents relative to the requested offset/len.
