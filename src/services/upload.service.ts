@@ -138,14 +138,27 @@ const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_FILES_PER_REQUEST = 10;
 const MAX_RAW_SIZE_BYTES = 50 * 1024 * 1024; // 50MB - firmware files
 
+// function buildPublicUrl(key: string): string {
+//   // Railway Buckets are PRIVATE - no direct public URL. Everything
+//   // the browser/app loads goes through our own /files/:key proxy
+//   // (see files.controller.ts) instead of a raw bucket-URL.
+//   const base = process.env.APP_BASE_URL?.replace(/\/$/, "") || "";
+//   return `${base}/files/${key}`;
+// }
+
+// FIXED - reads BACKEND_BASE_URL (already set in Railway's
+// environment as "https://pos.gameonplay.in", the custom domain) -
+// not a new APP_BASE_URL var, matching the naming this codebase
+// already uses elsewhere for the same purpose.
 function buildPublicUrl(key: string): string {
-  // Railway Buckets are PRIVATE - no direct public URL. Everything
-  // the browser/app loads goes through our own /files/:key proxy
-  // (see files.controller.ts) instead of a raw bucket-URL.
-  const base = process.env.APP_BASE_URL?.replace(/\/$/, "") || "";
+  const base = process.env.BACKEND_BASE_URL?.replace(/\/$/, "");
+  if (!base) {
+    throw new Error(
+      "BACKEND_BASE_URL environment variable is not set - cannot build a valid file URL",
+    );
+  }
   return `${base}/files/${key}`;
 }
-
 class UploadService {
   // Images (logos, backgrounds, ad slides, branding, app promos) -
   // resized via sharp, converted to WebP, then pushed to S3. Returns
