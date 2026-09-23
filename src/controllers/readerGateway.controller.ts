@@ -814,7 +814,7 @@ export async function downloadImgHandler(
      *   X-File-Size: 929
      */
 
-    const chunkSize = file.buffer.length;
+    // const chunkSize = file.buffer.length;
 
     res.status(200);
 
@@ -822,7 +822,7 @@ export async function downloadImgHandler(
 
     // Vendor-required header.
     // This is the size of THIS returned chunk.
-    res.set("X-File-Size", String(chunkSize));
+    res.set("X-File-Size", String(file.totalSize));
 
     // Prevent compression of binary image data.
     res.set("x-no-compression", "1");
