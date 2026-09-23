@@ -3079,10 +3079,36 @@ class ReaderGatewayService {
   // before, just pointed at our own proxy instead of Cloudinary's
   // CDN. Not switched to a direct S3 SDK call - images are tiny
   // (under 100KB) so the extra proxy-hop costs nothing meaningful.
+  // async downloadImg(params: {
+  //   name: string;
+  //   type: number;
+  // }): Promise<{ buffer: Buffer; contentType: string } | null> {
+  //   const asset = await DeviceThemeAsset.findOne({
+  //     where: { filename: params.name },
+  //   });
+  //   if (!asset) return null;
+
+  //   const res = await fetch(asset.cloudinaryUrl);
+  //   if (!res.ok) return null;
+  //   const arrayBuffer = await res.arrayBuffer();
+  //   return {
+  //     buffer: Buffer.from(arrayBuffer),
+  //     contentType: res.headers.get("content-type") ?? "image/png",
+  //   };
+  // }
+  // §3.8 DownloadImg. UPDATED - now honours the offset/len the reader
+  // sends (it was previously ignored, so the full file was always
+  // returned regardless of what chunk the device asked for). Still
+  // fetches the whole asset once (images are tiny, <100KB, so this
+  // costs nothing), then slices the buffer to the requested range and
+  // reports totalSize separately so the controller can build a
+  // correct Content-Range / X-File-Size for just that chunk.
   async downloadImg(params: {
     name: string;
     type: number;
-  }): Promise<{ buffer: Buffer; contentType: string } | null> {
+    offset: number;
+    len: number;
+  }): Promise<{ buffer: Buffer; contentType: string; totalSize: number } | null> {
     const asset = await DeviceThemeAsset.findOne({
       where: { filename: params.name },
     });
@@ -3090,13 +3116,20 @@ class ReaderGatewayService {
 
     const res = await fetch(asset.cloudinaryUrl);
     if (!res.ok) return null;
-    const arrayBuffer = await res.arrayBuffer();
+
+    const fullBuffer = Buffer.from(await res.arrayBuffer());
+    const totalSize = fullBuffer.length;
+
+    const offset = params.offset > 0 ? params.offset : 0;
+    const len = params.len > 0 ? params.len : totalSize - offset;
+    const end = Math.min(offset + len, totalSize);
+
     return {
-      buffer: Buffer.from(arrayBuffer),
+      buffer: fullBuffer.subarray(offset, end),
       contentType: res.headers.get("content-type") ?? "image/png",
+      totalSize,
     };
   }
-
   // §3.9 getUpdateFile. FIXED - now fetches directly from S3 via the
   // SDK's GetObjectCommand, with Range passed straight through for
   // chunked reads - firmware.fileUrl now holds the raw S3 KEY (see

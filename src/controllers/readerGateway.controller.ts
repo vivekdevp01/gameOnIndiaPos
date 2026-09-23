@@ -620,6 +620,54 @@ export async function getDeviceThemeHandler(
 //   }
 // }
 
+// export async function downloadImgHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const startedAt = Date.now();
+//   try {
+//     const name = String(req.query.name ?? "");
+//     const type = Number(req.query.type ?? 0);
+//     const rangeHeader = req.headers.range;
+
+//     const file = await readerGatewayService.downloadImg({ name, type });
+
+//     logger.info(`[ReaderGateway] DownloadImg`, {
+//       name,
+//       type,
+//       found: !!file,
+//       contentType: file?.contentType,
+//       bytes: file?.buffer?.length,
+//       rangeHeader: rangeHeader || "NONE",
+//       durationMs: Date.now() - startedAt,
+//     });
+
+//     if (!file) {
+//       res.status(404).end();
+//       return;
+//     }
+
+//     // FIXED - always respond with the SAME 206 + Content-Range shape
+//     // getUpdateFile uses for firmware, even when the reader didn't
+//     // send an explicit Range header. The reader's progress-bar
+//     // reported staying stuck at 0% despite the file downloading
+//     // correctly (confirmed via curl and server logs) - the working
+//     // theory is its progress-tracking is shared code with the
+//     // firmware-update path, and only ever reads the total size from
+//     // Content-Range's third number, never from a plain 200 response's
+//     // Content-Length.
+//     const total = file.buffer.length;
+//     res.status(206);
+//     res.set("Content-Type", file.contentType);
+//     res.set("Content-Range", `bytes 0-${total - 1}/${total}`);
+//     res.set("Accept-Ranges", "bytes");
+//     res.set("x-no-compression", "1");
+//     res.send(file.buffer);
+//   } catch (err) {
+//     next(err);
+//   }
+// }
 export async function downloadImgHandler(
   req: Request,
   res: Response,
@@ -629,16 +677,26 @@ export async function downloadImgHandler(
   try {
     const name = String(req.query.name ?? "");
     const type = Number(req.query.type ?? 0);
+    const offset = Number(req.query.offset ?? 0);
+    const len = Number(req.query.len ?? 0);
     const rangeHeader = req.headers.range;
 
-    const file = await readerGatewayService.downloadImg({ name, type });
+    const file = await readerGatewayService.downloadImg({
+      name,
+      type,
+      offset,
+      len,
+    });
 
     logger.info(`[ReaderGateway] DownloadImg`, {
       name,
       type,
+      offset,
+      len,
       found: !!file,
       contentType: file?.contentType,
-      bytes: file?.buffer?.length,
+      chunkBytes: file?.buffer?.length,
+      totalBytes: file?.totalSize,
       rangeHeader: rangeHeader || "NONE",
       durationMs: Date.now() - startedAt,
     });
@@ -648,20 +706,20 @@ export async function downloadImgHandler(
       return;
     }
 
-    // FIXED - always respond with the SAME 206 + Content-Range shape
-    // getUpdateFile uses for firmware, even when the reader didn't
-    // send an explicit Range header. The reader's progress-bar
-    // reported staying stuck at 0% despite the file downloading
-    // correctly (confirmed via curl and server logs) - the working
-    // theory is its progress-tracking is shared code with the
-    // firmware-update path, and only ever reads the total size from
-    // Content-Range's third number, never from a plain 200 response's
-    // Content-Length.
-    const total = file.buffer.length;
+    // FIXED - now slices to exactly what the reader asked for
+    // (offset/len), instead of always sending the whole file. Both
+    // Content-Range and X-File-Size describe THIS chunk, not the
+    // full asset - X-File-Size is what the vendor's device firmware
+    // actually reads to validate the download, per their support
+    // reply (it doesn't trust Content-Length for this).
+    const chunkLen = file.buffer.length;
+    const rangeEnd = offset + chunkLen - 1;
+
     res.status(206);
     res.set("Content-Type", file.contentType);
-    res.set("Content-Range", `bytes 0-${total - 1}/${total}`);
+    res.set("Content-Range", `bytes ${offset}-${rangeEnd}/${file.totalSize}`);
     res.set("Accept-Ranges", "bytes");
+    res.set("X-File-Size", String(chunkLen));
     res.set("x-no-compression", "1");
     res.send(file.buffer);
   } catch (err) {
