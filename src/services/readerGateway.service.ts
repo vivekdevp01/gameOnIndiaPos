@@ -3103,30 +3103,115 @@ class ReaderGatewayService {
   // costs nothing), then slices the buffer to the requested range and
   // reports totalSize separately so the controller can build a
   // correct Content-Range / X-File-Size for just that chunk.
+  // async downloadImg(params: {
+  //   name: string;
+  //   type: number;
+  //   offset: number;
+  //   len: number;
+  // }): Promise<{ buffer: Buffer; contentType: string; totalSize: number } | null> {
+  //   const asset = await DeviceThemeAsset.findOne({
+  //     where: { filename: params.name },
+  //   });
+  //   if (!asset) return null;
+
+  //   const res = await fetch(asset.cloudinaryUrl);
+  //   if (!res.ok) return null;
+
+  //   const fullBuffer = Buffer.from(await res.arrayBuffer());
+  //   const totalSize = fullBuffer.length;
+
+  //   const offset = params.offset > 0 ? params.offset : 0;
+  //   const len = params.len > 0 ? params.len : totalSize - offset;
+  //   const end = Math.min(offset + len, totalSize);
+
+  //   return {
+  //     buffer: fullBuffer.subarray(offset, end),
+  //     contentType: res.headers.get("content-type") ?? "image/png",
+  //     totalSize,
+  //   };
+  // }
   async downloadImg(params: {
     name: string;
     type: number;
     offset: number;
     len: number;
-  }): Promise<{ buffer: Buffer; contentType: string; totalSize: number } | null> {
+  }): Promise<{
+    buffer: Buffer;
+    contentType: string;
+    totalSize: number;
+  } | null> {
     const asset = await DeviceThemeAsset.findOne({
       where: { filename: params.name },
     });
-    if (!asset) return null;
 
-    const res = await fetch(asset.cloudinaryUrl);
-    if (!res.ok) return null;
+    if (!asset) {
+      return null;
+    }
 
-    const fullBuffer = Buffer.from(await res.arrayBuffer());
+    // Reader sends offset + len for segmented image download.
+    const offset = Number(params.offset);
+    const len = Number(params.len);
+
+    // Validate request values.
+    if (
+      !Number.isFinite(offset) ||
+      !Number.isFinite(len) ||
+      offset < 0 ||
+      len <= 0
+    ) {
+      return null;
+    }
+
+    // Fetch the stored image.
+    const response = await fetch(asset.cloudinaryUrl);
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const fullBuffer = Buffer.from(await response.arrayBuffer());
+
     const totalSize = fullBuffer.length;
 
-    const offset = params.offset > 0 ? params.offset : 0;
-    const len = params.len > 0 ? params.len : totalSize - offset;
+    // Requested offset is outside the file.
+    if (offset >= totalSize) {
+      return null;
+    }
+
+    /*
+     * The reader requests:
+     *
+     *   offset = starting byte
+     *   len    = number of bytes requested
+     *
+     * We must return ONLY that requested portion.
+     *
+     * Example:
+     *
+     * Full file = 1953 bytes
+     *
+     * Request 1:
+     *   offset = 0
+     *   len = 1024
+     *
+     * Response:
+     *   1024 bytes
+     *
+     * Request 2:
+     *   offset = 1024
+     *   len = 1024
+     *
+     * Response:
+     *   remaining 929 bytes
+     */
+
     const end = Math.min(offset + len, totalSize);
 
+    const chunk = fullBuffer.subarray(offset, end);
+
     return {
-      buffer: fullBuffer.subarray(offset, end),
-      contentType: res.headers.get("content-type") ?? "image/png",
+      buffer: chunk,
+      contentType: response.headers.get("content-type") ?? "image/png",
       totalSize,
     };
   }

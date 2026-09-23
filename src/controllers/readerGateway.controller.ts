@@ -668,19 +668,103 @@ export async function getDeviceThemeHandler(
 //     next(err);
 //   }
 // }
+// export async function downloadImgHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const startedAt = Date.now();
+//   try {
+//     const name = String(req.query.name ?? "");
+//     const type = Number(req.query.type ?? 0);
+//     const offset = Number(req.query.offset ?? 0);
+//     const len = Number(req.query.len ?? 0);
+//     const rangeHeader = req.headers.range;
+
+//     const file = await readerGatewayService.downloadImg({
+//       name,
+//       type,
+//       offset,
+//       len,
+//     });
+
+//     logger.info(`[ReaderGateway] DownloadImg`, {
+//       name,
+//       type,
+//       offset,
+//       len,
+//       found: !!file,
+//       contentType: file?.contentType,
+//       chunkBytes: file?.buffer?.length,
+//       totalBytes: file?.totalSize,
+//       rangeHeader: rangeHeader || "NONE",
+//       durationMs: Date.now() - startedAt,
+//     });
+
+//     if (!file) {
+//       res.status(404).end();
+//       return;
+//     }
+
+//     // FIXED - now slices to exactly what the reader asked for
+//     // (offset/len), instead of always sending the whole file. Both
+//     // Content-Range and X-File-Size describe THIS chunk, not the
+//     // full asset - X-File-Size is what the vendor's device firmware
+//     // actually reads to validate the download, per their support
+//     // reply (it doesn't trust Content-Length for this).
+//     const chunkLen = file.buffer.length;
+//     const rangeEnd = offset + chunkLen - 1;
+
+//     res.status(206);
+//     res.set("Content-Type", file.contentType);
+//     res.set("Content-Range", `bytes ${offset}-${rangeEnd}/${file.totalSize}`);
+//     res.set("Accept-Ranges", "bytes");
+//     res.set("X-File-Size", String(chunkLen));
+//     res.set("x-no-compression", "1");
+//     res.send(file.buffer);
+//   } catch (err) {
+//     next(err);
+//   }
+// }
 export async function downloadImgHandler(
   req: Request,
   res: Response,
   next: NextFunction,
 ) {
   const startedAt = Date.now();
+
   try {
     const name = String(req.query.name ?? "");
     const type = Number(req.query.type ?? 0);
     const offset = Number(req.query.offset ?? 0);
     const len = Number(req.query.len ?? 0);
-    const rangeHeader = req.headers.range;
 
+    // Validate required parameters.
+    if (!name) {
+      res.status(400).json({
+        return_code: 1,
+        return_msg: "Missing image name",
+      });
+      return;
+    }
+
+    if (
+      !Number.isFinite(offset) ||
+      !Number.isFinite(len) ||
+      offset < 0 ||
+      len <= 0
+    ) {
+      res.status(400).json({
+        return_code: 1,
+        return_msg: "Invalid offset or len",
+      });
+      return;
+    }
+
+    /*
+     * The reader uses its own offset/len based download protocol.
+     * We therefore pass both values to the service.
+     */
     const file = await readerGatewayService.downloadImg({
       name,
       type,
@@ -692,12 +776,11 @@ export async function downloadImgHandler(
       name,
       type,
       offset,
-      len,
+      requestedLen: len,
       found: !!file,
       contentType: file?.contentType,
       chunkBytes: file?.buffer?.length,
-      totalBytes: file?.totalSize,
-      rangeHeader: rangeHeader || "NONE",
+      totalFileSize: file?.totalSize,
       durationMs: Date.now() - startedAt,
     });
 
@@ -706,21 +789,53 @@ export async function downloadImgHandler(
       return;
     }
 
-    // FIXED - now slices to exactly what the reader asked for
-    // (offset/len), instead of always sending the whole file. Both
-    // Content-Range and X-File-Size describe THIS chunk, not the
-    // full asset - X-File-Size is what the vendor's device firmware
-    // actually reads to validate the download, per their support
-    // reply (it doesn't trust Content-Length for this).
-    const chunkLen = file.buffer.length;
-    const rangeEnd = offset + chunkLen - 1;
+    /*
+     * IMPORTANT:
+     *
+     * X-File-Size represents the ACTUAL SIZE OF THE CURRENT
+     * RESPONSE CHUNK.
+     *
+     * Example:
+     *
+     * Full image = 1953 bytes
+     *
+     * Request:
+     *   offset=0
+     *   len=1024
+     *
+     * Response:
+     *   X-File-Size: 1024
+     *
+     * Final request:
+     *   offset=1024
+     *   len=1024
+     *
+     * Response:
+     *   X-File-Size: 929
+     */
 
-    res.status(206);
+    const chunkSize = file.buffer.length;
+
+    res.status(200);
+
     res.set("Content-Type", file.contentType);
-    res.set("Content-Range", `bytes ${offset}-${rangeEnd}/${file.totalSize}`);
-    res.set("Accept-Ranges", "bytes");
-    res.set("X-File-Size", String(chunkLen));
+
+    // Vendor-required header.
+    // This is the size of THIS returned chunk.
+    res.set("X-File-Size", String(chunkSize));
+
+    // Prevent compression of binary image data.
     res.set("x-no-compression", "1");
+
+    /*
+     * The vendor specifically asked us to use X-File-Size
+     * instead of Content-Length for the DownloadImg protocol.
+     *
+     * Express/Node can automatically add Content-Length when
+     * res.send(Buffer) is used, so remove it explicitly.
+     */
+    res.removeHeader("Content-Length");
+
     res.send(file.buffer);
   } catch (err) {
     next(err);
