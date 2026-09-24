@@ -787,53 +787,16 @@ export async function downloadImgHandler(
     if (!file) {
       res.status(404).end();
       return;
-    }
-
-    /*
-     * IMPORTANT:
-     *
-     * X-File-Size represents the ACTUAL SIZE OF THE CURRENT
-     * RESPONSE CHUNK.
-     *
-     * Example:
-     *
-     * Full image = 1953 bytes
-     *
-     * Request:
-     *   offset=0
-     *   len=1024
-     *
-     * Response:
-     *   X-File-Size: 1024
-     *
-     * Final request:
-     *   offset=1024
-     *   len=1024
-     *
-     * Response:
-     *   X-File-Size: 929
-     */
-
-    // const chunkSize = file.buffer.length;
+    };
 
     res.status(200);
 
     res.set("Content-Type", file.contentType);
 
-    // Vendor-required header.
-    // This is the size of THIS returned chunk.
+   
     res.set("X-File-Size", String(file.totalSize));
 
-    // Prevent compression of binary image data.
     res.set("x-no-compression", "1");
-
-    /*
-     * The vendor specifically asked us to use X-File-Size
-     * instead of Content-Length for the DownloadImg protocol.
-     *
-     * Express/Node can automatically add Content-Length when
-     * res.send(Buffer) is used, so remove it explicitly.
-     */
     res.removeHeader("Content-Length");
 
     res.send(file.buffer);

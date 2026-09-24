@@ -3178,33 +3178,6 @@ class ReaderGatewayService {
       return null;
     }
 
-    /*
-     * The reader requests:
-     *
-     *   offset = starting byte
-     *   len    = number of bytes requested
-     *
-     * We must return ONLY that requested portion.
-     *
-     * Example:
-     *
-     * Full file = 1953 bytes
-     *
-     * Request 1:
-     *   offset = 0
-     *   len = 1024
-     *
-     * Response:
-     *   1024 bytes
-     *
-     * Request 2:
-     *   offset = 1024
-     *   len = 1024
-     *
-     * Response:
-     *   remaining 929 bytes
-     */
-
     const end = Math.min(offset + len, totalSize);
 
     const chunk = fullBuffer.subarray(offset, end);
