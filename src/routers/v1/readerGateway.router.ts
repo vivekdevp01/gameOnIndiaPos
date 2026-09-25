@@ -8,6 +8,9 @@
 //   confirmPlayHandler,
 //   winTicketsHandler,
 //   saveTicketHandler,
+//   getDeviceThemeHandler,
+//   downloadImgHandler,
+//   getUpdateFileHandler,
 // } from "../../controllers/readerGateway.controller";
 // import { verifyDeviceSign } from "../../middlewares/verifyDeviceSign.middleware";
 // import { noTransform } from "../../middlewares/noTransform.middleware";
@@ -19,15 +22,18 @@
 //  * @openapi
 //  * /reader-gateway:
 //  *   get:
-//  *     summary: Single entry point for the card reader hardware (vendor protocol V19)
+//  *     summary: Single entry point for the card reader hardware (vendor protocol V22)
 //  *     description: |
 //  *       Dispatches by the eventName query param, matching the vendor's URL
 //  *       scheme exactly (SERVER_HOST?eventName=...). This is NOT a staff-facing
 //  *       endpoint - authentication is per-device via the signed "package"
 //  *       payload (see verifyDeviceSign), not a JWT bearer token.
 //  *
-//  *       GET_TIME is the only event with no package/sign at all, and bypasses
-//  *       signature verification entirely. Every other event requires a valid
+//  *       GET_TIME, DownloadImg, and getUpdateFile bypass signature
+//  *       verification entirely - GET_TIME per the doc's own §1.2 exemption,
+//  *       and DownloadImg/getUpdateFile because the vendor doc's own examples
+//  *       show a literal sign=1 placeholder (no real signature is computed for
+//  *       these two file-download events). Every other event requires a valid
 //  *       sign, computed per doc §1.2 (SHA1 of sorted key=value pairs + APIKEY).
 //  *     tags: [ReaderGateway]
 //  *     parameters:
@@ -36,11 +42,11 @@
 //  *         required: true
 //  *         schema:
 //  *           type: string
-//  *           enum: [GET_TIME, DEV_INFO, GET_BPARAM, CARD_SWIPE, CONFIRM_PLAY, WIN_TICKETS, SAVE_TICKET]
+//  *           enum: [GET_TIME, DEV_INFO, GET_BPARAM, CARD_SWIPE, CONFIRM_PLAY, WIN_TICKETS, SAVE_TICKET, getDeviceTheme, DownloadImg, getUpdateFile]
 //  *         example: CARD_SWIPE
 //  *     requestBody:
 //  *       required: false
-//  *       description: Required for every event except GET_TIME
+//  *       description: Required for every event except GET_TIME, DownloadImg, getUpdateFile
 //  *       content:
 //  *         application/json:
 //  *           examples:
@@ -70,11 +76,11 @@
 //  *               value:
 //  *                 package:
 //  *                   deviceId: ABCDEF
-//  *                   cardNo: "1234567890"
+//  *                   cardNo: ""
 //  *                   requestId: 5
 //  *                   requestTime: "2026-08-11 15:06:05"
 //  *                   ticketsWon: 25
-//  *                   ticketType: 0
+//  *                   ticketType: 1
 //  *                 timestamp: 1755000000
 //  *                 sign: c66c95cd8dc0ce43cc92916b202d576d792324aa
 //  *             SAVE_TICKET:
@@ -104,6 +110,15 @@
 //  *                 package:
 //  *                   deviceId: ABCDEF
 //  *                   machineNo: "50"
+//  *                 timestamp: 1755000000
+//  *                 sign: c66c95cd8dc0ce43cc92916b202d576d792324aa
+//  *             getDeviceTheme:
+//  *               summary: Reader checks whether its theme/firmware needs updating
+//  *               value:
+//  *                 package:
+//  *                   deviceId: ABCDEF
+//  *                   ModuleVer: "1024"
+//  *                   ReaderVer: "1005"
 //  *                 timestamp: 1755000000
 //  *                 sign: c66c95cd8dc0ce43cc92916b202d576d792324aa
 //  *     responses:
@@ -161,14 +176,50 @@
 //  *                 value:
 //  *                   return_code: 1
 //  *                   return_msg: Device not registered
+//  *               getDeviceTheme_response:
+//  *                 value:
+//  *                   return_code: 0
+//  *                   return_msg: ""
+//  *                   result:
+//  *                     soundTicket: 1
+//  *                     soundCoin: 1
+//  *                     idleAdState: 0
+//  *                     idleAdInterval: 3
+//  *                     shopLogo: 3f6b2a10-1111-4444-8888-logo.png
+//  *                     back:
+//  *                       backImg: 3f6b2a10-1111-4444-8888-bg.png
+//  *                       frontColor: "#FFFFFF"
+//  *                     imageList:
+//  *                       - path: 3f6b2a10-1111-4444-8888-ad1.jpg
+//  *                   timestamp: 1755000000
+//  *                   sign: c66c95cd8dc0ce43cc92916b202d576d792324aa
 //  *       401:
 //  *         description: Missing/invalid sign, or device has no APIKEY configured
 //  *       400:
 //  *         description: Missing package/timestamp/sign, or unrecognized eventName
+//  *       404:
+//  *         description: (DownloadImg / getUpdateFile) File not found
 //  */
 // const dispatchReaderEvent: RequestHandler = async (req, res, next) => {
+//   // GET_TIME - no package/sign at all, bypasses verification entirely.
 //   if (req.query.eventName === "GET_TIME") {
 //     await getTimeHandler(req, res, next);
+//     return;
+//   }
+
+//   // DownloadImg / getUpdateFile - the vendor doc's own examples show
+//   // "sign=1" as a literal placeholder, meaning no real signature is
+//   // computed for either of these two file-download events. They also
+//   // respond with raw bytes, not the signed JSON envelope, so there's
+//   // no device.secretKey to sign against in the first place even if we
+//   // wanted to verify one. Checked here, BEFORE verifyDeviceSign runs,
+//   // so a real (unsigned) request from the reader never gets rejected.
+//   if (req.query.eventName === "DownloadImg") {
+//     await downloadImgHandler(req, res, next);
+//     return;
+//   }
+//   if (req.query.eventName === "getUpdateFile") {
+//     await getUpdateFileHandler(req, res, next);
 //     return;
 //   }
 
@@ -197,6 +248,9 @@
 //       case "SAVE_TICKET":
 //         saveTicketHandler(req, res, next);
 //         return;
+//       case "getDeviceTheme":
+//         getDeviceThemeHandler(req, res, next);
+//         return;
 //       default:
 //         res
 //           .status(400)
@@ -208,14 +262,11 @@
 
 // readerGatewayRouter.all("/", dispatchReaderEvent);
 
-// // NEW - the vendor's own simulator tool ("T10-simulation") does NOT use
-// // ?eventName=X for these four events - it POSTs to a literal lowercase
-// // path instead (confirmed by testing against the real simulator: /
-// // ?eventName=DEV_INFO succeeded, but /card_swipe as a bare path 404'd
-// // until this was added). These run through the exact same
+// // The vendor's own simulator tool ("T10-simulation") does NOT use
+// // ?eventName=X for these four events - it POSTs to a literal
+// // lowercase path instead. These run through the exact same
 // // verifyDeviceSign + handler logic as the "/" dispatcher above - just
-// // reached by a different URL shape, since the handlers themselves never
-// // read eventName from the query string at all.
+// // reached by a different URL shape.
 // function pathRoute(handler: RequestHandler): RequestHandler {
 //   return async (req, res, next) => {
 //     verifyDeviceSign(req, res, (err?: unknown) => {
@@ -237,6 +288,7 @@
 
 // src/routes/v1/readerGateway.route.ts
 import express, { RequestHandler } from "express";
+import rateLimit, {ipKeyGenerator} from "express-rate-limit";
 import {
   getTimeHandler,
   devInfoHandler,
@@ -254,6 +306,47 @@ import { noTransform } from "../../middlewares/noTransform.middleware";
 
 const readerGatewayRouter = express.Router();
 
+// NEW - protects against a malfunctioning or misconfigured device
+// hammering the server (e.g. a firmware bug causing a tight
+// poll-loop instead of respecting DBPInterval, default 60s per the
+// vendor doc's §3.2). Keyed by deviceId (from the request body's
+// package.deviceId, present on every signed event) rather than IP
+// alone, since multiple readers can share one router/NAT at a single
+// store and shouldn't throttle each other. Falls back to req.ip for
+// DownloadImg/getUpdateFile, whose requests carry no package/deviceId
+// at all. 100 requests/minute per device is generous - even a fast
+// 10s poll interval only needs 6/minute, this only catches genuine
+// runaway behavior, never normal usage.
+const readerGatewayLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  // keyGenerator: (req) => {
+  //   const deviceId = (req.body as any)?.package?.deviceId;
+  //   return deviceId || req.ip || "unknown";
+  // },
+    // FIXED - the library validates that any IP-based fallback in a
+  // custom keyGenerator uses its own ipKeyGenerator() helper, not raw
+  // req.ip directly - it normalizes IPv6 addresses to a fixed prefix
+  // so a user with many IPv6 addresses (cheap to acquire, a /64 block
+  // is free) can't trivially get a fresh rate-limit bucket per
+  // request. deviceId (the normal, expected case) still takes
+  // priority - this only affects the DownloadImg/getUpdateFile
+  // fallback path, which has no package/deviceId at all.
+  keyGenerator: (req) => {
+    const deviceId = (req.body as any)?.package?.deviceId;
+    return deviceId || ipKeyGenerator(req.ip ?? "unknown");
+  },
+  handler: (req, res) => {
+    res.status(429).json({
+      return_code: 1,
+      return_msg: "Too many requests - please slow down",
+    });
+  },
+});
+
+readerGatewayRouter.use(readerGatewayLimiter);
 readerGatewayRouter.use(noTransform);
 /**
  * @openapi

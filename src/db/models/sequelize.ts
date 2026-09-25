@@ -13,7 +13,7 @@ const sequelize = new Sequelize({
   // logging: true,
   logging: process.env.NODE_ENV === "production" ? false : console.log,
   pool: {
-    max: 20,
+    max: 50,
     min: 2,
     acquire: 30000,
     idle: 10000,
