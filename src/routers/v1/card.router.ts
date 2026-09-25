@@ -29,6 +29,8 @@ import {
   getCardsByPartyLabelHandler,
   voidPartyCardAssignmentHandler,
   getRecentPartyLabelsHandler,
+  getGameReportHandler,
+  getCardGameSummaryHandler,
 } from "../../controllers/card.controller";
 import { validateRequestBody } from "../../validators";
 import {
@@ -722,5 +724,15 @@ cardRouter.get(
   "/party-labels/recent",
   authorize("tenant_super_admin", "location_admin"),
   getRecentPartyLabelsHandler,
+);
+cardRouter.get(
+  "/reports/games",
+  authorize("tenant_super_admin", "location_admin"),
+  getGameReportHandler,
+);
+cardRouter.get(
+  "/:id/game-summary",
+  authorize("tenant_super_admin", "location_admin", "cashier"),
+  getCardGameSummaryHandler,
 );
 export default cardRouter;

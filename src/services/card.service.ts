@@ -3030,6 +3030,201 @@ class CardService {
 
     return { labels };
   }
+  // NEW - Game Report: aggregates every paid customer play by device,
+  // answering "which game was played how many times, for how much
+  // revenue." Only cardType: "customer" plays (a Game Card's free
+  // plays go through Game Card Usage Report instead - two genuinely
+  // different questions: "what did we earn" vs "how much wear on
+  // master/party cards").
+  // Game Report: aggregates every paid customer play by device,
+  // answering "which game was played how many times, for how much
+  // revenue." Scoped to cardType: "customer" only - a Game Card's
+  // free plays (master/technician/party) go through
+  // getGameCardUsageReport() instead, since "what did we earn" and
+  // "how much wear on comp cards" are genuinely different questions.
+  //
+  // Pagination is applied over the AGGREGATED device list, not raw
+  // transactions - GROUP BY deviceId bounds this array by device
+  // count (tens, not thousands), so slicing in memory after one
+  // query is both correct and cheap. Still paginated so a tenant
+  // with a large multi-branch floor gets real pages on the frontend
+  // table rather than one unbounded list.
+  async getGameReport(
+    creator: CreatorContext,
+    filters: {
+      startDate?: string;
+      endDate?: string;
+      locationId?: string;
+      page?: number;
+      pageSize?: number;
+    } = {},
+  ) {
+    if (
+      filters.locationId &&
+      creator.role !== "tenant_super_admin" &&
+      !creator.locationIds.includes(filters.locationId)
+    ) {
+      throw new ForbiddenError(
+        "You can only view the game report for your own branch",
+      );
+    }
+
+    const where: any = {
+      tenantId: creator.tenantId,
+      type: "deduct",
+      cardType: "customer",
+      deviceId: { [Op.ne]: null },
+    };
+
+    if (filters.startDate || filters.endDate) {
+      where.createdAt = {};
+      if (filters.startDate) {
+        where.createdAt[Op.gte] = new Date(`${filters.startDate}T00:00:00.000`);
+      }
+      if (filters.endDate) {
+        where.createdAt[Op.lte] = new Date(`${filters.endDate}T23:59:59.999`);
+      }
+    }
+
+    if (creator.role !== "tenant_super_admin") {
+      where.locationId = { [Op.in]: creator.locationIds };
+    }
+    if (filters.locationId) {
+      where.locationId = filters.locationId;
+    }
+
+    const rows = await WalletTransaction.findAll({
+      where,
+      attributes: [
+        "deviceId",
+        [
+          sequelize.fn("COUNT", sequelize.col("WalletTransaction.id")),
+          "totalPlays",
+        ],
+        [sequelize.fn("SUM", sequelize.col("finalAmount")), "totalRevenue"],
+        [
+          sequelize.fn(
+            "COUNT",
+            sequelize.fn("DISTINCT", sequelize.col("cardId")),
+          ),
+          "uniqueCards",
+        ],
+      ],
+      include: [{ model: Device, attributes: ["id", "name", "machineNo"] }],
+      group: ["deviceId", "Device.id"],
+      order: [[sequelize.literal("totalPlays"), "DESC"]],
+    });
+
+    const allGames = rows.map((r: any) => ({
+      deviceId: r.deviceId as string,
+      deviceName: (r.Device?.name as string) ?? "Unknown device",
+      machineNo: (r.Device?.machineNo as string) ?? null,
+      totalPlays: Number(r.get("totalPlays")),
+      totalRevenue: Number(r.get("totalRevenue")),
+      uniqueCards: Number(r.get("uniqueCards")),
+    }));
+
+    const page =
+      filters.page && filters.page > 0 ? Math.floor(filters.page) : 1;
+    const pageSize =
+      filters.pageSize && filters.pageSize > 0
+        ? Math.min(Math.floor(filters.pageSize), 200) // hard ceiling - a device list should never need more than this per page
+        : 25;
+    const total = allGames.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const games = allGames.slice((page - 1) * pageSize, page * pageSize);
+
+    return {
+      summary: {
+        totalPlays: allGames.reduce((sum, g) => sum + g.totalPlays, 0),
+        totalRevenue: allGames.reduce((sum, g) => sum + g.totalRevenue, 0),
+        totalDevices: allGames.length,
+      },
+      games,
+      pagination: { total, page, pageSize, totalPages },
+    };
+  }
+
+  // Customer Game Summary: per-device play breakdown for ONE card.
+  // Deliberately generic on date range - the caller decides whether
+  // this means "today only" (a cashier verifying a just-happened
+  // double-tap complaint) or "all time" (a manager reviewing a
+  // customer's full play history). Omitting both dates returns the
+  // card's complete lifetime summary; passing startDate/endDate
+  // scopes it to that window.
+  //
+  // Takes the full CreatorContext (not just tenantId) so a
+  // location_admin only sees this card's plays at branches they're
+  // actually allowed to see - the same scoping every other report in
+  // this file already applies, even though the card itself may have
+  // been used across multiple branches.
+  async getCardGameSummary(
+    creator: CreatorContext,
+    cardId: string,
+    filters: { startDate?: string; endDate?: string } = {},
+  ) {
+    const card = await cardRepository.findByIdForTenant(
+      creator.tenantId,
+      cardId,
+    );
+    if (!card) {
+      throw new NotFoundError("Card not found");
+    }
+
+    const where: any = {
+      tenantId: creator.tenantId,
+      cardId,
+      type: "deduct",
+      deviceId: { [Op.ne]: null },
+    };
+
+    if (filters.startDate || filters.endDate) {
+      where.createdAt = {};
+      if (filters.startDate) {
+        where.createdAt[Op.gte] = new Date(`${filters.startDate}T00:00:00.000`);
+      }
+      if (filters.endDate) {
+        where.createdAt[Op.lte] = new Date(`${filters.endDate}T23:59:59.999`);
+      }
+    }
+
+    if (creator.role !== "tenant_super_admin") {
+      where.locationId = { [Op.in]: creator.locationIds };
+    }
+
+    const rows = await WalletTransaction.findAll({
+      where,
+      attributes: [
+        "deviceId",
+        [
+          sequelize.fn("COUNT", sequelize.col("WalletTransaction.id")),
+          "playCount",
+        ],
+        [sequelize.fn("SUM", sequelize.col("finalAmount")), "totalSpent"],
+        [sequelize.fn("MAX", sequelize.col("createdAt")), "lastPlayedAt"],
+      ],
+      include: [{ model: Device, attributes: ["id", "name", "machineNo"] }],
+      group: ["deviceId", "Device.id"],
+      order: [[sequelize.literal("playCount"), "DESC"]],
+    });
+
+    const games = rows.map((r: any) => ({
+      deviceId: r.deviceId as string,
+      deviceName: (r.Device?.name as string) ?? "Unknown device",
+      machineNo: (r.Device?.machineNo as string) ?? null,
+      playCount: Number(r.get("playCount")),
+      totalSpent: Number(r.get("totalSpent")),
+      lastPlayedAt: r.get("lastPlayedAt") as Date,
+    }));
+
+    return {
+      cardId,
+      rfidUid: card.rfidUid,
+      totalPlays: games.reduce((sum, g) => sum + g.playCount, 0),
+      uniqueGames: games.length,
+      games,
+    };
+  }
 }
 
 export default new CardService();

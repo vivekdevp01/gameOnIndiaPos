@@ -680,3 +680,51 @@ export async function getRecentPartyLabelsHandler(
     success: true,
   });
 }
+
+export async function getGameReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+
+  const page = req.query.page ? Number(req.query.page) : undefined;
+  if (page !== undefined && (!Number.isFinite(page) || page < 1)) {
+    throw new BadRequestError("page must be a positive number");
+  }
+  const pageSize = req.query.pageSize ? Number(req.query.pageSize) : undefined;
+  if (pageSize !== undefined && (!Number.isFinite(pageSize) || pageSize < 1)) {
+    throw new BadRequestError("pageSize must be a positive number");
+  }
+
+  const result = await cardService.getGameReport(creator, {
+    startDate: req.query.startDate as string | undefined,
+    endDate: req.query.endDate as string | undefined,
+    locationId: req.query.locationId as string | undefined,
+    page,
+    pageSize,
+  });
+
+  res.status(StatusCodes.OK).json({
+    message: "Game report retrieved successfully",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getCardGameSummaryHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await cardService.getCardGameSummary(creator, req.params.id, {
+    startDate: req.query.startDate as string | undefined,
+    endDate: req.query.endDate as string | undefined,
+  });
+  res.status(StatusCodes.OK).json({
+    message: "Card game summary retrieved successfully",
+    data: result,
+    success: true,
+  });
+}
