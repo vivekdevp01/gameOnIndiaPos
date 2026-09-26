@@ -10,6 +10,7 @@ import {
   tokenRedeemReportQuerySchema,
   vipCustomerReportQuerySchema,
   cardReversalReportQuerySchema,
+  peakHoursReportQuerySchema,
 } from "../dto/report.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
 
@@ -139,6 +140,21 @@ export async function getCardReversalReportHandler(
   const result = await reportService.getCardReversalReport(creator, query);
   res.status(StatusCodes.OK).json({
     message: "Card reversal report generated successfully",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getPeakHoursReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const query = peakHoursReportQuerySchema.parse(req.query);
+  const result = await reportService.getPeakHoursReport(creator, query);
+  res.status(StatusCodes.OK).json({
+    message: "Peak hours report generated successfully",
     data: result,
     success: true,
   });

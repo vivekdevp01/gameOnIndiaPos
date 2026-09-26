@@ -145,3 +145,9 @@ export const vipCustomerReportQuerySchema = z.object({
 export type VipCustomerReportQuery = z.infer<
   typeof vipCustomerReportQuerySchema
 >;
+export const peakHoursReportQuerySchema = z.object({
+  startDate: z.string({ message: "startDate is required (YYYY-MM-DD)" }),
+  endDate: z.string({ message: "endDate is required (YYYY-MM-DD)" }),
+  locationId: z.string().uuid().optional(),
+});
+export type PeakHoursReportQuery = z.infer<typeof peakHoursReportQuerySchema>;

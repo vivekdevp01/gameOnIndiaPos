@@ -1594,6 +1594,108 @@ class ReportService {
       pagination: { page, pageSize, total },
     };
   }
+    // NEW - Peak Hours Report. Groups every paid play by the hour of
+  // day it happened in, answering "when is the floor busiest" for
+  // staffing decisions. Scoped to type: "deduct" only (a play), not
+  // recharges/reversals - "when are people playing" is a different
+  // question from "when do we collect payments."
+  async getPeakHoursReport(
+    creator: CreatorContext,
+    query: { startDate: string; endDate: string; locationId?: string },
+  ) {
+    const locationFilter = this.resolveLocationFilter(
+      creator,
+      query.locationId,
+    );
+    const startDate = new Date(`${query.startDate}T00:00:00`);
+    const endDate = new Date(`${query.endDate}T23:59:59`);
+
+    const where: any = {
+      type: "deduct",
+      createdAt: { [Op.between]: [startDate, endDate] },
+    };
+    if (locationFilter) where.locationId = locationFilter;
+
+    const txs = await walletTransactionRepository.findAllForReport(
+      creator.tenantId,
+      where,
+    );
+
+    // 24 buckets, one per hour of day (0-23), aggregated across every
+    // day in the range - "6 PM is busy" regardless of which specific
+    // date it fell on.
+    const hourly = Array.from({ length: 24 }, (_, hour) => ({
+      hour,
+      totalPlays: 0,
+      totalRevenue: 0,
+    }));
+
+    for (const t of txs as any[]) {
+      const hour = new Date(t.createdAt).getHours();
+      hourly[hour].totalPlays += 1;
+      hourly[hour].totalRevenue += parseFloat(t.finalAmount || "0");
+    }
+
+    const formatted = hourly.map((h) => ({
+      hour: h.hour,
+      label: this.formatHourLabel(h.hour),
+      totalPlays: h.totalPlays,
+      totalRevenue: Number(h.totalRevenue.toFixed(2)),
+    }));
+
+    const peakHour = [...formatted].sort(
+      (a, b) => b.totalPlays - a.totalPlays,
+    )[0];
+
+    // Also break down by day-of-week (0=Sunday...6=Saturday) - useful
+    // for "are weekends busier than weekdays" at a glance, without a
+    // separate endpoint.
+    const dayOfWeek = Array.from({ length: 7 }, (_, day) => ({
+      day,
+      label: [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+      ][day],
+      totalPlays: 0,
+      totalRevenue: 0,
+    }));
+    for (const t of txs as any[]) {
+      const day = new Date(t.createdAt).getDay();
+      dayOfWeek[day].totalPlays += 1;
+      dayOfWeek[day].totalRevenue += parseFloat(t.finalAmount || "0");
+    }
+    const dayOfWeekFormatted = dayOfWeek.map((d) => ({
+      ...d,
+      totalRevenue: Number(d.totalRevenue.toFixed(2)),
+    }));
+
+    return {
+      summary: {
+        totalPlays: txs.length,
+        totalRevenue: Number(
+          (txs as any[])
+            .reduce((sum, t) => sum + parseFloat(t.finalAmount || "0"), 0)
+            .toFixed(2),
+        ),
+        peakHour: peakHour
+          ? { label: peakHour.label, totalPlays: peakHour.totalPlays }
+          : null,
+      },
+      hourly: formatted,
+      dayOfWeek: dayOfWeekFormatted,
+    };
+  }
+
+  private formatHourLabel(hour: number): string {
+    const period = hour < 12 ? "AM" : "PM";
+    const display = hour % 12 === 0 ? 12 : hour % 12;
+    return `${display} ${period}`;
+  }
 }
 
 export default new ReportService();

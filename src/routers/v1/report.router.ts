@@ -61,6 +61,7 @@ import {
   getTokenRedeemReportHandler,
   getCardReversalReportHandler,
   getVipCustomerReportHandler,
+  getPeakHoursReportHandler,
 } from "../../controllers/report.controller";
 import { authenticate } from "../../middlewares/authenticate.middleware";
 import { authorize } from "../../middlewares/authorize.middleware";
@@ -119,5 +120,9 @@ reportRouter.get(
   authorize("tenant_super_admin", "location_admin"),
   getVipCustomerReportHandler,
 );
-
+reportRouter.get(
+  "/peak-hours",
+  authorize("tenant_super_admin", "location_admin"),
+  getPeakHoursReportHandler,
+);
 export default reportRouter;
