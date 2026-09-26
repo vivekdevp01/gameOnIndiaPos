@@ -3049,6 +3049,13 @@ class CardService {
   // query is both correct and cheap. Still paginated so a tenant
   // with a large multi-branch floor gets real pages on the frontend
   // table rather than one unbounded list.
+  // Game Report: aggregates every paid customer play by device,
+  // answering "which game was played how many times, for how much
+  // revenue." Follows the same fetch-then-aggregate-in-JS pattern
+  // report.service.ts already uses throughout (getCustomerActivityReport,
+  // getPaymentReport's byTender) rather than a SQL GROUP BY - simpler,
+  // consistent with the rest of this codebase, and avoids Sequelize's
+  // GROUP BY/fn() quirks entirely.
   async getGameReport(
     creator: CreatorContext,
     filters: {
@@ -3093,42 +3100,66 @@ class CardService {
       where.locationId = filters.locationId;
     }
 
-    const rows = await WalletTransaction.findAll({
-      where,
-      attributes: [
-        "deviceId",
-        [
-          sequelize.fn("COUNT", sequelize.col("WalletTransaction.id")),
-          "totalPlays",
-        ],
-        [sequelize.fn("SUM", sequelize.col("finalAmount")), "totalRevenue"],
-        [
-          sequelize.fn(
-            "COUNT",
-            sequelize.fn("DISTINCT", sequelize.col("cardId")),
-          ),
-          "uniqueCards",
-        ],
-      ],
-      include: [{ model: Device, attributes: ["id", "name", "machineNo"] }],
-      group: ["deviceId", "Device.id"],
-      order: [[sequelize.literal("totalPlays"), "DESC"]],
-    });
+    const txs = await WalletTransaction.findAll({ where });
 
-    const allGames = rows.map((r: any) => ({
-      deviceId: r.deviceId as string,
-      deviceName: (r.Device?.name as string) ?? "Unknown device",
-      machineNo: (r.Device?.machineNo as string) ?? null,
-      totalPlays: Number(r.get("totalPlays")),
-      totalRevenue: Number(r.get("totalRevenue")),
-      uniqueCards: Number(r.get("uniqueCards")),
-    }));
+    if (txs.length === 0) {
+      return {
+        summary: { totalPlays: 0, totalRevenue: 0, totalDevices: 0 },
+        games: [],
+        pagination: {
+          total: 0,
+          page: 1,
+          pageSize: filters.pageSize ?? 25,
+          totalPages: 1,
+        },
+      };
+    }
+
+    const deviceIds = [...new Set(txs.map((t) => t.deviceId))] as string[];
+    const devices = await Device.findAll({
+      where: { id: { [Op.in]: deviceIds } },
+      attributes: ["id", "name", "machineNo"],
+    });
+    const deviceMap = new Map(devices.map((d) => [d.id, d]));
+
+    const groups = new Map<
+      string,
+      { totalPlays: number; totalRevenue: number; cardIds: Set<string> }
+    >();
+    for (const t of txs) {
+      const deviceId = t.deviceId as string;
+      if (!groups.has(deviceId)) {
+        groups.set(deviceId, {
+          totalPlays: 0,
+          totalRevenue: 0,
+          cardIds: new Set(),
+        });
+      }
+      const g = groups.get(deviceId)!;
+      g.totalPlays += 1;
+      g.totalRevenue += parseFloat(t.finalAmount || "0");
+      g.cardIds.add(t.cardId);
+    }
+
+    const allGames = [...groups.entries()]
+      .map(([deviceId, g]) => {
+        const device = deviceMap.get(deviceId);
+        return {
+          deviceId,
+          deviceName: device?.name ?? "Unknown device",
+          machineNo: device?.machineNo ?? null,
+          totalPlays: g.totalPlays,
+          totalRevenue: Number(g.totalRevenue.toFixed(2)),
+          uniqueCards: g.cardIds.size,
+        };
+      })
+      .sort((a, b) => b.totalPlays - a.totalPlays);
 
     const page =
       filters.page && filters.page > 0 ? Math.floor(filters.page) : 1;
     const pageSize =
       filters.pageSize && filters.pageSize > 0
-        ? Math.min(Math.floor(filters.pageSize), 200) // hard ceiling - a device list should never need more than this per page
+        ? Math.min(Math.floor(filters.pageSize), 200)
         : 25;
     const total = allGames.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -3137,7 +3168,9 @@ class CardService {
     return {
       summary: {
         totalPlays: allGames.reduce((sum, g) => sum + g.totalPlays, 0),
-        totalRevenue: allGames.reduce((sum, g) => sum + g.totalRevenue, 0),
+        totalRevenue: Number(
+          allGames.reduce((sum, g) => sum + g.totalRevenue, 0).toFixed(2),
+        ),
         totalDevices: allGames.length,
       },
       games,
@@ -3146,18 +3179,7 @@ class CardService {
   }
 
   // Customer Game Summary: per-device play breakdown for ONE card.
-  // Deliberately generic on date range - the caller decides whether
-  // this means "today only" (a cashier verifying a just-happened
-  // double-tap complaint) or "all time" (a manager reviewing a
-  // customer's full play history). Omitting both dates returns the
-  // card's complete lifetime summary; passing startDate/endDate
-  // scopes it to that window.
-  //
-  // Takes the full CreatorContext (not just tenantId) so a
-  // location_admin only sees this card's plays at branches they're
-  // actually allowed to see - the same scoping every other report in
-  // this file already applies, even though the card itself may have
-  // been used across multiple branches.
+  // Same fetch-then-aggregate-in-JS pattern as getGameReport above.
   async getCardGameSummary(
     creator: CreatorContext,
     cardId: string,
@@ -3192,30 +3214,59 @@ class CardService {
       where.locationId = { [Op.in]: creator.locationIds };
     }
 
-    const rows = await WalletTransaction.findAll({
-      where,
-      attributes: [
-        "deviceId",
-        [
-          sequelize.fn("COUNT", sequelize.col("WalletTransaction.id")),
-          "playCount",
-        ],
-        [sequelize.fn("SUM", sequelize.col("finalAmount")), "totalSpent"],
-        [sequelize.fn("MAX", sequelize.col("createdAt")), "lastPlayedAt"],
-      ],
-      include: [{ model: Device, attributes: ["id", "name", "machineNo"] }],
-      group: ["deviceId", "Device.id"],
-      order: [[sequelize.literal("playCount"), "DESC"]],
-    });
+    const txs = await WalletTransaction.findAll({ where });
 
-    const games = rows.map((r: any) => ({
-      deviceId: r.deviceId as string,
-      deviceName: (r.Device?.name as string) ?? "Unknown device",
-      machineNo: (r.Device?.machineNo as string) ?? null,
-      playCount: Number(r.get("playCount")),
-      totalSpent: Number(r.get("totalSpent")),
-      lastPlayedAt: r.get("lastPlayedAt") as Date,
-    }));
+    if (txs.length === 0) {
+      return {
+        cardId,
+        rfidUid: card.rfidUid,
+        totalPlays: 0,
+        uniqueGames: 0,
+        games: [],
+      };
+    }
+
+    const deviceIds = [...new Set(txs.map((t) => t.deviceId))] as string[];
+    const devices = await Device.findAll({
+      where: { id: { [Op.in]: deviceIds } },
+      attributes: ["id", "name", "machineNo"],
+    });
+    const deviceMap = new Map(devices.map((d) => [d.id, d]));
+
+    const groups = new Map<
+      string,
+      { playCount: number; totalSpent: number; lastPlayedAt: Date }
+    >();
+    for (const t of txs) {
+      const deviceId = t.deviceId as string;
+      if (!groups.has(deviceId)) {
+        groups.set(deviceId, {
+          playCount: 0,
+          totalSpent: 0,
+          lastPlayedAt: t.createdAt,
+        });
+      }
+      const g = groups.get(deviceId)!;
+      g.playCount += 1;
+      g.totalSpent += parseFloat(t.finalAmount || "0");
+      if (new Date(t.createdAt) > new Date(g.lastPlayedAt)) {
+        g.lastPlayedAt = t.createdAt;
+      }
+    }
+
+    const games = [...groups.entries()]
+      .map(([deviceId, g]) => {
+        const device = deviceMap.get(deviceId);
+        return {
+          deviceId,
+          deviceName: device?.name ?? "Unknown device",
+          machineNo: device?.machineNo ?? null,
+          playCount: g.playCount,
+          totalSpent: Number(g.totalSpent.toFixed(2)),
+          lastPlayedAt: g.lastPlayedAt,
+        };
+      })
+      .sort((a, b) => b.playCount - a.playCount);
 
     return {
       cardId,
