@@ -1,5 +1,3 @@
-
-
 import { Op } from "sequelize";
 import walletTransactionRepository from "../repositories/wallettrnasaction.repository";
 import paymentSplitRepository from "../repositories/paymentSplit.repository";
@@ -342,6 +340,227 @@ class ReportService {
   // split a customer's day into two invisible halves. Pagination
   // happens AFTER grouping, since the unit here is "a customer," not
   // "a row."
+  // async getCustomerActivityReport(
+  //   creator: CreatorContext,
+  //   query: CustomerActivityReportQuery,
+  // ) {
+  //   const locationFilter = this.resolveLocationFilter(
+  //     creator,
+  //     query.locationId,
+  //   );
+  //   const startDate = new Date(`${query.startDate}T00:00:00`);
+  //   const endDate = new Date(`${query.endDate}T23:59:59`);
+  //   const page = query.page ?? 1;
+  //   const pageSize = query.pageSize ?? 25;
+
+  //   const where: any = { createdAt: { [Op.between]: [startDate, endDate] } };
+  //   if (locationFilter) where.locationId = locationFilter;
+
+  //   const emptyResult = {
+  //     summary: {
+  //       totalCustomers: 0,
+  //       totalRecharged: "0.00",
+  //       totalSpent: "0.00",
+  //       totalReversed: "0.00",
+  //       totalReissueFees: "0.00",
+  //     },
+  //     customers: [] as any[],
+  //     pagination: { page, pageSize, total: 0 },
+  //   };
+
+  //   const allTxs = await walletTransactionRepository.findAllForReport(
+  //     creator.tenantId,
+  //     where,
+  //   );
+  //   if (allTxs.length === 0) return emptyResult;
+
+  //   const cardIds = [...new Set(allTxs.map((t) => t.cardId))];
+  //   const cards = await Card.findAll({ where: { id: cardIds } });
+  //   const cardMap = new Map(cards.map((c) => [c.id, c]));
+
+  //   const customerIds = [
+  //     ...new Set(cards.map((c) => c.customerId).filter(Boolean)),
+  //   ] as string[];
+  //   let matchedCustomers = customerIds.length
+  //     ? await Customer.findAll({ where: { id: customerIds } })
+  //     : [];
+  //   if (query.search) {
+  //     const term = query.search.toLowerCase();
+  //     matchedCustomers = matchedCustomers.filter(
+  //       (c) =>
+  //         (c.name ?? "").toLowerCase().includes(term) ||
+  //         (c.phone ?? "").includes(term),
+  //     );
+  //   }
+  //   const allowedCustomerIds = new Set(matchedCustomers.map((c) => c.id));
+  //   const customerMap = new Map(matchedCustomers.map((c) => [c.id, c]));
+  //   if (allowedCustomerIds.size === 0) return emptyResult;
+
+  //   const staffIds = [
+  //     ...new Set(allTxs.map((t) => t.cashierId).filter(Boolean)),
+  //   ] as string[];
+  //   const reversedByIds = [
+  //     ...new Set(allTxs.map((t) => (t as any).reversedBy).filter(Boolean)),
+  //   ] as string[];
+  //   const allUserIds = [...new Set([...staffIds, ...reversedByIds])];
+  //   const users = allUserIds.length
+  //     ? await User.findAll({ where: { id: allUserIds } })
+  //     : [];
+  //   const userMap = new Map(users.map((u) => [u.id, u.name]));
+
+  //   const groups = new Map<string, any>();
+  //   for (const t of allTxs) {
+  //     const card = cardMap.get(t.cardId);
+  //     if (!card || !card.customerId || !allowedCustomerIds.has(card.customerId))
+  //       continue;
+
+  //     if (!groups.has(card.customerId)) {
+  //       groups.set(card.customerId, {
+  //         customerId: card.customerId,
+  //         totalRecharged: 0,
+  //         totalSpent: 0,
+  //         totalReversed: 0,
+  //         totalReissueFees: 0,
+  //         ticketsWon: 0,
+  //         ticketsDeposited: 0,
+  //         transactionCount: 0,
+  //         lastActivityAt: t.createdAt,
+  //         cardsTouched: new Set<string>(),
+  //         rawTxs: [] as any[],
+  //       });
+  //     }
+  //     const g = groups.get(card.customerId);
+  //     g.transactionCount += 1;
+  //     g.cardsTouched.add(card.id);
+  //     if (new Date(t.createdAt) > new Date(g.lastActivityAt))
+  //       g.lastActivityAt = t.createdAt;
+
+  //     const finalAmount = parseFloat(t.finalAmount || "0");
+  //     if (t.type === "recharge") g.totalRecharged += finalAmount;
+  //     else if (t.type === "deduct") g.totalSpent += finalAmount;
+  //     else if (t.type === "reversal") g.totalReversed += finalAmount;
+  //     else if (t.type === "reissue_fee") g.totalReissueFees += finalAmount;
+  //     else if (t.type === "ticket_credit") g.ticketsWon += t.amountTickets || 0;
+  //     else if (t.type === "ticket_deposit")
+  //       g.ticketsDeposited += t.amountTickets || 0;
+
+  //     g.rawTxs.push(t);
+  //   }
+
+  //   let summaryRecharged = 0,
+  //     summarySpent = 0,
+  //     summaryReversed = 0,
+  //     summaryReissueFees = 0;
+  //   for (const g of groups.values()) {
+  //     summaryRecharged += g.totalRecharged;
+  //     summarySpent += g.totalSpent;
+  //     summaryReversed += g.totalReversed;
+  //     summaryReissueFees += g.totalReissueFees;
+  //   }
+
+  //   const allGroups = [...groups.values()].sort(
+  //     (a, b) =>
+  //       new Date(b.lastActivityAt).getTime() -
+  //       new Date(a.lastActivityAt).getTime(),
+  //   );
+  //   const total = allGroups.length;
+  //   const pageGroups = allGroups.slice((page - 1) * pageSize, page * pageSize);
+
+  //   // Splits/reversal detail only enriched for the CURRENT PAGE's
+  //   // transactions - doing this for every customer in the whole date
+  //   // range upfront would be wasteful for a busy day.
+  //   const customers = await Promise.all(
+  //     pageGroups.map(async (g) => {
+  //       const customer = customerMap.get(g.customerId);
+  //       const cardsTouched = [...g.cardsTouched]
+  //         .map((id) => cardMap.get(id))
+  //         .filter(Boolean) as any[];
+  //       const activeCard =
+  //         cardsTouched.find((c) => c.status === "active") ??
+  //         cardsTouched[cardsTouched.length - 1];
+
+  //       const sortedRaw = [...g.rawTxs].sort(
+  //         (a: any, b: any) =>
+  //           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  //       );
+
+  //       const transactions = await Promise.all(
+  //         sortedRaw.map(async (t: any) => {
+  //           const card = cardMap.get(t.cardId);
+  //           const splits =
+  //             t.paymentMode === "MIXED"
+  //               ? await paymentSplitRepository.findByTransaction(
+  //                   creator.tenantId,
+  //                   t.id,
+  //                 )
+  //               : [];
+  //           return {
+  //             id: t.id,
+  //             createdAt: t.createdAt,
+  //             type: t.type,
+  //             cardRfid: card?.rfidUid ?? "—",
+  //             finalAmount: t.finalAmount,
+  //             amountMain: t.amountMain,
+  //             amountBonus: t.amountBonus,
+  //             amountTickets: t.amountTickets,
+  //             paymentMode: t.paymentMode,
+  //             splits: splits.map((s) => ({
+  //               paymentMode: s.paymentMode,
+  //               amount: s.amount,
+  //             })),
+  //             isReversed: t.isReversed,
+  //             cashierName: t.cashierId
+  //               ? (userMap.get(t.cashierId) ?? "Unknown")
+  //               : "System",
+  //             reversal: t.isReversed
+  //               ? {
+  //                   reason: t.reversalReason,
+  //                   remarks: t.reversalRemarks,
+  //                   reversedAt: t.reversedAt,
+  //                   reversedByName: t.reversedBy
+  //                     ? (userMap.get(t.reversedBy) ?? "Unknown")
+  //                     : null,
+  //                 }
+  //               : null,
+  //           };
+  //         }),
+  //       );
+
+  //       return {
+  //         customerId: g.customerId,
+  //         customerName: customer?.name ?? "Unknown",
+  //         customerPhone: customer?.phone ?? "—",
+  //         cardRfid: activeCard?.rfidUid ?? "—",
+  //         cardStatus: activeCard?.status ?? "unassigned",
+  //         currentMainBalance: activeCard?.mainBalance ?? "0.00",
+  //         currentBonusBalance: activeCard?.bonusBalance ?? "0.00",
+  //         currentTicketBalance: activeCard?.ticketBalance ?? 0,
+  //         totalRecharged: g.totalRecharged.toFixed(2),
+  //         totalSpent: g.totalSpent.toFixed(2),
+  //         totalReversed: g.totalReversed.toFixed(2),
+  //         totalReissueFees: g.totalReissueFees.toFixed(2),
+  //         ticketsWon: g.ticketsWon,
+  //         ticketsDeposited: g.ticketsDeposited,
+  //         transactionCount: g.transactionCount,
+  //         lastActivityAt: g.lastActivityAt,
+  //         multipleCardsUsed: cardsTouched.length > 1,
+  //         transactions,
+  //       };
+  //     }),
+  //   );
+
+  //   return {
+  //     summary: {
+  //       totalCustomers: total,
+  //       totalRecharged: summaryRecharged.toFixed(2),
+  //       totalSpent: summarySpent.toFixed(2),
+  //       totalReversed: summaryReversed.toFixed(2),
+  //       totalReissueFees: summaryReissueFees.toFixed(2),
+  //     },
+  //     customers,
+  //     pagination: { page, pageSize, total },
+  //   };
+  // }
   async getCustomerActivityReport(
     creator: CreatorContext,
     query: CustomerActivityReportQuery,
@@ -355,9 +574,6 @@ class ReportService {
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 25;
 
-    const where: any = { createdAt: { [Op.between]: [startDate, endDate] } };
-    if (locationFilter) where.locationId = locationFilter;
-
     const emptyResult = {
       summary: {
         totalCustomers: 0,
@@ -369,6 +585,31 @@ class ReportService {
       customers: [] as any[],
       pagination: { page, pageSize, total: 0 },
     };
+
+    // NEW - tap-to-filter. A tapped RFID resolves to exactly one
+    // customer, bypassing the fuzzy name/phone search entirely - a
+    // wrong card scanned or a card with no customer both surface as
+    // an explicit tapError, rather than silently falling back to
+    // "show everyone," which would be a confusing failure mode right
+    // at a cashier counter.
+    let tapFilterCustomerId: string | undefined;
+    if (query.rfidUid) {
+      const tappedCard = await Card.findOne({
+        where: { tenantId: creator.tenantId, rfidUid: query.rfidUid },
+      });
+      if (!tappedCard || !tappedCard.customerId) {
+        return {
+          ...emptyResult,
+          tapError: !tappedCard
+            ? "No card registered with this RFID"
+            : "This card isn't linked to a customer yet",
+        };
+      }
+      tapFilterCustomerId = tappedCard.customerId;
+    }
+
+    const where: any = { createdAt: { [Op.between]: [startDate, endDate] } };
+    if (locationFilter) where.locationId = locationFilter;
 
     const allTxs = await walletTransactionRepository.findAllForReport(
       creator.tenantId,
@@ -386,7 +627,15 @@ class ReportService {
     let matchedCustomers = customerIds.length
       ? await Customer.findAll({ where: { id: customerIds } })
       : [];
-    if (query.search) {
+
+    // NEW - tap-filter takes priority over the text search box. If
+    // both are somehow present in one request, the tap wins - it's
+    // the more precise, deliberate action.
+    if (tapFilterCustomerId) {
+      matchedCustomers = matchedCustomers.filter(
+        (c) => c.id === tapFilterCustomerId,
+      );
+    } else if (query.search) {
       const term = query.search.toLowerCase();
       matchedCustomers = matchedCustomers.filter(
         (c) =>
@@ -396,7 +645,19 @@ class ReportService {
     }
     const allowedCustomerIds = new Set(matchedCustomers.map((c) => c.id));
     const customerMap = new Map(matchedCustomers.map((c) => [c.id, c]));
-    if (allowedCustomerIds.size === 0) return emptyResult;
+    if (allowedCustomerIds.size === 0) {
+      // NEW - a tap that resolved to a real customer with no
+      // transactions in this date range deserves a different message
+      // than a generic "no results" - the customer exists, they just
+      // didn't transact within the selected range.
+      if (tapFilterCustomerId) {
+        return {
+          ...emptyResult,
+          tapError: "No activity for this customer in the selected date range",
+        };
+      }
+      return emptyResult;
+    }
 
     const staffIds = [
       ...new Set(allTxs.map((t) => t.cashierId).filter(Boolean)),
@@ -563,7 +824,6 @@ class ReportService {
       pagination: { page, pageSize, total },
     };
   }
-
   // NEW - Customer Package Report. Full matching set fetched, then
   // filtered/paginated in JS (same tradeoff already accepted elsewhere
   // in this service) - simpler and correct when a package-type filter

@@ -26,11 +26,21 @@ export const lostCardReportQuerySchema = z.object({
 export type LostCardReportQuery = z.infer<typeof lostCardReportQuerySchema>;
 
 // NEW - Customer Activity / Balance Report
+// export const customerActivityReportQuerySchema = z.object({
+//   startDate: z.string({ message: "startDate is required (YYYY-MM-DD)" }),
+//   endDate: z.string({ message: "endDate is required (YYYY-MM-DD)" }),
+//   locationId: z.string().uuid().optional(),
+//   search: z.string().optional(),
+//   page: z.coerce.number().int().min(1).optional(),
+//   pageSize: z.coerce.number().int().min(1).max(200).optional(),
+// });
+// NEW - Customer Activity / Balance Report
 export const customerActivityReportQuerySchema = z.object({
   startDate: z.string({ message: "startDate is required (YYYY-MM-DD)" }),
   endDate: z.string({ message: "endDate is required (YYYY-MM-DD)" }),
   locationId: z.string().uuid().optional(),
   search: z.string().optional(),
+  rfidUid: z.string().trim().optional(), // NEW - card-tap filter, takes priority over search
   page: z.coerce.number().int().min(1).optional(),
   pageSize: z.coerce.number().int().min(1).max(200).optional(),
 });
