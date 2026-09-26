@@ -11,6 +11,9 @@ import {
   vipCustomerReportQuerySchema,
   cardReversalReportQuerySchema,
   peakHoursReportQuerySchema,
+  newVsReturningReportQuerySchema,
+  branchComparisonReportQuerySchema,
+  staffPerformanceReportQuerySchema,
 } from "../dto/report.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
 
@@ -155,6 +158,50 @@ export async function getPeakHoursReportHandler(
   const result = await reportService.getPeakHoursReport(creator, query);
   res.status(StatusCodes.OK).json({
     message: "Peak hours report generated successfully",
+    data: result,
+    success: true,
+  });
+}
+export async function getStaffPerformanceReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const query = staffPerformanceReportQuerySchema.parse(req.query);
+  const result = await reportService.getStaffPerformanceReport(creator, query);
+  res.status(StatusCodes.OK).json({
+    message: "Staff performance report generated successfully",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getBranchComparisonReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const query = branchComparisonReportQuerySchema.parse(req.query);
+  const result = await reportService.getBranchComparisonReport(creator, query);
+  res.status(StatusCodes.OK).json({
+    message: "Branch comparison report generated successfully",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getNewVsReturningReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const query = newVsReturningReportQuerySchema.parse(req.query);
+  const result = await reportService.getNewVsReturningReport(creator, query);
+  res.status(StatusCodes.OK).json({
+    message: "New vs returning customer report generated successfully",
     data: result,
     success: true,
   });

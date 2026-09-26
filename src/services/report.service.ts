@@ -13,6 +13,7 @@ import Card from "../db/models/card";
 import RedemptionItem from "../db/models/redemptionItem";
 import DirectSale from "../db/models/directSale";
 import DirectSaleItem from "../db/models/directSaleItem";
+import Location from "../db/models/location";
 import {
   PaymentReportQuery,
   LostCardReportQuery,
@@ -22,6 +23,9 @@ import {
   DirectSaleReportQuery,
   CardReversalReportQuery,
   VipCustomerReportQuery,
+  NewVsReturningReportQuery,
+  BranchComparisonReportQuery,
+  StaffPerformanceReportQuery,
 } from "../dto/report.dto";
 
 const locationRepository = new LocationRepository();
@@ -1594,7 +1598,7 @@ class ReportService {
       pagination: { page, pageSize, total },
     };
   }
-    // NEW - Peak Hours Report. Groups every paid play by the hour of
+  // NEW - Peak Hours Report. Groups every paid play by the hour of
   // day it happened in, answering "when is the floor busiest" for
   // staffing decisions. Scoped to type: "deduct" only (a play), not
   // recharges/reversals - "when are people playing" is a different
@@ -1695,6 +1699,389 @@ class ReportService {
     const period = hour < 12 ? "AM" : "PM";
     const display = hour % 12 === 0 ? 12 : hour % 12;
     return `${display} ${period}`;
+  }
+  // NEW - Staff Performance Report. Aggregates every staff-initiated
+  // transaction (cashierId present - excludes system-generated
+  // "deduct" rows from device taps, which have no cashier) by who
+  // processed it. Pagination is over the STAFF list, not raw
+  // transactions - same reasoning as Game Report's per-device
+  // pagination: the aggregated array is bounded by staff count (tens,
+  // not thousands), so slicing in memory after one query is both
+  // correct and cheap.
+  async getStaffPerformanceReport(
+    creator: CreatorContext,
+    query: StaffPerformanceReportQuery,
+  ) {
+    const locationFilter = this.resolveLocationFilter(
+      creator,
+      query.locationId,
+    );
+    const startDate = new Date(`${query.startDate}T00:00:00`);
+    const endDate = new Date(`${query.endDate}T23:59:59`);
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 25;
+
+    const emptyResult = {
+      summary: { totalStaff: 0, totalCollection: "0.00", totalTransactions: 0 },
+      staff: [] as any[],
+      pagination: { total: 0, page, pageSize, totalPages: 1 },
+    };
+
+    const where: any = {
+      cashierId: { [Op.ne]: null },
+      createdAt: { [Op.between]: [startDate, endDate] },
+    };
+    if (locationFilter) where.locationId = locationFilter;
+
+    const txs = await walletTransactionRepository.findAllForReport(
+      creator.tenantId,
+      where,
+    );
+
+    // Separately fetch reversals PERFORMED by staff in this range -
+    // a different action (reversedBy) from the transactions above
+    // (cashierId), so it needs its own query rather than being
+    // folded into the same where clause.
+    const reversalWhere: any = {
+      isReversed: true,
+      reversedBy: { [Op.ne]: null },
+      reversedAt: { [Op.between]: [startDate, endDate] },
+    };
+    if (locationFilter) reversalWhere.locationId = locationFilter;
+    const reversalTxs = await walletTransactionRepository.findAllForReport(
+      creator.tenantId,
+      reversalWhere,
+    );
+
+    if (txs.length === 0 && reversalTxs.length === 0) return emptyResult;
+
+    const groups = new Map<string, any>();
+    const ensureGroup = (staffId: string, fallbackDate: Date) => {
+      if (!groups.has(staffId)) {
+        groups.set(staffId, {
+          staffId,
+          transactionCount: 0,
+          totalCollection: 0,
+          rechargeCount: 0,
+          rechargeAmount: 0,
+          reissueCount: 0,
+          reissueFeeAmount: 0,
+          ticketsAdded: 0,
+          reversalsPerformed: 0,
+          lastActivityAt: fallbackDate,
+        });
+      }
+      return groups.get(staffId);
+    };
+
+    for (const t of txs as any[]) {
+      const g = ensureGroup(t.cashierId, t.createdAt);
+      g.transactionCount += 1;
+      const amt = parseFloat(t.finalAmount || "0");
+      if (new Date(t.createdAt) > new Date(g.lastActivityAt)) {
+        g.lastActivityAt = t.createdAt;
+      }
+      if (t.type === "recharge") {
+        g.rechargeCount += 1;
+        g.rechargeAmount += amt;
+        g.totalCollection += amt;
+      } else if (t.type === "reissue_fee") {
+        g.reissueCount += 1;
+        g.reissueFeeAmount += amt;
+        g.totalCollection += amt;
+      } else if (t.type === "ticket_credit") {
+        g.ticketsAdded += t.amountTickets || 0;
+      }
+    }
+
+    for (const t of reversalTxs as any[]) {
+      const g = ensureGroup(t.reversedBy, t.reversedAt);
+      g.reversalsPerformed += 1;
+      if (new Date(t.reversedAt) > new Date(g.lastActivityAt)) {
+        g.lastActivityAt = t.reversedAt;
+      }
+    }
+
+    const staffIds = [...groups.keys()];
+    const users = staffIds.length
+      ? await User.findAll({ where: { id: staffIds } })
+      : [];
+    const userMap = new Map(users.map((u) => [u.id, u.name]));
+
+    const allStaff = [...groups.values()]
+      .map((g) => ({
+        staffId: g.staffId,
+        staffName: userMap.get(g.staffId) ?? "Unknown",
+        transactionCount: g.transactionCount,
+        totalCollection: Number(g.totalCollection.toFixed(2)),
+        rechargeCount: g.rechargeCount,
+        rechargeAmount: Number(g.rechargeAmount.toFixed(2)),
+        reissueCount: g.reissueCount,
+        reissueFeeAmount: Number(g.reissueFeeAmount.toFixed(2)),
+        ticketsAdded: g.ticketsAdded,
+        reversalsPerformed: g.reversalsPerformed,
+        lastActivityAt: g.lastActivityAt,
+      }))
+      .sort((a, b) => b.totalCollection - a.totalCollection);
+
+    const total = allStaff.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const staff = allStaff.slice((page - 1) * pageSize, page * pageSize);
+
+    return {
+      summary: {
+        totalStaff: allStaff.length,
+        totalCollection: allStaff
+          .reduce((sum, s) => sum + s.totalCollection, 0)
+          .toFixed(2),
+        totalTransactions: allStaff.reduce(
+          (sum, s) => sum + s.transactionCount,
+          0,
+        ),
+      },
+      staff,
+      pagination: { total, page, pageSize, totalPages },
+    };
+  }
+
+  // NEW - Branch Comparison Report. Every branch the caller can see
+  // (all branches tenant-wide for tenant_super_admin, only their
+  // assigned branches for location_admin), WITH zero-activity
+  // branches still included - a branch that genuinely had no plays
+  // this range is itself a useful signal, not something to silently
+  // omit from the comparison. Pagination is over the branch list,
+  // which for any real tenant is small (tens at most).
+  async getBranchComparisonReport(
+    creator: CreatorContext,
+    query: BranchComparisonReportQuery,
+  ) {
+    const startDate = new Date(`${query.startDate}T00:00:00`);
+    const endDate = new Date(`${query.endDate}T23:59:59`);
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 25;
+
+    const locationWhere: any = { tenantId: creator.tenantId };
+    if (creator.role !== "tenant_super_admin") {
+      locationWhere.id = { [Op.in]: creator.locationIds };
+    }
+    const allLocations = await Location.findAll({ where: locationWhere });
+
+    if (allLocations.length === 0) {
+      return {
+        summary: { totalBranches: 0, totalRevenue: "0.00", totalPlays: 0 },
+        branches: [],
+        pagination: { total: 0, page, pageSize, totalPages: 1 },
+      };
+    }
+
+    const locationIds = allLocations.map((l) => l.id);
+    const where: any = {
+      locationId: { [Op.in]: locationIds },
+      createdAt: { [Op.between]: [startDate, endDate] },
+    };
+    const txs = await walletTransactionRepository.findAllForReport(
+      creator.tenantId,
+      where,
+    );
+
+    const stats = new Map<
+      string,
+      {
+        totalPlays: number;
+        totalRevenue: number;
+        totalRecharged: number;
+        uniqueCustomers: Set<string>;
+      }
+    >();
+    for (const loc of allLocations) {
+      stats.set(loc.id, {
+        totalPlays: 0,
+        totalRevenue: 0,
+        totalRecharged: 0,
+        uniqueCustomers: new Set(),
+      });
+    }
+    for (const t of txs as any[]) {
+      const s = stats.get(t.locationId);
+      if (!s) continue;
+      const amt = parseFloat(t.finalAmount || "0");
+      if (t.type === "deduct") {
+        s.totalPlays += 1;
+        s.totalRevenue += amt;
+        s.uniqueCustomers.add(t.cardId);
+      } else if (t.type === "recharge") {
+        s.totalRecharged += amt;
+      }
+    }
+
+    const allBranches = allLocations
+      .map((loc) => {
+        const s = stats.get(loc.id)!;
+        return {
+          locationId: loc.id,
+          locationName: loc.name,
+          totalPlays: s.totalPlays,
+          totalRevenue: Number(s.totalRevenue.toFixed(2)),
+          totalRecharged: Number(s.totalRecharged.toFixed(2)),
+          uniqueCustomers: s.uniqueCustomers.size,
+        };
+      })
+      .sort((a, b) => b.totalRevenue - a.totalRevenue);
+
+    const total = allBranches.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const branches = allBranches.slice((page - 1) * pageSize, page * pageSize);
+
+    return {
+      summary: {
+        totalBranches: allBranches.length,
+        totalRevenue: allBranches
+          .reduce((sum, b) => sum + b.totalRevenue, 0)
+          .toFixed(2),
+        totalPlays: allBranches.reduce((sum, b) => sum + b.totalPlays, 0),
+      },
+      branches,
+      pagination: { total, page, pageSize, totalPages },
+    };
+  }
+
+  // NEW - New vs Returning Customer Report. "New" means the
+  // customer's OWN account was created within the selected date
+  // range (Customer.createdAt) - not their first transaction, since
+  // a customer can be registered without immediately playing.
+  // "Returning" means they transacted in this range but their
+  // account predates it. This deliberately does NOT require a
+  // transaction to count as "new" - a walk-in who registers but
+  // hasn't recharged yet is still a genuinely new customer for
+  // growth-tracking purposes.
+  async getNewVsReturningReport(
+    creator: CreatorContext,
+    query: NewVsReturningReportQuery,
+  ) {
+    const locationFilter = this.resolveLocationFilter(
+      creator,
+      query.locationId,
+    );
+    const startDate = new Date(`${query.startDate}T00:00:00`);
+    const endDate = new Date(`${query.endDate}T23:59:59`);
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 25;
+
+    const customerWhere: any = { tenantId: creator.tenantId };
+    if (locationFilter) {
+      customerWhere.locationId = Array.isArray(locationFilter)
+        ? { [Op.in]: locationFilter }
+        : locationFilter;
+    }
+
+    const newCustomerWhere: any = {
+      ...customerWhere,
+      createdAt: { [Op.between]: [startDate, endDate] },
+    };
+    const newCustomers = await Customer.findAll({ where: newCustomerWhere });
+    const newCustomerIds = new Set(newCustomers.map((c) => c.id));
+
+    // Returning = transacted in range AND their account predates
+    // the range start. Found via transactions (not a customer-table
+    // date filter), since "returning" is inherently about ACTIVITY,
+    // not registration.
+    const txWhere: any = { createdAt: { [Op.between]: [startDate, endDate] } };
+    if (locationFilter) txWhere.locationId = locationFilter;
+    const txs = await walletTransactionRepository.findAllForReport(
+      creator.tenantId,
+      txWhere,
+    );
+
+    const cardIds = [...new Set(txs.map((t) => t.cardId))];
+    const cards = cardIds.length
+      ? await Card.findAll({ where: { id: cardIds } })
+      : [];
+    const cardMap = new Map(cards.map((c) => [c.id, c]));
+
+    const activeCustomerIds = new Set<string>();
+    for (const t of txs) {
+      const card = cardMap.get(t.cardId);
+      if (card?.customerId) activeCustomerIds.add(card.customerId);
+    }
+
+    const returningCustomerIds = [...activeCustomerIds].filter(
+      (id) => !newCustomerIds.has(id),
+    );
+    const returningCustomers = returningCustomerIds.length
+      ? await Customer.findAll({ where: { id: returningCustomerIds } })
+      : [];
+
+    // Per-customer transaction totals, needed for both segments'
+    // detail rows.
+    const spendByCustomer = new Map<
+      string,
+      { recharged: number; spent: number; lastActivityAt: Date }
+    >();
+    for (const t of txs) {
+      const card = cardMap.get(t.cardId);
+      if (!card?.customerId) continue;
+      if (!spendByCustomer.has(card.customerId)) {
+        spendByCustomer.set(card.customerId, {
+          recharged: 0,
+          spent: 0,
+          lastActivityAt: t.createdAt,
+        });
+      }
+      const s = spendByCustomer.get(card.customerId)!;
+      const amt = parseFloat(t.finalAmount || "0");
+      if (t.type === "recharge") s.recharged += amt;
+      else if (t.type === "deduct") s.spent += amt;
+      if (new Date(t.createdAt) > new Date(s.lastActivityAt)) {
+        s.lastActivityAt = t.createdAt;
+      }
+    }
+
+    const buildRow = (c: any, segment: "new" | "returning") => {
+      const s = spendByCustomer.get(c.id);
+      return {
+        customerId: c.id,
+        customerName: c.name,
+        customerPhone: c.phone,
+        segment,
+        registeredAt: c.createdAt,
+        totalRecharged: (s?.recharged ?? 0).toFixed(2),
+        totalSpent: (s?.spent ?? 0).toFixed(2),
+        lastActivityAt: s?.lastActivityAt ?? null,
+      };
+    };
+
+    let allRows = [
+      ...newCustomers.map((c) => buildRow(c, "new")),
+      ...returningCustomers.map((c) => buildRow(c, "returning")),
+    ];
+
+    if (query.segment) {
+      allRows = allRows.filter((r) => r.segment === query.segment);
+    }
+    allRows.sort(
+      (a, b) =>
+        new Date(b.lastActivityAt ?? b.registeredAt).getTime() -
+        new Date(a.lastActivityAt ?? a.registeredAt).getTime(),
+    );
+
+    const total = allRows.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const customers = allRows.slice((page - 1) * pageSize, page * pageSize);
+
+    return {
+      summary: {
+        totalNew: newCustomers.length,
+        totalReturning: returningCustomers.length,
+        newCustomerRevenue: newCustomers
+          .reduce((sum, c) => sum + (spendByCustomer.get(c.id)?.spent ?? 0), 0)
+          .toFixed(2),
+        returningCustomerRevenue: returningCustomers
+          .reduce((sum, c) => sum + (spendByCustomer.get(c.id)?.spent ?? 0), 0)
+          .toFixed(2),
+      },
+      customers,
+      pagination: { total, page, pageSize, totalPages },
+    };
   }
 }
 

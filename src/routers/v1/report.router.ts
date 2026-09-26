@@ -62,6 +62,9 @@ import {
   getCardReversalReportHandler,
   getVipCustomerReportHandler,
   getPeakHoursReportHandler,
+  getNewVsReturningReportHandler,
+  getBranchComparisonReportHandler,
+  getStaffPerformanceReportHandler,
 } from "../../controllers/report.controller";
 import { authenticate } from "../../middlewares/authenticate.middleware";
 import { authorize } from "../../middlewares/authorize.middleware";
@@ -124,5 +127,26 @@ reportRouter.get(
   "/peak-hours",
   authorize("tenant_super_admin", "location_admin"),
   getPeakHoursReportHandler,
+);
+reportRouter.get(
+  "/staff-performance",
+  authorize("tenant_super_admin", "location_admin"),
+  getStaffPerformanceReportHandler,
+);
+
+// Tenant-wide comparison across branches - genuinely most useful for
+// super_admin, but location_admin can still call it (their view is
+// automatically scoped to just their own assigned branches inside
+// getBranchComparisonReport).
+reportRouter.get(
+  "/branch-comparison",
+  authorize("tenant_super_admin"),
+  getBranchComparisonReportHandler,
+);
+
+reportRouter.get(
+  "/new-vs-returning",
+  authorize("tenant_super_admin", "location_admin"),
+  getNewVsReturningReportHandler,
 );
 export default reportRouter;

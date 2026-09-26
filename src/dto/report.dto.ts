@@ -151,3 +151,36 @@ export const peakHoursReportQuerySchema = z.object({
   locationId: z.string().uuid().optional(),
 });
 export type PeakHoursReportQuery = z.infer<typeof peakHoursReportQuerySchema>;
+
+export const staffPerformanceReportQuerySchema = z.object({
+  startDate: z.string({ message: "startDate is required (YYYY-MM-DD)" }),
+  endDate: z.string({ message: "endDate is required (YYYY-MM-DD)" }),
+  locationId: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(200).optional(),
+});
+export type StaffPerformanceReportQuery = z.infer<
+  typeof staffPerformanceReportQuerySchema
+>;
+
+export const branchComparisonReportQuerySchema = z.object({
+  startDate: z.string({ message: "startDate is required (YYYY-MM-DD)" }),
+  endDate: z.string({ message: "endDate is required (YYYY-MM-DD)" }),
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(200).optional(),
+});
+export type BranchComparisonReportQuery = z.infer<
+  typeof branchComparisonReportQuerySchema
+>;
+
+export const newVsReturningReportQuerySchema = z.object({
+  startDate: z.string({ message: "startDate is required (YYYY-MM-DD)" }),
+  endDate: z.string({ message: "endDate is required (YYYY-MM-DD)" }),
+  locationId: z.string().uuid().optional(),
+  segment: z.enum(["new", "returning"]).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(200).optional(),
+});
+export type NewVsReturningReportQuery = z.infer<
+  typeof newVsReturningReportQuerySchema
+>;
