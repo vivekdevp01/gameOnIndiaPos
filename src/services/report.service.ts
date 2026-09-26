@@ -4,6 +4,8 @@ import paymentSplitRepository from "../repositories/paymentSplit.repository";
 import cardReissueRepository from "../repositories/cardReissue.repository";
 import customerPackageRepository from "../repositories/customerPackage.repository";
 import { LocationRepository } from "../repositories/location.repository";
+import Device from "../db/models/device";
+
 import { ForbiddenError } from "../utils/errors/app.error";
 import User from "../db/models/user";
 import Customer from "../db/models/customer";
@@ -586,12 +588,12 @@ class ReportService {
       pagination: { page, pageSize, total: 0 },
     };
 
-    // NEW - tap-to-filter. A tapped RFID resolves to exactly one
-    // customer, bypassing the fuzzy name/phone search entirely - a
-    // wrong card scanned or a card with no customer both surface as
-    // an explicit tapError, rather than silently falling back to
-    // "show everyone," which would be a confusing failure mode right
-    // at a cashier counter.
+    // Tap-to-filter. A tapped RFID resolves to exactly one customer,
+    // bypassing the fuzzy name/phone search entirely - a wrong card
+    // scanned or a card with no customer both surface as an explicit
+    // tapError, rather than silently falling back to "show everyone,"
+    // which would be a confusing failure mode right at a cashier
+    // counter.
     let tapFilterCustomerId: string | undefined;
     if (query.rfidUid) {
       const tappedCard = await Card.findOne({
@@ -621,6 +623,21 @@ class ReportService {
     const cards = await Card.findAll({ where: { id: cardIds } });
     const cardMap = new Map(cards.map((c) => [c.id, c]));
 
+    // NEW - device batch-lookup, same pattern getTransactionHistory()
+    // already uses in card.service.ts. Without this, every play row
+    // shows a generic "Play / Deduction" label with no way to tell
+    // which physical machine it happened on.
+    const deviceIds = [
+      ...new Set(allTxs.map((t: any) => t.deviceId).filter(Boolean)),
+    ] as string[];
+    const devices = deviceIds.length
+      ? await Device.findAll({
+          where: { id: deviceIds },
+          attributes: ["id", "name", "machineNo"],
+        })
+      : [];
+    const deviceMap = new Map(devices.map((d) => [d.id, d]));
+
     const customerIds = [
       ...new Set(cards.map((c) => c.customerId).filter(Boolean)),
     ] as string[];
@@ -628,9 +645,9 @@ class ReportService {
       ? await Customer.findAll({ where: { id: customerIds } })
       : [];
 
-    // NEW - tap-filter takes priority over the text search box. If
-    // both are somehow present in one request, the tap wins - it's
-    // the more precise, deliberate action.
+    // Tap-filter takes priority over the text search box. If both are
+    // somehow present in one request, the tap wins - it's the more
+    // precise, deliberate action.
     if (tapFilterCustomerId) {
       matchedCustomers = matchedCustomers.filter(
         (c) => c.id === tapFilterCustomerId,
@@ -646,10 +663,10 @@ class ReportService {
     const allowedCustomerIds = new Set(matchedCustomers.map((c) => c.id));
     const customerMap = new Map(matchedCustomers.map((c) => [c.id, c]));
     if (allowedCustomerIds.size === 0) {
-      // NEW - a tap that resolved to a real customer with no
-      // transactions in this date range deserves a different message
-      // than a generic "no results" - the customer exists, they just
-      // didn't transact within the selected range.
+      // A tap that resolved to a real customer with no transactions in
+      // this date range deserves a different message than a generic
+      // "no results" - the customer exists, they just didn't transact
+      // within the selected range.
       if (tapFilterCustomerId) {
         return {
           ...emptyResult,
@@ -767,6 +784,15 @@ class ReportService {
               amountBonus: t.amountBonus,
               amountTickets: t.amountTickets,
               paymentMode: t.paymentMode,
+              // NEW - which physical machine this play happened on,
+              // so the frontend can show the actual game name instead
+              // of a generic "Play / Deduction" label.
+              deviceName: t.deviceId
+                ? (deviceMap.get(t.deviceId)?.name ?? "Unknown device")
+                : null,
+              machineNo: t.deviceId
+                ? (deviceMap.get(t.deviceId)?.machineNo ?? null)
+                : null,
               splits: splits.map((s) => ({
                 paymentMode: s.paymentMode,
                 amount: s.amount,
