@@ -14,158 +14,64 @@
         -webkit-text-size-adjust: 100%;
       }
       img { max-width: 100%; }
-
       .wrapper { width: 100%; padding: 40px 16px; background-color: #e9ebf0 !important; }
-      .card {
-        max-width: 500px;
-        width: 100%;
-        margin: 0 auto;
-        background: #ffffff !important;
-        border-radius: 22px;
-        overflow: hidden;
-        box-shadow: 0 8px 30px rgba(20,23,31,0.10), 0 2px 8px rgba(20,23,31,0.06);
+      .card { max-width: 500px; width: 100%; margin: 0 auto; background: #ffffff !important; border-radius: 22px; overflow: hidden; box-shadow: 0 8px 30px rgba(20,23,31,0.10), 0 2px 8px rgba(20,23,31,0.06); }
+      .header { background: linear-gradient(135deg, {{primaryColor}} 0%, {{primaryColorDark}} 100%); padding: 30px 30px 34px; color: #ffffff !important; }
+      .header-top { display: flex; align-items: center; gap: 14px; }
+      .header-logo { width: 46px; height: 46px; border-radius: 13px; background: #ffffff !important; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 19px; color: {{primaryColor}} !important; flex-shrink: 0; box-shadow: 0 3px 10px rgba(0,0,0,0.15); }
+      .header-logo img { width: 100%; height: 100%; object-fit: contain; border-radius: 13px; }
+      .header .brand { font-size: 11px; font-weight: 700; opacity: 0.8; letter-spacing: 1.1px; text-transform: uppercase; color: #ffffff !important; }
+      .header .title { font-size: 23px; font-weight: 800; margin-top: 3px; letter-spacing: -0.3px; color: #ffffff !important; }
+      .meta-row { margin-top: 16px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .meta-chip { display: inline-flex; align-items: center; gap: 5px; background: rgba(255,255,255,0.16) !important; border: 1px solid rgba(255,255,255,0.22); border-radius: 999px; padding: 5px 11px 5px 9px; font-size: 11.5px; font-weight: 600; color: #ffffff !important; white-space: nowrap; }
+      .body { padding: 28px 30px 8px; }
+      .hero { background: linear-gradient(180deg, #fafbfc 0%, #f3f5f8 100%) !important; border: 1px solid #eef0f4; border-radius: 16px; padding: 24px 20px 22px; margin-bottom: 20px; text-align: center; }
+      .hero .label { font-size: 11px; font-weight: 700; color: #98a0ae !important; text-transform: uppercase; letter-spacing: 1px; }
+      .hero .amount { font-size: 38px; font-weight: 800; color: #131620 !important; margin-top: 8px; letter-spacing: -1px; word-break: break-all; }
+      .hero .amount .currency { font-size: 21px; font-weight: 700; color: #9aa2b1 !important; vertical-align: 4px; margin-right: 2px; }
+      .hero .empty-note { margin-top: 10px; font-size: 12px; color: #b0b6c1 !important; font-weight: 600; }
+      .section-label { font-size: 10.5px; font-weight: 700; color: #98a0ae !important; text-transform: uppercase; letter-spacing: 0.8px; margin: 0 0 12px; }
+      .mode-row { display: flex; align-items: center; gap: 10px; margin-bottom: 11px; }
+      .mode-row:last-child { margin-bottom: 0; }
+      .mode-dot { width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
+      .mode-dot.cash { background: #16a34a !important; }
+      .mode-dot.upi { background: #f59e0b !important; }
+      .mode-dot.card { background: #6366f1 !important; }
+      .mode-dot.app { background: #a855f7 !important; }
+      .mode-name { font-size: 12.5px; font-weight: 700; color: #374151 !important; width: 42px; flex-shrink: 0; }
+      .mode-track { flex: 1; height: 8px; background: #f1f2f5 !important; border-radius: 999px; overflow: hidden; }
+      .mode-fill { height: 100%; border-radius: 999px; }
+      .mode-fill.cash { background: #16a34a !important; }
+      .mode-fill.upi { background: #f59e0b !important; }
+      .mode-fill.card { background: #6366f1 !important; }
+      .mode-fill.app { background: #a855f7 !important; }
+      .mode-amount { font-size: 13px; font-weight: 800; color: #131620 !important; width: 72px; text-align: right; flex-shrink: 0; }
+      .modes-box { background: #ffffff !important; border: 1px solid #eef0f4; border-radius: 14px; padding: 16px 16px; margin-bottom: 20px; }
+      .reversal-note { display: flex; align-items: center; gap: 12px; background: #fff8ec !important; border: 1px solid #fce8bf; border-radius: 13px; padding: 13px 15px; font-size: 12px; color: #7a5900 !important; margin-bottom: 18px; line-height: 1.4; }
+      .reversal-note .icon-box { width: 30px; height: 30px; border-radius: 9px; background: #f5a623 !important; display: flex; align-items: center; justify-content: center; font-size: 14px; flex-shrink: 0; color: #fff !important; }
+      .divider { height: 1px; background: linear-gradient(90deg, transparent, #eaecf0 20%, #eaecf0 80%, transparent) !important; margin: 4px 0 18px; }
+      .attachment-note { display: flex; align-items: center; gap: 12px; background: linear-gradient(135deg, #f0fbfc 0%, #eaf6f8 100%) !important; border: 1px solid #d4eef1; border-radius: 14px; padding: 15px 16px; font-size: 12.5px; color: #375a63 !important; line-height: 1.45; }
+      .attachment-note .icon-box { width: 36px; height: 36px; border-radius: 11px; background: {{primaryColor}} !important; display: flex; align-items: center; justify-content: center; font-size: 17px; flex-shrink: 0; color: #ffffff !important; box-shadow: 0 3px 8px rgba(0,0,0,0.2); }
+      .attachment-note strong { color: {{primaryColor}} !important; font-weight: 700; }
+      .footer { padding: 24px 30px 28px; font-size: 11px; color: #aab1bd !important; text-align: center; background: #fbfbfc !important; border-top: 1px solid #f0f1f4; }
+      .footer-brand { font-weight: 800; color: #5c6370 !important; font-size: 12.5px; letter-spacing: 0.2px; }
+      .footer a { color: #98a0ae !important; text-decoration: none; }
+      @media only screen and (max-width: 480px) {
+        .wrapper { padding: 20px 10px; }
+        .card { border-radius: 16px; }
+        .header { padding: 22px 20px 26px; }
+        .header-logo { width: 40px; height: 40px; border-radius: 11px; font-size: 16px; }
+        .header .title { font-size: 19px; }
+        .header .brand { font-size: 10px; }
+        .meta-chip { font-size: 10.5px; padding: 4px 9px 4px 8px; }
+        .body { padding: 22px 20px 6px; }
+        .hero { padding: 20px 16px 18px; border-radius: 14px; }
+        .hero .amount { font-size: 32px; }
+        .mode-name { width: 36px; font-size: 11.5px; }
+        .mode-amount { width: 62px; font-size: 12px; }
+        .attachment-note, .reversal-note { padding: 12px 13px; font-size: 11.5px; }
+        .footer { padding: 20px 20px 24px; }
       }
-      .header {
-        background: linear-gradient(135deg,{{primaryColor}}0%,{{primaryColorDark}}100%);
-             padding: 30px 30px 34px;
-             color: #ffffff !important;
-           }
-           .header-top { display: flex; align-items: center; gap: 14px; }
-           .header-logo {
-             width: 46px; height: 46px;
-             border-radius: 13px;
-             background: #ffffff !important;
-             display: flex; align-items: center; justify-content: center;
-             font-weight: 800; font-size: 19px; color:{{primaryColor}}!important;
-             flex-shrink: 0;
-             box-shadow: 0 3px 10px rgba(0,0,0,0.15);
-           }
-           .header-logo img { width: 100%; height: 100%; object-fit: contain; border-radius: 13px; }
-           .header .brand { font-size: 11px; font-weight: 700; opacity: 0.8; letter-spacing: 1.1px; text-transform: uppercase; color: #ffffff !important; }
-           .header .title { font-size: 23px; font-weight: 800; margin-top: 3px; letter-spacing: -0.3px; color: #ffffff !important; }
-           .meta-row { margin-top: 16px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-           .meta-chip {
-             display: inline-flex; align-items: center; gap: 5px;
-             background: rgba(255,255,255,0.16) !important;
-             border: 1px solid rgba(255,255,255,0.22);
-             border-radius: 999px;
-             padding: 5px 11px 5px 9px;
-             font-size: 11.5px; font-weight: 600;
-             color: #ffffff !important;
-             white-space: nowrap;
-           }
-           .body { padding: 28px 30px 8px; }
-
-           .hero {
-             background: linear-gradient(180deg, #fafbfc 0%, #f3f5f8 100%) !important;
-             border: 1px solid #eef0f4;
-             border-radius: 16px;
-             padding: 24px 20px 22px;
-             margin-bottom: 20px;
-             text-align: center;
-           }
-           .hero .label { font-size: 11px; font-weight: 700; color: #98a0ae !important; text-transform: uppercase; letter-spacing: 1px; }
-           .hero .amount { font-size: 38px; font-weight: 800; color: #131620 !important; margin-top: 8px; letter-spacing: -1px; word-break: break-all; }
-           .hero .amount .currency { font-size: 21px; font-weight: 700; color: #9aa2b1 !important; vertical-align: 4px; margin-right: 2px; }
-           .hero .empty-note { margin-top: 10px; font-size: 12px; color: #b0b6c1 !important; font-weight: 600; }
-
-           .section-label {
-             font-size: 10.5px; font-weight: 700; color: #98a0ae !important;
-             text-transform: uppercase; letter-spacing: 0.8px;
-             margin: 0 0 12px;
-           }
-           .mode-row { display: flex; align-items: center; gap: 10px; margin-bottom: 11px; }
-           .mode-row:last-child { margin-bottom: 0; }
-           .mode-dot { width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
-           .mode-dot.cash { background: #16a34a !important; }
-           .mode-dot.upi { background: #f59e0b !important; }
-           .mode-dot.card { background: #6366f1 !important; }
-           .mode-dot.app { background: #a855f7 !important; }
-           .mode-name { font-size: 12.5px; font-weight: 700; color: #374151 !important; width: 42px; flex-shrink: 0; }
-           .mode-track { flex: 1; height: 8px; background: #f1f2f5 !important; border-radius: 999px; overflow: hidden; }
-           .mode-fill { height: 100%; border-radius: 999px; }
-           .mode-fill.cash { background: #16a34a !important; }
-           .mode-fill.upi { background: #f59e0b !important; }
-           .mode-fill.card { background: #6366f1 !important; }
-           .mode-fill.app { background: #a855f7 !important; }
-           .mode-amount { font-size: 13px; font-weight: 800; color: #131620 !important; width: 72px; text-align: right; flex-shrink: 0; }
-           .modes-box {
-             background: #ffffff !important;
-             border: 1px solid #eef0f4;
-             border-radius: 14px;
-             padding: 16px 16px;
-             margin-bottom: 20px;
-           }
-
-           .reversal-note {
-             display: flex; align-items: center; gap: 12px;
-             background: #fff8ec !important;
-             border: 1px solid #fce8bf;
-             border-radius: 13px;
-             padding: 13px 15px;
-             font-size: 12px; color: #7a5900 !important;
-             margin-bottom: 18px;
-             line-height: 1.4;
-           }
-           .reversal-note .icon-box {
-             width: 30px; height: 30px; border-radius: 9px;
-             background: #f5a623 !important;
-             display: flex; align-items: center; justify-content: center;
-             font-size: 14px; flex-shrink: 0; color: #fff !important;
-           }
-
-           .divider {
-             height: 1px;
-             background: linear-gradient(90deg, transparent, #eaecf0 20%, #eaecf0 80%, transparent) !important;
-             margin: 4px 0 18px;
-           }
-           .attachment-note {
-             display: flex; align-items: center; gap: 12px;
-             background: linear-gradient(135deg, #f0fbfc 0%, #eaf6f8 100%) !important;
-             border: 1px solid #d4eef1;
-             border-radius: 14px;
-             padding: 15px 16px;
-             font-size: 12.5px; color: #375a63 !important; line-height: 1.45;
-           }
-           .attachment-note .icon-box {
-             width: 36px; height: 36px; border-radius: 11px;
-             background:{{primaryColor}}!important;
-             display: flex; align-items: center; justify-content: center;
-             font-size: 17px; flex-shrink: 0; color: #ffffff !important;
-             box-shadow: 0 3px 8px rgba(0,0,0,0.2);
-           }
-           .attachment-note strong { color:{{primaryColor}}!important; font-weight: 700; }
-
-           .footer {
-             padding: 24px 30px 28px;
-             font-size: 11px; color: #aab1bd !important;
-             text-align: center;
-             background: #fbfbfc !important;
-             border-top: 1px solid #f0f1f4;
-           }
-           .footer-brand { font-weight: 800; color: #5c6370 !important; font-size: 12.5px; letter-spacing: 0.2px; }
-           .footer a { color: #98a0ae !important; text-decoration: none; }
-
-           /* Mobile: tighter padding, smaller type, so the card doesn't
-              feel cramped on a 360-420px wide phone screen. Most modern
-              mobile mail clients (Gmail app, Apple Mail, Outlook mobile)
-              honor @media queries in a <style> block. */
-           @media only screen and (max-width: 480px) {
-             .wrapper { padding: 20px 10px; }
-             .card { border-radius: 16px; }
-             .header { padding: 22px 20px 26px; }
-             .header-logo { width: 40px; height: 40px; border-radius: 11px; font-size: 16px; }
-             .header .title { font-size: 19px; }
-             .header .brand { font-size: 10px; }
-             .meta-chip { font-size: 10.5px; padding: 4px 9px 4px 8px; }
-             .body { padding: 22px 20px 6px; }
-             .hero { padding: 20px 16px 18px; border-radius: 14px; }
-             .hero .amount { font-size: 32px; }
-             .mode-name { width: 36px; font-size: 11.5px; }
-             .mode-amount { width: 62px; font-size: 12px; }
-             .attachment-note, .reversal-note { padding: 12px 13px; font-size: 11.5px; }
-             .footer { padding: 20px 20px 24px; }
-           }
     </style>
   </head>
   <body>
@@ -193,18 +99,14 @@
             {{/if}}
           </div>
         </div>
-
         <div class="body">
           <div class="hero">
             <div class="label">Total Sale</div>
-            <div class="amount"><span
-                class="currency"
-              >₹</span>{{totalSaleAmount}}</div>
+            <div class="amount"><span class="currency">₹</span>{{totalSaleAmount}}</div>
             {{#unless hasModeBreakdown}}
               <div class="empty-note">No sales recorded yet for this period</div>
             {{/unless}}
           </div>
-
           {{#if hasModeBreakdown}}
             <div class="section-label">Collection by Mode</div>
             <div class="modes-box">
@@ -212,10 +114,7 @@
                 <div class="mode-row">
                   <span class="mode-dot cash"></span>
                   <span class="mode-name">Cash</span>
-                  <div class="mode-track"><div
-                      class="mode-fill cash"
-                      style="width: {{cashPct}}%;"
-                    ></div></div>
+                  <div class="mode-track"><div class="mode-fill cash" style="width: {{cashPct}}%;"></div></div>
                   <span class="mode-amount">₹{{cashAmount}}</span>
                 </div>
               {{/if}}
@@ -223,10 +122,7 @@
                 <div class="mode-row">
                   <span class="mode-dot upi"></span>
                   <span class="mode-name">UPI</span>
-                  <div class="mode-track"><div
-                      class="mode-fill upi"
-                      style="width: {{upiPct}}%;"
-                    ></div></div>
+                  <div class="mode-track"><div class="mode-fill upi" style="width: {{upiPct}}%;"></div></div>
                   <span class="mode-amount">₹{{upiAmount}}</span>
                 </div>
               {{/if}}
@@ -234,10 +130,7 @@
                 <div class="mode-row">
                   <span class="mode-dot card"></span>
                   <span class="mode-name">Card</span>
-                  <div class="mode-track"><div
-                      class="mode-fill card"
-                      style="width: {{cardPct}}%;"
-                    ></div></div>
+                  <div class="mode-track"><div class="mode-fill card" style="width: {{cardPct}}%;"></div></div>
                   <span class="mode-amount">₹{{cardAmount}}</span>
                 </div>
               {{/if}}
@@ -245,52 +138,32 @@
                 <div class="mode-row">
                   <span class="mode-dot app"></span>
                   <span class="mode-name">App</span>
-                  <div class="mode-track"><div
-                      class="mode-fill app"
-                      style="width: {{appPct}}%;"
-                    ></div></div>
+                  <div class="mode-track"><div class="mode-fill app" style="width: {{appPct}}%;"></div></div>
                   <span class="mode-amount">₹{{appAmount}}</span>
                 </div>
               {{/if}}
             </div>
           {{/if}}
-
           {{#if hasReversal}}
             <div class="reversal-note">
               <div class="icon-box">⚠</div>
-              <span>₹{{reversalAmount}}
-                reversed today ({{reversalCount}}
-                transaction{{#if reversalPlural}}s{{/if}}) — already subtracted
-                from the total above.</span>
+              <span>₹{{reversalAmount}} reversed today ({{reversalCount}} transaction{{#if reversalPlural}}s{{/if}}) — already subtracted from the total above.</span>
             </div>
           {{/if}}
-
           <div class="divider"></div>
-
           <div class="attachment-note">
             <div class="icon-box">📎</div>
-            <span>The
-              <strong>full report</strong>
-              — every section, machine-wise breakdown and charts — is attached
-              as a PDF.</span>
+            <span>The <strong>full report</strong> — every section, machine-wise breakdown and charts — is attached as a PDF.</span>
           </div>
         </div>
-
         <div class="footer">
-          <div style="margin-bottom: 14px; color: #c2c8d1;">— Generated
-            automatically at
-            {{sendTimeLabel}}
-            —</div>
+          <div style="margin-bottom: 14px; color: #c2c8d1;">— Generated automatically at {{sendTimeLabel}} —</div>
           <div class="footer-brand">{{tenantName}}</div>
           {{#if branchAddress}}
             <div style="margin-top: 5px; line-height: 1.7;">
               {{branchAddress}}<br />
-              {{#if branchPhone}}{{branchPhone}}{{/if}}{{#if
-                supportEmail
-              }}&nbsp;·&nbsp;{{supportEmail}}{{/if}}
-              {{#if website}}<br /><a
-                  href="{{website}}"
-                >{{websiteLabel}}</a>{{/if}}
+              {{#if branchPhone}}{{branchPhone}}{{/if}}{{#if supportEmail}}&nbsp;·&nbsp;{{supportEmail}}{{/if}}
+              {{#if website}}<br /><a href="{{website}}">{{websiteLabel}}</a>{{/if}}
             </div>
           {{/if}}
         </div>
@@ -298,5 +171,3 @@
     </div>
   </body>
 </html>
-
-{{!-- Trying again  --}}
