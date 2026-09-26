@@ -1,4 +1,3 @@
-
 import { Request, Response, NextFunction } from "express";
 import { StatusCodes } from "http-status-codes";
 import reportService from "../services/report.service";
@@ -9,6 +8,8 @@ import {
   customerPackageReportQuerySchema,
   directSaleReportQuerySchema,
   tokenRedeemReportQuerySchema,
+  vipCustomerReportQuerySchema,
+  cardReversalReportQuerySchema,
 } from "../dto/report.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
 
@@ -109,6 +110,35 @@ export async function getDirectSaleReportHandler(
   const result = await reportService.getDirectSaleReport(creator, query);
   res.status(StatusCodes.OK).json({
     message: "Direct sale report generated successfully",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getVipCustomerReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const query = vipCustomerReportQuerySchema.parse(req.query);
+  const result = await reportService.getVipCustomerReport(creator, query);
+  res.status(StatusCodes.OK).json({
+    message: "VIP customer report generated successfully",
+    data: result,
+    success: true,
+  });
+}
+export async function getCardReversalReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const query = cardReversalReportQuerySchema.parse(req.query);
+  const result = await reportService.getCardReversalReport(creator, query);
+  res.status(StatusCodes.OK).json({
+    message: "Card reversal report generated successfully",
     data: result,
     success: true,
   });

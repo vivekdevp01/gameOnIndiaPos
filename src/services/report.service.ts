@@ -20,6 +20,8 @@ import {
   CustomerPackageReportQuery,
   TokenRedeemReportQuery,
   DirectSaleReportQuery,
+  CardReversalReportQuery,
+  VipCustomerReportQuery,
 } from "../dto/report.dto";
 
 const locationRepository = new LocationRepository();
@@ -1274,6 +1276,321 @@ class ReportService {
             : "0.00",
       },
       sales: detailedRows,
+      pagination: { page, pageSize, total },
+    };
+  }
+  // NEW - Card Reversal Report. Every transaction that has EVER been
+  // reversed, filtered by when the reversal itself happened
+  // (reversedAt), not when the original transaction happened - this
+  // is an audit trail of reversal ACTIVITY in the selected range, not
+  // "transactions from this range that later got reversed." Reuses
+  // walletTransactionRepository's generic report helpers, same as
+  // getPaymentReport above.
+  async getCardReversalReport(
+    creator: CreatorContext,
+    query: CardReversalReportQuery,
+  ) {
+    const locationFilter = this.resolveLocationFilter(
+      creator,
+      query.locationId,
+    );
+
+    const startDate = new Date(`${query.startDate}T00:00:00`);
+    const endDate = new Date(`${query.endDate}T23:59:59`);
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 50;
+
+    const where: any = {
+      isReversed: true,
+      reversedAt: { [Op.between]: [startDate, endDate] },
+    };
+    if (locationFilter) where.locationId = locationFilter;
+    if (query.reason) where.reversalReason = query.reason;
+    if (query.reversedBy) where.reversedBy = query.reversedBy;
+
+    const [rows, total] = await Promise.all([
+      walletTransactionRepository.findForReport(
+        creator.tenantId,
+        where,
+        pageSize,
+        (page - 1) * pageSize,
+      ),
+      walletTransactionRepository.countForReport(creator.tenantId, where),
+    ]);
+
+    const cardIds = [...new Set(rows.map((r) => r.cardId))];
+    const cards = cardIds.length
+      ? await Card.findAll({ where: { id: cardIds } })
+      : [];
+    const cardMap = new Map(cards.map((c) => [c.id, c]));
+
+    const customerIds = [
+      ...new Set(cards.map((c) => c.customerId).filter(Boolean)),
+    ] as string[];
+    const customers = customerIds.length
+      ? await Customer.findAll({ where: { id: customerIds } })
+      : [];
+    const customerMap = new Map(customers.map((c) => [c.id, c]));
+
+    const deviceIds = [
+      ...new Set(rows.map((r: any) => r.deviceId).filter(Boolean)),
+    ] as string[];
+    const devices = deviceIds.length
+      ? await Device.findAll({
+          where: { id: deviceIds },
+          attributes: ["id", "name", "machineNo"],
+        })
+      : [];
+    const deviceMap = new Map(devices.map((d) => [d.id, d]));
+
+    const reversedByIds = [
+      ...new Set(rows.map((r: any) => r.reversedBy).filter(Boolean)),
+    ] as string[];
+    const users = reversedByIds.length
+      ? await User.findAll({ where: { id: reversedByIds } })
+      : [];
+    const userMap = new Map(users.map((u) => [u.id, u.name]));
+
+    const locationIds = [...new Set(rows.map((r) => r.locationId))];
+    const locations = await Promise.all(
+      locationIds.map((id) =>
+        locationRepository.findByIdForTenant(creator.tenantId, id),
+      ),
+    );
+    const locationMap = new Map(
+      locations.filter(Boolean).map((l) => [l!.id, l!.name]),
+    );
+
+    const detailedRows = rows.map((r: any) => {
+      const card = cardMap.get(r.cardId);
+      const customer = card?.customerId
+        ? customerMap.get(card.customerId)
+        : null;
+      const device = r.deviceId ? deviceMap.get(r.deviceId) : null;
+      return {
+        id: r.id,
+        originalType: r.type,
+        createdAt: r.createdAt,
+        finalAmount: r.finalAmount,
+        amountMain: r.amountMain,
+        amountBonus: r.amountBonus,
+        amountTickets: r.amountTickets,
+        cardRfid: card?.rfidUid ?? "—",
+        customerName: customer?.name ?? "Unknown",
+        customerPhone: customer?.phone ?? "—",
+        deviceName: device?.name ?? null,
+        machineNo: device?.machineNo ?? null,
+        locationName: locationMap.get(r.locationId) ?? "—",
+        reversalReason: r.reversalReason,
+        reversalRemarks: r.reversalRemarks,
+        reversedAt: r.reversedAt,
+        reversedByName: r.reversedBy
+          ? (userMap.get(r.reversedBy) ?? "Unknown")
+          : "Unknown",
+      };
+    });
+
+    // Summary reflects the FULL filtered range, same pattern every
+    // other report in this file follows.
+    const allMatching = await walletTransactionRepository.findAllForReport(
+      creator.tenantId,
+      where,
+    );
+    const byReason: Record<string, number> = {
+      wrong_package: 0,
+      cashier_error: 0,
+      customer_changed_mind: 0,
+      duplicate_charge: 0,
+      other: 0,
+    };
+    let totalAmountReversed = 0;
+    const byStaffCount = new Map<string, number>();
+    for (const t of allMatching as any[]) {
+      const reason = t.reversalReason ?? "other";
+      byReason[reason] = (byReason[reason] ?? 0) + 1;
+      totalAmountReversed += parseFloat(t.finalAmount || "0");
+      if (t.reversedBy) {
+        byStaffCount.set(
+          t.reversedBy,
+          (byStaffCount.get(t.reversedBy) ?? 0) + 1,
+        );
+      }
+    }
+    const staffIdsForSummary = [...byStaffCount.keys()];
+    const staffUsers = staffIdsForSummary.length
+      ? await User.findAll({ where: { id: staffIdsForSummary } })
+      : [];
+    const staffNameMap = new Map(staffUsers.map((u) => [u.id, u.name]));
+    const byStaff = [...byStaffCount.entries()]
+      .map(([id, count]) => ({
+        staffId: id,
+        staffName: staffNameMap.get(id) ?? "Unknown",
+        count,
+      }))
+      .sort((a, b) => b.count - a.count);
+
+    return {
+      summary: {
+        totalReversals: allMatching.length,
+        totalAmountReversed: totalAmountReversed.toFixed(2),
+        byReason,
+        byStaff,
+      },
+      reversals: detailedRows,
+      pagination: { page, pageSize, total },
+    };
+  }
+  // NEW - VIP Customer Report. Every customer currently flagged
+  // isVip: true (set by evaluateVipStatusWithinTransaction whenever a
+  // single recharge crosses the branch's vipThreshold), with their
+  // spending pattern over the selected date range. Location scoping
+  // filters WHICH customers show up (their registered branch), not
+  // which transactions count - a VIP customer's activity across any
+  // branch they've played at still shows in their own row.
+  async getVipCustomerReport(
+    creator: CreatorContext,
+    query: VipCustomerReportQuery,
+  ) {
+    const locationFilter = this.resolveLocationFilter(
+      creator,
+      query.locationId,
+    );
+    const startDate = new Date(`${query.startDate}T00:00:00`);
+    const endDate = new Date(`${query.endDate}T23:59:59`);
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 25;
+
+    const customerWhere: any = { tenantId: creator.tenantId, isVip: true };
+    if (locationFilter) customerWhere.locationId = { [Op.in]: locationFilter };
+
+    let vipCustomers = await Customer.findAll({ where: customerWhere });
+
+    if (query.search) {
+      const term = query.search.toLowerCase();
+      vipCustomers = vipCustomers.filter(
+        (c) =>
+          (c.name ?? "").toLowerCase().includes(term) ||
+          (c.phone ?? "").includes(term),
+      );
+    }
+
+    const total = vipCustomers.length;
+    if (total === 0) {
+      return {
+        summary: {
+          totalVipCustomers: 0,
+          totalRechargedInRange: "0.00",
+          totalSpentInRange: "0.00",
+        },
+        customers: [],
+        pagination: { page, pageSize, total: 0 },
+      };
+    }
+
+    const sorted = [...vipCustomers].sort((a, b) =>
+      (a.name ?? "").localeCompare(b.name ?? ""),
+    );
+    const pageCustomers = sorted.slice((page - 1) * pageSize, page * pageSize);
+    const pageCustomerIds = pageCustomers.map((c) => c.id);
+
+    const cards = await Card.findAll({
+      where: { customerId: { [Op.in]: pageCustomerIds } },
+    });
+    const cardIds = cards.map((c) => c.id);
+    const cardsByCustomer = new Map<string, any[]>();
+    for (const c of cards) {
+      if (!c.customerId) continue;
+      const list = cardsByCustomer.get(c.customerId) ?? [];
+      list.push(c);
+      cardsByCustomer.set(c.customerId, list);
+    }
+
+    const txWhere: any = {
+      cardId: { [Op.in]: cardIds },
+      createdAt: { [Op.between]: [startDate, endDate] },
+    };
+    const txs = cardIds.length
+      ? await walletTransactionRepository.findAllForReport(
+          creator.tenantId,
+          txWhere,
+        )
+      : [];
+    const txsByCard = new Map<string, any[]>();
+    for (const t of txs) {
+      const list = txsByCard.get(t.cardId) ?? [];
+      list.push(t);
+      txsByCard.set(t.cardId, list);
+    }
+
+    const locationIds = [
+      ...new Set(pageCustomers.map((c) => c.locationId).filter(Boolean)),
+    ] as string[];
+    const locations = await Promise.all(
+      locationIds.map((id) =>
+        locationRepository.findByIdForTenant(creator.tenantId, id),
+      ),
+    );
+    const locationMap = new Map(
+      locations.filter(Boolean).map((l) => [l!.id, l!.name]),
+    );
+
+    let summaryRecharged = 0;
+    let summarySpent = 0;
+
+    const customersResult = pageCustomers
+      .map((c) => {
+        const myCards = cardsByCustomer.get(c.id) ?? [];
+        const activeCard =
+          myCards.find((cc) => cc.status === "active") ??
+          myCards[myCards.length - 1];
+
+        let recharged = 0;
+        let spent = 0;
+        let lastActivityAt: Date | null = null;
+        for (const card of myCards) {
+          const cardTxs = txsByCard.get(card.id) ?? [];
+          for (const t of cardTxs) {
+            const amt = parseFloat(t.finalAmount || "0");
+            if (t.type === "recharge") recharged += amt;
+            else if (t.type === "deduct") spent += amt;
+            if (
+              !lastActivityAt ||
+              new Date(t.createdAt) > new Date(lastActivityAt)
+            ) {
+              lastActivityAt = t.createdAt;
+            }
+          }
+        }
+        summaryRecharged += recharged;
+        summarySpent += spent;
+
+        return {
+          customerId: c.id,
+          customerName: c.name,
+          customerPhone: c.phone,
+          locationName: c.locationId
+            ? (locationMap.get(c.locationId) ?? "—")
+            : "—",
+          cardRfid: activeCard?.rfidUid ?? "—",
+          currentMainBalance: activeCard?.mainBalance ?? "0.00",
+          currentBonusBalance: activeCard?.bonusBalance ?? "0.00",
+          currentTicketBalance: activeCard?.ticketBalance ?? 0,
+          totalRechargedInRange: recharged.toFixed(2),
+          totalSpentInRange: spent.toFixed(2),
+          lastActivityAt,
+        };
+      })
+      .sort(
+        (a, b) => Number(b.totalSpentInRange) - Number(a.totalSpentInRange),
+      );
+
+    return {
+      summary: {
+        totalVipCustomers: total,
+        totalRechargedInRange: summaryRecharged.toFixed(2),
+        totalSpentInRange: summarySpent.toFixed(2),
+      },
+      customers: customersResult,
       pagination: { page, pageSize, total },
     };
   }

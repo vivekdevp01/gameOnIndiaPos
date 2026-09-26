@@ -112,3 +112,36 @@ export const cashierDashboardQuerySchema = z.object({
   locationId: z.string().uuid({ message: "locationId is required" }),
 });
 export type CashierDashboardQuery = z.infer<typeof cashierDashboardQuerySchema>;
+
+export const cardReversalReportQuerySchema = z.object({
+  startDate: z.string({ message: "startDate is required (YYYY-MM-DD)" }),
+  endDate: z.string({ message: "endDate is required (YYYY-MM-DD)" }),
+  locationId: z.string().uuid().optional(),
+  reason: z
+    .enum([
+      "wrong_package",
+      "cashier_error",
+      "customer_changed_mind",
+      "duplicate_charge",
+      "other",
+    ])
+    .optional(),
+  reversedBy: z.string().uuid().optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(200).optional(),
+});
+export type CardReversalReportQuery = z.infer<
+  typeof cardReversalReportQuerySchema
+>;
+
+export const vipCustomerReportQuerySchema = z.object({
+  startDate: z.string({ message: "startDate is required (YYYY-MM-DD)" }),
+  endDate: z.string({ message: "endDate is required (YYYY-MM-DD)" }),
+  locationId: z.string().uuid().optional(),
+  search: z.string().optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(200).optional(),
+});
+export type VipCustomerReportQuery = z.infer<
+  typeof vipCustomerReportQuerySchema
+>;
