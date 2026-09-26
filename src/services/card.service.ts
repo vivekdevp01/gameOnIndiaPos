@@ -3106,12 +3106,7 @@ class CardService {
       return {
         summary: { totalPlays: 0, totalRevenue: 0, totalDevices: 0 },
         games: [],
-        pagination: {
-          total: 0,
-          page: 1,
-          pageSize: filters.pageSize ?? 25,
-          totalPages: 1,
-        },
+        pagination: { total: 0, page: 1, pageSize: filters.pageSize ?? 25, totalPages: 1 },
       };
     }
 
@@ -3155,8 +3150,7 @@ class CardService {
       })
       .sort((a, b) => b.totalPlays - a.totalPlays);
 
-    const page =
-      filters.page && filters.page > 0 ? Math.floor(filters.page) : 1;
+    const page = filters.page && filters.page > 0 ? Math.floor(filters.page) : 1;
     const pageSize =
       filters.pageSize && filters.pageSize > 0
         ? Math.min(Math.floor(filters.pageSize), 200)
@@ -3217,13 +3211,7 @@ class CardService {
     const txs = await WalletTransaction.findAll({ where });
 
     if (txs.length === 0) {
-      return {
-        cardId,
-        rfidUid: card.rfidUid,
-        totalPlays: 0,
-        uniqueGames: 0,
-        games: [],
-      };
+      return { cardId, rfidUid: card.rfidUid, totalPlays: 0, uniqueGames: 0, games: [] };
     }
 
     const deviceIds = [...new Set(txs.map((t) => t.deviceId))] as string[];
