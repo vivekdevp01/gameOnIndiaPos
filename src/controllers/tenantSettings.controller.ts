@@ -1,4 +1,3 @@
-
 import { Request, Response, NextFunction } from "express";
 import { StatusCodes } from "http-status-codes";
 import tenantSettingsService from "../services/tenantSettings.service";
@@ -87,6 +86,38 @@ export async function updateProfileHandler(
   );
   res.status(StatusCodes.OK).json({
     message: "Profile updated successfully",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getLoginLogRetentionHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const tenantId = requireTenantId(req);
+  const result = await tenantSettingsService.getLoginLogRetention(tenantId);
+  res.status(StatusCodes.OK).json({
+    message: "Login log retention retrieved successfully",
+    data: result,
+    success: true,
+  });
+}
+
+export async function updateLoginLogRetentionHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const tenantId = requireTenantId(req);
+  const { loginLogRetentionDays } = req.body;
+  const result = await tenantSettingsService.updateLoginLogRetention(
+    tenantId,
+    Number(loginLogRetentionDays),
+  );
+  res.status(StatusCodes.OK).json({
+    message: `Login log retention set to ${result.loginLogRetentionDays} days`,
     data: result,
     success: true,
   });

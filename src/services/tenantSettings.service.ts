@@ -1,6 +1,6 @@
 
 import Tenant from "../db/models/tenant";
-import { NotFoundError } from "../utils/errors/app.error";
+import { BadRequestError, NotFoundError } from "../utils/errors/app.error";
 import {
   UpdateReissueFeeDTO,
   UpdateTenantProfileDTO,
@@ -77,7 +77,28 @@ class TenantSettingsService {
     await tenant.update(updates);
     return this.toProfileSummary(tenant);
   }
+  // NEW - login_logs retention, tenant's own choice. Clamped 30-365
+  // days server-side (not just at the DTO/validation layer) so a
+  // direct API call can't bypass sane bounds either - too short
+  // genuinely defeats the audit trail's purpose, too long lets the
+  // table grow without limit.
+  async getLoginLogRetention(tenantId: string) {
+    const tenant = await Tenant.findByPk(tenantId);
+    if (!tenant) throw new NotFoundError("Tenant not found");
+    return { loginLogRetentionDays: tenant.loginLogRetentionDays };
+  }
 
+  async updateLoginLogRetention(tenantId: string, days: number) {
+    if (!Number.isInteger(days) || days < 30 || days > 365) {
+      throw new BadRequestError(
+        "Retention must be an integer between 30 and 365 days",
+      );
+    }
+    const tenant = await Tenant.findByPk(tenantId);
+    if (!tenant) throw new NotFoundError("Tenant not found");
+    await tenant.update({ loginLogRetentionDays: days });
+    return { loginLogRetentionDays: tenant.loginLogRetentionDays };
+  }
   private toProfileSummary(tenant: Tenant) {
     return {
       id: tenant.id,

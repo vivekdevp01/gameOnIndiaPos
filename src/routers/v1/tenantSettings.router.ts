@@ -5,6 +5,8 @@ import {
   getProfileHandler,
   updateProfileHandler,
   getSubscriptionStatusHandler,
+  updateLoginLogRetentionHandler,
+  getLoginLogRetentionHandler,
 } from "../../controllers/tenantSettings.controller";
 import { validateRequestBody } from "../../validators";
 import {
@@ -50,5 +52,17 @@ tenantSettingsRouter.patch(
   validateRequestBody(updateTenantProfileSchema),
   updateProfileHandler,
 );
-
+// NEW - login_logs retention. Read allowed for all three roles
+// (harmless info, matches the reissue-fee pattern above); only
+// tenant_super_admin can change it.
+tenantSettingsRouter.get(
+  "/login-log-retention",
+  authorize("tenant_super_admin", "location_admin", "cashier"),
+  getLoginLogRetentionHandler,
+);
+tenantSettingsRouter.patch(
+  "/login-log-retention",
+  authorize("tenant_super_admin"),
+  updateLoginLogRetentionHandler,
+);
 export default tenantSettingsRouter;

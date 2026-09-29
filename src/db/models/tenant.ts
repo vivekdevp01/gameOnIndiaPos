@@ -1,5 +1,3 @@
-
-
 import {
   CreationOptional,
   DataTypes,
@@ -58,6 +56,7 @@ class Tenant extends Model<
   declare bankAccountType: string | null;
   declare bankName: string | null;
   declare lastInvoiceNumber: CreationOptional<number>;
+  declare loginLogRetentionDays: CreationOptional<number>;
   declare createdAt: CreationOptional<Date>;
   declare updatedAt: CreationOptional<Date>;
   declare deletedAt: CreationOptional<Date | null>;
@@ -183,6 +182,11 @@ Tenant.init(
       type: DataTypes.INTEGER,
       allowNull: false,
       defaultValue: 0,
+    },
+    loginLogRetentionDays: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 90,
     },
     createdAt: {
       type: DataTypes.DATE,

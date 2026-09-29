@@ -41,6 +41,7 @@ import appStatusRouter from "./appStatus.router";
 import eodRouter from "./eod.router";
 import eodEmailSettingsRouter from "./eodEmailSettings.router";
 import deviceFirmwareRouter from "./deviceFirmware.router";
+import loginLogRouter from "./loginLog.router";
 // import filesRouter from "./files.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
@@ -88,6 +89,7 @@ v1Router.use("/app-status", appStatusRouter);
 v1Router.use("/eod", eodRouter);
 v1Router.use("/eod-email-settings", eodEmailSettingsRouter);
 v1Router.use("/device-firmware", deviceFirmwareRouter);
+v1Router.use("/login-logs", loginLogRouter);
 // v1Router.use("/files", filesRouter);
 // v1Router.use("/customer-profile", customerProfileRouter);
 
