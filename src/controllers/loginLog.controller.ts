@@ -35,6 +35,10 @@ export async function listLoginLogsHandler(
     message: "Login activity retrieved",
     data: result.logs,
     pagination: result.pagination,
+    // NEW - was computed by the service but never actually forwarded
+    // to the client - the subtitle text ("kept for X days") on the
+    // frontend was silently always blank because of this.
+    retentionDays: result.retentionDays,
     success: true,
   });
 }
