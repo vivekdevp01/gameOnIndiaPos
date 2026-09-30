@@ -1,30 +1,15 @@
 import WalletTransaction from "../db/models/walletTransaction";
 import cashDrawerService from "./cashDrawer.service";
 
-// FIXED - the production incident (recharges failing with "No
-// connection to the server"). Never runs cash-drawer logic
-// synchronously inside the wallet transaction's own lifecycle -
-// applyCashMovement() opens its own nested transaction with
-// row-locking on cash_drawer_balances, and running that WHILE the
-// outer recharge transaction (card.service.ts / payment.service.ts)
-// was still open meant every cash recharge held a DB connection open
-// waiting on a second connection + a row lock. Under any real
-// concurrent load (two cashiers ringing up cash sales at the same
-// branch at once), this serialized recharges against each other and
-// exhausted the connection pool.
-//
-// The fix: if a transaction context is present (options.transaction -
-// true for every real POS recharge, since card.service.ts/
-// payment.service.ts always create the WalletTransaction inside their
-// own transaction), register the cash-drawer update via THAT
-// transaction's own afterCommit hook instead of running it inline.
-// afterCommit only fires once the outer transaction has actually
-// committed and released its connection - so the recharge's own HTTP
-// response is never delayed by the drawer update, even by a
-// millisecond, and there's no nested transaction running concurrently
-// with the outer one at all. If there's genuinely no transaction
-// context (a rare direct call with no `transaction` option), it falls
-// back to running inline, since there's no commit to wait for.
+// Never runs cash-drawer logic synchronously inside the wallet
+// transaction's own lifecycle - registers via the outer transaction's
+// afterCommit hook instead (when one exists), so a recharge's own DB
+// connection is released and its HTTP response returned BEFORE the
+// drawer update even starts. Combined with the in-process
+// serialization inside cashDrawer.service.ts (applyCashMovement), a
+// burst of near-simultaneous cash recharges at one branch can never
+// hold multiple overlapping DB connections/locks against the same
+// balance row.
 export function registerCashDrawerHooks() {
   WalletTransaction.addHook(
     "afterCreate",
@@ -86,14 +71,12 @@ export function registerCashDrawerHooks() {
           if (!isRevenueType || tx.isReversed) return;
 
           if (previousMode === "CASH" && tx.paymentMode !== "CASH") {
-            // Was counted as cash, no longer is - remove it.
             cashDrawerService
               .reverseCashSaleForTransaction(tx.id, tx.paymentModeEditedBy)
               .catch((err) =>
                 console.error("[CashDrawer] mode-change reversal failed:", err),
               );
           } else if (previousMode !== "CASH" && tx.paymentMode === "CASH") {
-            // Wasn't cash before, genuinely is now - add it.
             cashDrawerService
               .recordCashSaleFromTransaction({
                 id: tx.id,

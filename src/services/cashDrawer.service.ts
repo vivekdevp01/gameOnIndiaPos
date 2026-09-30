@@ -40,32 +40,77 @@ interface ApplyMovementParams {
   allowNegative?: boolean;
 }
 
+// The actual fix for the "No connection to the server" incident.
+// Serializes cash movements per (tenant, location, account) in this
+// process's own memory. Several near-simultaneous cash recharges at
+// one branch were each opening their own DB transaction and piling
+// up waiting on the SAME row's lock (cash_drawer_balances has exactly
+// one row per branch+account) - many connections all "open but
+// blocked waiting for a lock" put the same pressure on the DB server
+// as a too-small pool, regardless of what pool.max is actually
+// configured to. Now only one DB transaction for a given balance row
+// is ever in flight from this process; everything else queues
+// cheaply in memory instead of holding a DB connection hostage.
+//
+// Note: this protects a single running server instance. If this app
+// is ever scaled to multiple instances/replicas, the DB-level row
+// lock inside applyCashMovementLocked() remains the correctness
+// guarantee across instances - this queue is a performance layer on
+// top of it, not a replacement for it.
+const movementQueues = new Map<string, Promise<unknown>>();
+
+function serializeMovement<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const previous = movementQueues.get(key) ?? Promise.resolve();
+  const run = previous.then(fn, fn); // run fn regardless of the previous call's outcome
+  // Store a version that never rejects, so one failed movement never
+  // poisons the queue for the NEXT caller on the same key.
+  movementQueues.set(
+    key,
+    run.catch(() => undefined),
+  );
+  return run;
+}
+
 class CashDrawerService {
   // ══════════════════════════════════════════════════════════════
   // THE SINGLE CHOKE POINT. Every cash movement in the ENTIRE app -
   // cash sales, expenses, transfers, manual adjustments, opening
-  // seeds - goes through this one function.
+  // seeds - goes through this one function. No other code anywhere
+  // is allowed to touch cash_drawer_balances directly.
   // ══════════════════════════════════════════════════════════════
   async applyCashMovement(
     params: ApplyMovementParams,
   ): Promise<CashDrawerLedger> {
+    const key = `${params.tenantId}:${params.locationId}:${params.account}`;
+    return serializeMovement(key, () => this.applyCashMovementLocked(params));
+  }
+
+  private async applyCashMovementLocked(
+    params: ApplyMovementParams,
+  ): Promise<CashDrawerLedger> {
     const entryDate = params.entryDate ?? new Date().toISOString().slice(0, 10);
 
-    return sequelize.transaction(async (t: Transaction) => {
-      const day = await CashDrawerDay.findOne({
-        where: {
-          tenantId: params.tenantId,
-          locationId: params.locationId,
-          drawerDate: entryDate,
-        },
-        transaction: t,
-      });
-      if (day && day.status === "closed") {
-        throw new BadRequestError(
-          `${entryDate} has already been closed and reconciled for this branch - a super admin needs to reopen the day first.`,
-        );
-      }
+    // Quick unlocked pre-check, outside the transaction - keeps the
+    // actual lock-holding transaction below as short as possible.
+    const dayCheck = await CashDrawerDay.findOne({
+      where: {
+        tenantId: params.tenantId,
+        locationId: params.locationId,
+        drawerDate: entryDate,
+      },
+    });
+    if (dayCheck && dayCheck.status === "closed") {
+      throw new BadRequestError(
+        `${entryDate} has already been closed and reconciled for this branch - a super admin needs to reopen the day first.`,
+      );
+    }
 
+    return sequelize.transaction(async (t: Transaction) => {
+      // Row-lock the balance record - this is what makes two
+      // simultaneous expenses/transfers safe. FOR UPDATE blocks any
+      // other transaction from reading this same row until this one
+      // commits or rolls back. Now serialized in-process too (above),
+      // so this lock is genuinely rarely contended in practice.
       let balanceRow = await CashDrawerBalance.findOne({
         where: {
           tenantId: params.tenantId,
@@ -77,6 +122,8 @@ class CashDrawerService {
       });
 
       if (!balanceRow) {
+        // First-ever movement for this branch+account - genuinely
+        // only legitimate for an "opening" seed.
         if (params.sourceType !== "opening") {
           throw new BadRequestError(
             "This branch's cash drawer hasn't been set up yet - a super admin needs to set the opening balance first.",
@@ -126,6 +173,10 @@ class CashDrawerService {
     });
   }
 
+  // Reverses every still-active ledger entry tied to a given source
+  // (an expense being edited/deleted, a wallet transaction being
+  // reversed) by inserting offsetting entries - never touches the
+  // original rows.
   async reverseMovementsForSource(
     sourceType: "wallet_transaction" | "expense",
     sourceId: string,
@@ -164,7 +215,8 @@ class CashDrawerService {
 
   // ══════════════════════════════════════════════════════════════
   // Called from WalletTransaction's Sequelize hooks (see
-  // src/services/cashDrawerHooks.service.ts).
+  // src/services/cashDrawerHooks.service.ts) - never called directly
+  // by any controller.
   // ══════════════════════════════════════════════════════════════
   async recordCashSaleFromTransaction(tx: {
     id: string;
@@ -310,30 +362,28 @@ class CashDrawerService {
     if (amount <= 0)
       throw new BadRequestError("Transfer amount must be positive");
 
-    return sequelize.transaction(async () => {
-      await this.applyCashMovement({
-        tenantId: creator.tenantId,
-        locationId,
-        account: "main",
-        amount: -amount,
-        movementType: "transfer_out",
-        sourceType: "transfer",
-        performedBy: creator.userId,
-        note: note || "Transfer to petty cash",
-      });
-      await this.applyCashMovement({
-        tenantId: creator.tenantId,
-        locationId,
-        account: "petty",
-        amount,
-        movementType: "transfer_in",
-        sourceType: "transfer",
-        performedBy: creator.userId,
-        note: note || "Transfer from main cash",
-        allowNegative: true,
-      });
-      return this.getBalances(creator, locationId);
+    await this.applyCashMovement({
+      tenantId: creator.tenantId,
+      locationId,
+      account: "main",
+      amount: -amount,
+      movementType: "transfer_out",
+      sourceType: "transfer",
+      performedBy: creator.userId,
+      note: note || "Transfer to petty cash",
     });
+    await this.applyCashMovement({
+      tenantId: creator.tenantId,
+      locationId,
+      account: "petty",
+      amount,
+      movementType: "transfer_in",
+      sourceType: "transfer",
+      performedBy: creator.userId,
+      note: note || "Transfer from main cash",
+      allowNegative: true,
+    });
+    return this.getBalances(creator, locationId);
   }
 
   async manualAdjustment(
@@ -438,13 +488,10 @@ class CashDrawerService {
     return day;
   }
 
-  // NEW - unlocks today's drawer if it was closed by mistake or
-  // genuinely too early. Super-admin only, and a real reason is
-  // mandatory - reopening is a meaningful audit event in its own
-  // right, exactly like closing is. The earlier close's counted/
-  // variance values stay on record (they simply get overwritten if
-  // the day is properly closed again later); ledger entries
-  // themselves remain the true permanent record regardless.
+  // Unlocks today's drawer if it was closed by mistake or genuinely
+  // too early. Super-admin only, real reason mandatory - reopening is
+  // a meaningful audit event in its own right, exactly like closing
+  // is.
   async reopenDay(creator: CreatorContext, locationId: string, reason: string) {
     if (creator.role !== "tenant_super_admin") {
       throw new ForbiddenError("Only a super admin can reopen a closed drawer");
@@ -576,8 +623,6 @@ class CashDrawerService {
     };
   }
 
-  // A proper date-range report, mirroring expenseReport.service.ts's
-  // shape (summary + dailyBreakdown).
   async getRangeReport(
     creator: CreatorContext,
     filters: { locationId?: string; startDate?: string; endDate?: string },
@@ -620,9 +665,6 @@ class CashDrawerService {
     };
     if (where.locationId) dayWhere.locationId = where.locationId;
 
-    // NEW - "closer" (who closed it) and "reopener" (who reopened it,
-    // if applicable) eager-loaded so the closing history view can
-    // show both without N+1 queries.
     const days = await CashDrawerDay.findAll({
       where: dayWhere,
       include: [
@@ -672,7 +714,6 @@ class CashDrawerService {
         status: d.status,
         closedByName: (d as any).closer?.name ?? null,
         closedAt: d.closedAt,
-        // NEW
         reopenedByName: (d as any).reopener?.name ?? null,
         reopenedAt: d.reopenedAt,
         reopenReason: d.reopenReason,
