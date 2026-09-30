@@ -29,6 +29,16 @@ class CashDrawerDay extends Model<
   declare varianceNote: string | null;
   declare closedBy: string | null;
   declare closedAt: Date | null;
+  // NEW - reopen audit trail. Every reopen is genuinely a real event
+  // worth recording (a manager unlocking a day they closed too
+  // early), so it's tracked exactly like closing is - who, when, and
+  // why. A day can be reopened and re-closed multiple times in
+  // principle; these fields always reflect the MOST RECENT reopen
+  // only, which is fine since the ledger entries themselves remain
+  // the permanent, complete audit trail regardless.
+  declare reopenedBy: string | null;
+  declare reopenedAt: Date | null;
+  declare reopenReason: string | null;
   declare createdAt: CreationOptional<Date>;
 }
 
@@ -66,6 +76,14 @@ CashDrawerDay.init(
       references: { model: User, key: "id" },
     },
     closedAt: { type: DataTypes.DATE, allowNull: true },
+    // NEW
+    reopenedBy: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      references: { model: User, key: "id" },
+    },
+    reopenedAt: { type: DataTypes.DATE, allowNull: true },
+    reopenReason: { type: DataTypes.STRING(500), allowNull: true },
     createdAt: { type: DataTypes.DATE, defaultValue: DataTypes.NOW },
   },
   {
@@ -78,5 +96,10 @@ CashDrawerDay.init(
 
 Location.hasMany(CashDrawerDay, { foreignKey: "locationId" });
 CashDrawerDay.belongsTo(Location, { foreignKey: "locationId" });
+User.hasMany(CashDrawerDay, { foreignKey: "closedBy" });
+CashDrawerDay.belongsTo(User, { foreignKey: "closedBy", as: "closer" });
+// NEW
+User.hasMany(CashDrawerDay, { foreignKey: "reopenedBy" });
+CashDrawerDay.belongsTo(User, { foreignKey: "reopenedBy", as: "reopener" });
 
 export default CashDrawerDay;

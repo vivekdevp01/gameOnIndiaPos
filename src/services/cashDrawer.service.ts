@@ -9,7 +9,7 @@ import User from "../db/models/user";
 import {
   BadRequestError,
   ForbiddenError,
-  //   NotFoundError,
+//   NotFoundError,
 } from "../utils/errors/app.error";
 
 type Account = "main" | "petty";
@@ -44,11 +44,7 @@ class CashDrawerService {
   // ══════════════════════════════════════════════════════════════
   // THE SINGLE CHOKE POINT. Every cash movement in the ENTIRE app -
   // cash sales, expenses, transfers, manual adjustments, opening
-  // seeds - goes through this one function. No other code anywhere
-  // is allowed to touch cash_drawer_balances directly. This is what
-  // makes the whole system tamper-resistant: there is exactly one
-  // door, and it always writes an immutable ledger row alongside
-  // updating the balance, inside a locked transaction.
+  // seeds - goes through this one function.
   // ══════════════════════════════════════════════════════════════
   async applyCashMovement(
     params: ApplyMovementParams,
@@ -56,8 +52,6 @@ class CashDrawerService {
     const entryDate = params.entryDate ?? new Date().toISOString().slice(0, 10);
 
     return sequelize.transaction(async (t: Transaction) => {
-      // Reject writes into a day that's already been closed and
-      // reconciled - a closed day is genuinely frozen history.
       const day = await CashDrawerDay.findOne({
         where: {
           tenantId: params.tenantId,
@@ -68,14 +62,10 @@ class CashDrawerService {
       });
       if (day && day.status === "closed") {
         throw new BadRequestError(
-          `${entryDate} has already been closed and reconciled for this branch - this can't be modified. Contact a super admin if a correction is genuinely needed.`,
+          `${entryDate} has already been closed and reconciled for this branch - a super admin needs to reopen the day first.`,
         );
       }
 
-      // Row-lock the balance record - this is what makes two
-      // simultaneous expenses/transfers safe. FOR UPDATE blocks any
-      // other transaction from reading this same row until this one
-      // commits or rolls back.
       let balanceRow = await CashDrawerBalance.findOne({
         where: {
           tenantId: params.tenantId,
@@ -87,10 +77,6 @@ class CashDrawerService {
       });
 
       if (!balanceRow) {
-        // First-ever movement for this branch+account - genuinely
-        // only legitimate for an "opening" seed. Anything else
-        // hitting an uninitialized drawer is a real error, not
-        // something to silently paper over with a 0 starting point.
         if (params.sourceType !== "opening") {
           throw new BadRequestError(
             "This branch's cash drawer hasn't been set up yet - a super admin needs to set the opening balance first.",
@@ -140,11 +126,6 @@ class CashDrawerService {
     });
   }
 
-  // Reverses every still-active ledger entry tied to a given source
-  // (an expense being edited/deleted, a wallet transaction being
-  // reversed) by inserting offsetting entries - never touches the
-  // original rows. Idempotent: if there's nothing to reverse, it's a
-  // no-op rather than an error, so callers don't need to check first.
   async reverseMovementsForSource(
     sourceType: "wallet_transaction" | "expense",
     sourceId: string,
@@ -154,15 +135,13 @@ class CashDrawerService {
     const entries = await CashDrawerLedger.findAll({
       where: { sourceType, sourceId },
     });
-    // Only reverse entries that haven't ALREADY been reversed - sums
-    // to zero net effect if this ever runs twice by mistake.
     const netByAccount: Record<string, number> = {};
     for (const e of entries) {
       netByAccount[e.account] =
         (netByAccount[e.account] || 0) + parseFloat(e.amount);
     }
     for (const [account, net] of Object.entries(netByAccount)) {
-      if (Math.abs(net) < 0.005) continue; // already net-zero, nothing to reverse
+      if (Math.abs(net) < 0.005) continue;
       const sample = entries.find((e) => e.account === account)!;
       const reversalType: CashMovementType =
         sourceType === "wallet_transaction"
@@ -178,19 +157,14 @@ class CashDrawerService {
         sourceId,
         performedBy,
         note,
-        allowNegative: true, // a reversal must always succeed even if it dips the balance below zero - the money genuinely never should have been there
+        allowNegative: true,
       });
     }
   }
 
   // ══════════════════════════════════════════════════════════════
   // Called from WalletTransaction's Sequelize hooks (see
-  // src/services/cashDrawerHooks.service.ts) - never called directly
-  // by any controller. This is what makes cash sales genuinely
-  // automatic: every code path that creates a cash recharge/
-  // reissue-fee transaction (card creation, top-up, package purchase,
-  // reissue) triggers this without that code ever knowing the cash
-  // drawer exists.
+  // src/services/cashDrawerHooks.service.ts).
   // ══════════════════════════════════════════════════════════════
   async recordCashSaleFromTransaction(tx: {
     id: string;
@@ -205,9 +179,6 @@ class CashDrawerService {
     const isRevenueType = tx.type === "recharge" || tx.type === "reissue_fee";
     if (!isRevenueType || tx.paymentMode !== "CASH" || tx.isReversed) return;
 
-    // Idempotency guard - if this exact transaction already has a
-    // cash_sale entry (e.g. a hook somehow firing twice), don't
-    // double-count it.
     const already = await CashDrawerLedger.findOne({
       where: {
         sourceType: "wallet_transaction",
@@ -228,14 +199,9 @@ class CashDrawerService {
         sourceId: tx.id,
         performedBy: tx.cashierId,
         note: `Cash ${tx.type}`,
-        allowNegative: true, // a sale is always an inflow, this branch is defensive only
+        allowNegative: true,
       });
     } catch (err) {
-      // A cash sale must NEVER be blocked by the drawer system - if
-      // the drawer isn't initialized yet for this branch, the sale
-      // itself still succeeds; the drawer just won't reflect it
-      // until a super admin sets up the opening balance. Logged, not
-      // thrown, so this can never break the actual POS transaction.
       console.error("[CashDrawer] Failed to record cash sale:", err);
     }
   }
@@ -285,11 +251,6 @@ class CashDrawerService {
     };
   }
 
-  // First-time setup for a branch - genuinely a one-time action.
-  // Blocked once a balance already exists, since re-running this
-  // would silently wipe out real transaction history rather than
-  // seed a fresh drawer. A correction after go-live must use
-  // manualAdjustment() instead, which is fully audited.
   async initializeDrawer(
     creator: CreatorContext,
     locationId: string,
@@ -339,9 +300,6 @@ class CashDrawerService {
     return this.getBalances(creator, locationId);
   }
 
-  // Main -> Petty transfer. Two ledger entries, one atomic DB
-  // transaction - genuinely can't half-succeed (money leaving main
-  // without landing in petty, or vice versa).
   async transferToPetty(
     creator: CreatorContext,
     locationId: string,
@@ -372,16 +330,12 @@ class CashDrawerService {
         sourceType: "transfer",
         performedBy: creator.userId,
         note: note || "Transfer from main cash",
-        allowNegative: true, // the inflow side never needs the negative guard
+        allowNegative: true,
       });
       return this.getBalances(creator, locationId);
     });
   }
 
-  // Super-admin-only, always requires a reason - for genuinely rare
-  // corrections (e.g. a physical cash count off by a small amount
-  // that needs a documented fix outside the normal reconciliation
-  // flow).
   async manualAdjustment(
     creator: CreatorContext,
     locationId: string,
@@ -437,9 +391,6 @@ class CashDrawerService {
       tenantId: creator.tenantId,
       locationId,
       drawerDate: today,
-      // Today's opening = whatever the balance currently is, i.e.
-      // yesterday's closing. Genuinely just a snapshot for display -
-      // the authoritative number is still the ledger/balance row.
       openingMain: balances.main.toFixed(2),
       openingPetty: balances.petty.toFixed(2),
     } as any);
@@ -484,6 +435,44 @@ class CashDrawerService {
       closedAt: new Date(),
     });
 
+    return day;
+  }
+
+  // NEW - unlocks today's drawer if it was closed by mistake or
+  // genuinely too early. Super-admin only, and a real reason is
+  // mandatory - reopening is a meaningful audit event in its own
+  // right, exactly like closing is. The earlier close's counted/
+  // variance values stay on record (they simply get overwritten if
+  // the day is properly closed again later); ledger entries
+  // themselves remain the true permanent record regardless.
+  async reopenDay(creator: CreatorContext, locationId: string, reason: string) {
+    if (creator.role !== "tenant_super_admin") {
+      throw new ForbiddenError("Only a super admin can reopen a closed drawer");
+    }
+    if (!reason || reason.trim().length < 5) {
+      throw new BadRequestError(
+        "A genuine reason (5+ characters) is required to reopen a closed day",
+      );
+    }
+    this.assertCanAccess(creator, locationId);
+    const today = new Date().toISOString().slice(0, 10);
+
+    const day = await CashDrawerDay.findOne({
+      where: { tenantId: creator.tenantId, locationId, drawerDate: today },
+    });
+    if (!day) {
+      throw new BadRequestError("No drawer record exists for today to reopen");
+    }
+    if (day.status !== "closed") {
+      throw new BadRequestError("Today's drawer isn't closed");
+    }
+
+    await day.update({
+      status: "open",
+      reopenedBy: creator.userId,
+      reopenedAt: new Date(),
+      reopenReason: reason.trim(),
+    });
     return day;
   }
 
@@ -548,8 +537,6 @@ class CashDrawerService {
     };
   }
 
-  // Daily-report data - reused both by an API endpoint AND by the
-  // EOD email pipeline (see eodEmail.service.ts integration).
   async getDailySummary(tenantId: string, locationId: string, date: string) {
     const entries = await CashDrawerLedger.findAll({
       where: { tenantId, locationId, entryDate: date },
@@ -589,13 +576,8 @@ class CashDrawerService {
     };
   }
 
-  // NEW - a proper date-range report, mirroring expenseReport.
-  // service.ts's shape (summary + dailyBreakdown) so the frontend
-  // feels consistent with every other report in the app. Covers cash
-  // sales, expenses (both buckets), transfers and adjustments across
-  // the whole range - genuinely different from expenseReport.service.
-  // ts, which only ever knew about expenses, never about cash sales
-  // or transfers.
+  // A proper date-range report, mirroring expenseReport.service.ts's
+  // shape (summary + dailyBreakdown).
   async getRangeReport(
     creator: CreatorContext,
     filters: { locationId?: string; startDate?: string; endDate?: string },
@@ -638,8 +620,15 @@ class CashDrawerService {
     };
     if (where.locationId) dayWhere.locationId = where.locationId;
 
+    // NEW - "closer" (who closed it) and "reopener" (who reopened it,
+    // if applicable) eager-loaded so the closing history view can
+    // show both without N+1 queries.
     const days = await CashDrawerDay.findAll({
       where: dayWhere,
+      include: [
+        { model: User, as: "closer", attributes: ["id", "name"] },
+        { model: User, as: "reopener", attributes: ["id", "name"] },
+      ],
       order: [["drawerDate", "ASC"]],
     });
 
@@ -679,7 +668,14 @@ class CashDrawerService {
         countedPetty: d.countedPetty != null ? Number(d.countedPetty) : null,
         varianceMain: d.varianceMain != null ? Number(d.varianceMain) : null,
         variancePetty: d.variancePetty != null ? Number(d.variancePetty) : null,
+        varianceNote: d.varianceNote,
         status: d.status,
+        closedByName: (d as any).closer?.name ?? null,
+        closedAt: d.closedAt,
+        // NEW
+        reopenedByName: (d as any).reopener?.name ?? null,
+        reopenedAt: d.reopenedAt,
+        reopenReason: d.reopenReason,
       })),
     };
   }

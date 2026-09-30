@@ -142,6 +142,25 @@ export async function closeDayHandler(
   });
 }
 
+// NEW
+export async function reopenDayHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const { locationId, reason } = req.body;
+  if (!locationId) throw new BadRequestError("locationId is required");
+  if (!reason)
+    throw new BadRequestError("reason is required to reopen a closed day");
+  const day = await cashDrawerService.reopenDay(creator, locationId, reason);
+  res.status(StatusCodes.OK).json({
+    message: "Drawer reopened for today",
+    data: day,
+    success: true,
+  });
+}
+
 export async function listLedgerHandler(
   req: Request,
   res: Response,
