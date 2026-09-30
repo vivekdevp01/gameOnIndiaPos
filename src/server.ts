@@ -406,7 +406,7 @@ import { swaggerSpec } from "./config/swagger.config";
 import { startScheduler } from "./cron/scheduler";
 import healthRouter from "./routers/v1/health.router";
 import filesRouter from "./routers/v1/files.router";
-import { registerCashDrawerHooks } from "./services/cashDrawerHooks.service";
+// import { registerCashDrawerHooks } from "./services/cashDrawerHooks.service";
 // import readerGatewayRouter from "./routers/v1/readerGateway.router";
 const app = express();
 
@@ -477,7 +477,7 @@ const server = app.listen(serverConfig.PORT, () => {
   logger.info(`Press Ctrl+C to stop the server.`);
   logger.info("Database connection has been established successfully.");
   startScheduler();
-  registerCashDrawerHooks();
+  // registerCashDrawerHooks();
   // getMqttClient();
 });
 
