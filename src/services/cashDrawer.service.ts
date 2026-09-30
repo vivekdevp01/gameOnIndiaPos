@@ -9,7 +9,7 @@ import User from "../db/models/user";
 import {
   BadRequestError,
   ForbiddenError,
-//   NotFoundError,
+  //   NotFoundError,
 } from "../utils/errors/app.error";
 
 type Account = "main" | "petty";
