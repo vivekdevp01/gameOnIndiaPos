@@ -1,0 +1,207 @@
+import { Request, Response, NextFunction } from "express";
+import { StatusCodes } from "http-status-codes";
+import cashDrawerService from "../services/cashDrawer.service";
+import { UnauthorizedError, BadRequestError } from "../utils/errors/app.error";
+
+function requireCreatorContext(req: Request) {
+  const tenantId = req.user?.tenantId;
+  if (!tenantId)
+    throw new UnauthorizedError("No tenant context on this request");
+  return {
+    tenantId,
+    userId: req.user!.id,
+    role: req.user!.role,
+    locationIds: req.user!.locationIds,
+  };
+}
+
+export async function getBalancesHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const locationId = req.params.locationId;
+  const result = await cashDrawerService.getBalances(creator, locationId);
+  res.status(StatusCodes.OK).json({
+    message: "Cash drawer balances retrieved",
+    data: result,
+    success: true,
+  });
+}
+
+export async function initializeDrawerHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const { locationId, openingMain, openingPetty } = req.body;
+  if (!locationId) throw new BadRequestError("locationId is required");
+  if (openingMain === undefined || openingPetty === undefined) {
+    throw new BadRequestError("openingMain and openingPetty are required");
+  }
+  const result = await cashDrawerService.initializeDrawer(
+    creator,
+    locationId,
+    Number(openingMain),
+    Number(openingPetty),
+  );
+  res.status(StatusCodes.CREATED).json({
+    message: "Cash drawer initialized",
+    data: result,
+    success: true,
+  });
+}
+
+export async function transferToPettyHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const { locationId, amount, note } = req.body;
+  if (!locationId) throw new BadRequestError("locationId is required");
+  if (amount === undefined) throw new BadRequestError("amount is required");
+  const result = await cashDrawerService.transferToPetty(
+    creator,
+    locationId,
+    Number(amount),
+    note,
+  );
+  res.status(StatusCodes.OK).json({
+    message: "Transfer completed",
+    data: result,
+    success: true,
+  });
+}
+
+export async function manualAdjustmentHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const { locationId, account, amount, reason } = req.body;
+  if (!locationId) throw new BadRequestError("locationId is required");
+  if (account !== "main" && account !== "petty") {
+    throw new BadRequestError('account must be "main" or "petty"');
+  }
+  if (amount === undefined) throw new BadRequestError("amount is required");
+  const result = await cashDrawerService.manualAdjustment(
+    creator,
+    locationId,
+    account,
+    Number(amount),
+    reason,
+  );
+  res.status(StatusCodes.OK).json({
+    message: "Adjustment recorded",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getOrOpenTodayHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const locationId = req.params.locationId;
+  const day = await cashDrawerService.getOrOpenToday(creator, locationId);
+  res.status(StatusCodes.OK).json({
+    message: "Today's drawer status",
+    data: day,
+    success: true,
+  });
+}
+
+export async function closeDayHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const { locationId, countedMain, countedPetty, varianceNote } = req.body;
+  if (!locationId) throw new BadRequestError("locationId is required");
+  if (countedMain === undefined || countedPetty === undefined) {
+    throw new BadRequestError("countedMain and countedPetty are required");
+  }
+  const day = await cashDrawerService.closeDay(
+    creator,
+    locationId,
+    Number(countedMain),
+    Number(countedPetty),
+    varianceNote,
+  );
+  res.status(StatusCodes.OK).json({
+    message: "Day closed and reconciled",
+    data: day,
+    success: true,
+  });
+}
+
+export async function listLedgerHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const page = req.query.page ? Number(req.query.page) : undefined;
+  const pageSize = req.query.pageSize ? Number(req.query.pageSize) : undefined;
+  const result = await cashDrawerService.listLedger(creator, {
+    locationId: req.query.locationId as string | undefined,
+    account: req.query.account as any,
+    movementType: req.query.movementType as any,
+    startDate: req.query.startDate as string | undefined,
+    endDate: req.query.endDate as string | undefined,
+    page,
+    pageSize,
+  });
+  res.status(StatusCodes.OK).json({
+    message: "Cash drawer ledger retrieved",
+    data: result.entries,
+    pagination: result.pagination,
+    success: true,
+  });
+}
+
+export async function getDailySummaryHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const locationId = req.params.locationId;
+  const date =
+    (req.query.date as string) || new Date().toISOString().slice(0, 10);
+  const result = await cashDrawerService.getDailySummary(
+    creator.tenantId,
+    locationId,
+    date,
+  );
+  res.status(StatusCodes.OK).json({
+    message: "Daily summary retrieved",
+    data: result,
+    success: true,
+  });
+}
+
+export async function getRangeReportHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await cashDrawerService.getRangeReport(creator, {
+    locationId: req.query.locationId as string | undefined,
+    startDate: req.query.startDate as string | undefined,
+    endDate: req.query.endDate as string | undefined,
+  });
+  res.status(StatusCodes.OK).json({
+    message: "Cash drawer report retrieved",
+    data: result,
+    success: true,
+  });
+}

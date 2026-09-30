@@ -1,7 +1,52 @@
+// // // import cron from "node-cron";
+// // // import priceScheduleService from "../services/priceSchedule.service";
+// // // import automationRuleService from "../services/automationRule.service";
+// // // import platformService from "../services/platform.service";
+
+// // // let started = false;
+
+// // // export function startScheduler() {
+// // //   if (started) return; // guards against double-registration if this ever gets imported twice
+// // //   started = true;
+
+// // //   cron.schedule("* * * * *", async () => {
+// // //     try {
+// // //       await priceScheduleService.runDueSchedules();
+// // //     } catch (err) {
+// // //       console.error("[scheduler] price schedule tick failed:", err);
+// // //     }
+// // //     try {
+// // //       await automationRuleService.runDueRules();
+// // //     } catch (err) {
+// // //       console.error("[scheduler] automation rule tick failed:", err);
+// // //     }
+// // //   });
+
+// // //   // NEW - subscription expiry reminders. Runs once daily at 9am,
+// // //   // not every minute like the ticks above - there's no need to
+// // //   // re-check hundreds of tenants' expiry dates 1,440 times a day
+// // //   // when the answer only meaningfully changes once every 24 hours.
+// // //   cron.schedule("0 9 * * *", async () => {
+// // //     try {
+// // //       const result = await platformService.checkExpiringSubscriptions();
+// // //       console.log(
+// // //         `[scheduler] subscription reminders: checked ${result.checked}, sent ${result.sent}, failed ${result.failed}`,
+// // //       );
+// // //     } catch (err) {
+// // //       console.error("[scheduler] subscription reminder tick failed:", err);
+// // //     }
+// // //   });
+
+// // //   console.log(
+// // //     "[scheduler] started - checking for due schedules every minute, subscription reminders daily at 9am",
+// // //   );
+// // // }
+
 // // import cron from "node-cron";
 // // import priceScheduleService from "../services/priceSchedule.service";
 // // import automationRuleService from "../services/automationRule.service";
 // // import platformService from "../services/platform.service";
+// // import eodEmailService from "../services/eodEmail.service";
 
 // // let started = false;
 
@@ -19,6 +64,21 @@
 // //       await automationRuleService.runDueRules();
 // //     } catch (err) {
 // //       console.error("[scheduler] automation rule tick failed:", err);
+// //     }
+// //     // NEW - Daily Sale Report emails. Each internal-tenant branch has
+// //     // its own eod_email_send_time ("HH:MM") - this checks every
+// //     // minute for a match, same cadence as the two ticks above, so
+// //     // one branch can send at 22:00 and another at 23:00 without a
+// //     // separate schedule per branch.
+// //     try {
+// //       const result = await eodEmailService.runDueSends();
+// //       if (result.sent > 0) {
+// //         console.log(
+// //           `[scheduler] EOD email tick: checked ${result.checked}, sent ${result.sent}`,
+// //         );
+// //       }
+// //     } catch (err) {
+// //       console.error("[scheduler] EOD email tick failed:", err);
 // //     }
 // //   });
 
@@ -38,7 +98,7 @@
 // //   });
 
 // //   console.log(
-// //     "[scheduler] started - checking for due schedules every minute, subscription reminders daily at 9am",
+// //     "[scheduler] started - checking for due schedules every minute, EOD emails every minute (per-branch time), subscription reminders daily at 9am",
 // //   );
 // // }
 
@@ -47,6 +107,7 @@
 // import automationRuleService from "../services/automationRule.service";
 // import platformService from "../services/platform.service";
 // import eodEmailService from "../services/eodEmail.service";
+// import loginLogService from "../services/loginLog.service";
 
 // let started = false;
 
@@ -97,8 +158,29 @@
 //     }
 //   });
 
+//   // NEW - login_logs cleanup. Runs once daily at 3am (not every
+//   // minute like the price-schedule/automation/EOD-email ticks above -
+//   // there's no need to check this 1,440 times a day). Retention is
+//   // now per-tenant (see tenant.loginLogRetentionDays, tenant_super_admin
+//   // controls this from their own Settings) - loginLogService.
+//   // cleanupExpiredLogs() loops over every tenant's own setting rather
+//   // than applying one global number, so changing it in Settings takes
+//   // effect the very next night with no redeploy needed.
+//   cron.schedule("0 3 * * *", async () => {
+//     try {
+//       const result = await loginLogService.cleanupExpiredLogs();
+//       if (result.deletedCount > 0) {
+//         console.log(
+//           `[scheduler] login_logs cleanup: deleted ${result.deletedCount} rows across ${result.tenantsProcessed} tenants (per-tenant retention)`,
+//         );
+//       }
+//     } catch (err) {
+//       console.error("[scheduler] login_logs cleanup failed:", err);
+//     }
+//   });
+
 //   console.log(
-//     "[scheduler] started - checking for due schedules every minute, EOD emails every minute (per-branch time), subscription reminders daily at 9am",
+//     "[scheduler] started - checking for due schedules every minute, EOD emails every minute (per-branch time), subscription reminders daily at 9am, login-log cleanup daily at 3am",
 //   );
 // }
 
@@ -108,6 +190,7 @@ import automationRuleService from "../services/automationRule.service";
 import platformService from "../services/platform.service";
 import eodEmailService from "../services/eodEmail.service";
 import loginLogService from "../services/loginLog.service";
+import cashDrawerEmailService from "../services/cashDrawerEmail.service";
 
 let started = false;
 
@@ -126,11 +209,10 @@ export function startScheduler() {
     } catch (err) {
       console.error("[scheduler] automation rule tick failed:", err);
     }
-    // NEW - Daily Sale Report emails. Each internal-tenant branch has
-    // its own eod_email_send_time ("HH:MM") - this checks every
-    // minute for a match, same cadence as the two ticks above, so
-    // one branch can send at 22:00 and another at 23:00 without a
-    // separate schedule per branch.
+    // Daily Sale Report emails. Each internal-tenant branch has its
+    // own eod_email_send_time ("HH:MM") - this checks every minute
+    // for a match, so one branch can send at 22:00 and another at
+    // 23:00 without a separate schedule per branch.
     try {
       const result = await eodEmailService.runDueSends();
       if (result.sent > 0) {
@@ -141,12 +223,27 @@ export function startScheduler() {
     } catch (err) {
       console.error("[scheduler] EOD email tick failed:", err);
     }
+    // NEW - Cash Drawer Daily Report emails. Genuinely independent of
+    // the EOD-email tick above - each branch has its own
+    // cash_drawer_email_send_time, so it can fire at a completely
+    // different minute (or never, if disabled) regardless of when
+    // that same branch's EOD email goes out.
+    try {
+      const result = await cashDrawerEmailService.runDueSends();
+      if (result.sent > 0) {
+        console.log(
+          `[scheduler] Cash Drawer email tick: checked ${result.checked}, sent ${result.sent}`,
+        );
+      }
+    } catch (err) {
+      console.error("[scheduler] Cash Drawer email tick failed:", err);
+    }
   });
 
-  // NEW - subscription expiry reminders. Runs once daily at 9am,
-  // not every minute like the ticks above - there's no need to
-  // re-check hundreds of tenants' expiry dates 1,440 times a day
-  // when the answer only meaningfully changes once every 24 hours.
+  // Subscription expiry reminders. Runs once daily at 9am, not every
+  // minute like the ticks above - there's no need to re-check
+  // hundreds of tenants' expiry dates 1,440 times a day when the
+  // answer only meaningfully changes once every 24 hours.
   cron.schedule("0 9 * * *", async () => {
     try {
       const result = await platformService.checkExpiringSubscriptions();
@@ -158,14 +255,10 @@ export function startScheduler() {
     }
   });
 
-  // NEW - login_logs cleanup. Runs once daily at 3am (not every
-  // minute like the price-schedule/automation/EOD-email ticks above -
-  // there's no need to check this 1,440 times a day). Retention is
-  // now per-tenant (see tenant.loginLogRetentionDays, tenant_super_admin
-  // controls this from their own Settings) - loginLogService.
+  // login_logs cleanup. Runs once daily at 3am - retention is
+  // per-tenant (tenant.loginLogRetentionDays), loginLogService.
   // cleanupExpiredLogs() loops over every tenant's own setting rather
-  // than applying one global number, so changing it in Settings takes
-  // effect the very next night with no redeploy needed.
+  // than applying one global number.
   cron.schedule("0 3 * * *", async () => {
     try {
       const result = await loginLogService.cleanupExpiredLogs();
@@ -180,6 +273,6 @@ export function startScheduler() {
   });
 
   console.log(
-    "[scheduler] started - checking for due schedules every minute, EOD emails every minute (per-branch time), subscription reminders daily at 9am, login-log cleanup daily at 3am",
+    "[scheduler] started - checking for due schedules every minute, EOD emails every minute (per-branch time), Cash Drawer emails every minute (per-branch time), subscription reminders daily at 9am, login-log cleanup daily at 3am",
   );
 }

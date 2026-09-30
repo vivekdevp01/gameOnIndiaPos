@@ -29,6 +29,11 @@ class Expense extends Model<
   declare description: string | null;
   declare expenseDate: string;
   declare paymentMode: "CASH" | "CARD" | "UPI" | null;
+  // NEW - which cash bucket this expense was actually paid from.
+  // Independent of paymentMode above (paymentMode can be CARD/UPI too,
+  // in which case fundSource is irrelevant to the drawer - only CASH
+  // expenses genuinely move drawer money).
+  declare fundSource: CreationOptional<"main" | "petty">;
   declare receiptUrl: string | null;
   declare createdBy: string | null;
   declare createdAt: CreationOptional<Date>;
@@ -71,6 +76,11 @@ Expense.init(
     paymentMode: {
       type: DataTypes.ENUM("CASH", "CARD", "UPI"),
       allowNull: true,
+    },
+    fundSource: {
+      type: DataTypes.ENUM("main", "petty"),
+      allowNull: false,
+      defaultValue: "petty",
     },
     receiptUrl: { type: DataTypes.STRING(500), allowNull: true },
     createdBy: {
