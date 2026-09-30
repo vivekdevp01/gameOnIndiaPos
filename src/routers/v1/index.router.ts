@@ -45,6 +45,7 @@ import loginLogRouter from "./loginLog.router";
 import customerSegmentRouter from "./customerSegment.router";
 import cashDrawerRouter from "./cashDrawer.router";
 import cashDrawerEmailSettingsRouter from "./cashDrawerEmailSettings.router";
+import auditLogRouter from "./auditLog.router";
 // import filesRouter from "./files.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
@@ -96,6 +97,7 @@ v1Router.use("/login-logs", loginLogRouter);
 v1Router.use("/customer-segments", customerSegmentRouter);
 v1Router.use("/cash-drawer", cashDrawerRouter);
 v1Router.use("/cash-drawer-email-settings", cashDrawerEmailSettingsRouter);
+v1Router.use("/audit-logs", auditLogRouter);
 // v1Router.use("/files", filesRouter);
 // v1Router.use("/customer-profile", customerProfileRouter);
 
