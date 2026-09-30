@@ -29,6 +29,12 @@ class Expense extends Model<
   declare description: string | null;
   declare expenseDate: string;
   declare paymentMode: "CASH" | "CARD" | "UPI" | null;
+    // NEW - genuinely only meaningful when category === "other". A
+  // manager types what the expense was actually for (e.g. "AC
+  // Repair"), and reports show THIS instead of a generic "Other"
+  // label - so the pie chart genuinely stays useful even for
+  // one-off expenses that don't fit the fixed categories.
+  declare customCategoryLabel: string | null;
   // NEW - which cash bucket this expense was actually paid from.
   // Independent of paymentMode above (paymentMode can be CARD/UPI too,
   // in which case fundSource is irrelevant to the drawer - only CASH
@@ -75,6 +81,10 @@ Expense.init(
     expenseDate: { type: DataTypes.DATEONLY, allowNull: false },
     paymentMode: {
       type: DataTypes.ENUM("CASH", "CARD", "UPI"),
+      allowNull: true,
+    },
+        customCategoryLabel: {
+      type: DataTypes.STRING(50),
       allowNull: true,
     },
     fundSource: {
