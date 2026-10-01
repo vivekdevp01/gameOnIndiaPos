@@ -46,6 +46,8 @@ import customerSegmentRouter from "./customerSegment.router";
 import cashDrawerRouter from "./cashDrawer.router";
 import cashDrawerEmailSettingsRouter from "./cashDrawerEmailSettings.router";
 import auditLogRouter from "./auditLog.router";
+import eodWhatsappSettingsRouter from "./eodWhatsappSettings.router";
+import cashDrawerWhatsappSettingsRouter from "./cashDrawerWhatsappSettings.router";
 // import filesRouter from "./files.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
@@ -98,6 +100,11 @@ v1Router.use("/customer-segments", customerSegmentRouter);
 v1Router.use("/cash-drawer", cashDrawerRouter);
 v1Router.use("/cash-drawer-email-settings", cashDrawerEmailSettingsRouter);
 v1Router.use("/audit-logs", auditLogRouter);
+v1Router.use(
+  "/cash-drawer-whatsapp-settings",
+  cashDrawerWhatsappSettingsRouter,
+);
+v1Router.use("/eod-whatsapp-settings", eodWhatsappSettingsRouter);
 // v1Router.use("/files", filesRouter);
 // v1Router.use("/customer-profile", customerProfileRouter);
 
