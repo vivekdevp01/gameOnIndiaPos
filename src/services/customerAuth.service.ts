@@ -568,10 +568,8 @@ import {
   UnauthorizedError,
 } from "../utils/errors/app.error";
 import promoSlideService from "./promoSlide.service";
-// FIXED - swapped Twilio SMS for direct Meta WhatsApp Cloud API.
-// Genuinely cheaper (no forex surcharge Twilio's India SMS route
-// carried) and consolidates onto the same provider already used for
-// owner-facing Cash Drawer/EOD WhatsApp reports.
+// Direct Meta WhatsApp Cloud API - replaces Twilio SMS for customer
+// OTP delivery.
 import whatsappService from "./whatsapp.service";
 
 const OTP_VERIFIED_TOKEN_MINUTES = 10;
@@ -614,9 +612,20 @@ class CustomerAuthService {
     return new Map(locations.map((l) => [l.id, l]));
   }
 
+  // FIXED - was missing deletedAt: null, unlike every other lookup
+  // in this file. A soft-deleted customer (resetCard() sets deletedAt
+  // when a card is reset) still matched here and reported
+  // "exists: true", making the app show the password screen instead
+  // of "number not registered". Genuinely works correctly for the
+  // multi-card-per-number case too: this filters per CUSTOMER
+  // record, not per phone number - so if a phone has 3 profiles and
+  // only 1 gets reset, the other 2 (still deletedAt: null) are
+  // genuinely found here and login proceeds normally. Only when
+  // EVERY profile under a phone is reset does this correctly report
+  // "doesn't exist".
   async checkPhoneStatus(tenantId: string, phone: string) {
     const profiles = await Customer.findAll({
-      where: { tenantId, phone },
+      where: { tenantId, phone, deletedAt: null },
       attributes: ["id", "passwordHash"],
     });
     if (profiles.length === 0) {
@@ -626,15 +635,21 @@ class CustomerAuthService {
     return { exists: true, hasPassword };
   }
 
-  // FIXED - genuinely sends the OTP via WhatsApp now. appHash is
-  // kept in the signature (so the controller/frontend contract
-  // doesn't need to change) but is genuinely unused now - it was
-  // only ever for Android's SMS Retriever autofill, which has no
-  // WhatsApp equivalent under the "Copy code" delivery method
-  // approved for the customer_login_otp template. The customer now
-  // copies the code from the WhatsApp message manually.
+  // Sends the OTP via WhatsApp. appHash is kept in the signature (so
+  // the controller/frontend contract doesn't need to change) but is
+  // genuinely unused now - it was only ever for Android's SMS
+  // Retriever autofill, which has no WhatsApp equivalent under the
+  // "Copy code" delivery method approved for the customer_login_otp
+  // template. The customer copies the code from the WhatsApp message
+  // manually.
   async requestOtp(tenantId: string, phone: string, appHash?: string) {
-    const exists = await Customer.count({ where: { tenantId, phone } });
+    // FIXED - same deletedAt bug as checkPhoneStatus(), same fix,
+    // same multi-card reasoning: counts only NON-deleted profiles, so
+    // a phone with any remaining active profile can still request an
+    // OTP even if one of its other cards was reset.
+    const exists = await Customer.count({
+      where: { tenantId, phone, deletedAt: null },
+    });
     if (exists === 0) {
       throw new NotFoundError(
         "No account found for this number. Please visit a GameOn store to get a card.",
