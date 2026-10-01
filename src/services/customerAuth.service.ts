@@ -9,6 +9,7 @@
 // import Package from "../db/models/package";
 // import WalletTransaction from "../db/models/walletTransaction";
 // import PaymentOrder from "../db/models/paymentOrder";
+// import Device from "../db/models/device";
 // import bookingService from "./booking.service";
 // import { RequestBookingDTO } from "../dto/booking.dto";
 // import announcementService from "./announcement.service";
@@ -347,6 +348,11 @@
 //     return bookingService.getMyBookings({ tenantId, customerId: customer.id });
 //   }
 
+//   // FIXED - now attaches which physical machine a "deduct" (game
+//   // play) actually happened on. The app's Activity/Home screens used
+//   // to hardcode every play as a generic "Game Play" - with 100+
+//   // machines that told the customer nothing. One batch device lookup
+//   // for the whole page of transactions, not a query per row.
 //   async getMyTransactions(
 //     tenantId: string,
 //     phone: string,
@@ -403,19 +409,37 @@
 //         : [];
 //     const locationMap = new Map(locations.map((l) => [l.id, l.name]));
 
-//     return transactions.map((t) => ({
-//       id: t.id,
-//       type: t.type,
-//       amountMain: Number(t.amountMain),
-//       amountBonus: Number(t.amountBonus),
-//       amountTickets: t.amountTickets,
-//       finalAmount: Number(t.finalAmount),
-//       paymentMode: t.paymentMode,
-//       receiptNumber: t.receiptNumber,
-//       branchName: locationMap.get(t.locationId) ?? null,
-//       source: t.cashierId === null ? "online" : "store",
-//       createdAt: t.createdAt,
-//     }));
+//     // NEW - which physical machine each play happened on.
+//     const deviceIds = [
+//       ...new Set(transactions.map((t) => t.deviceId).filter(Boolean)),
+//     ] as string[];
+//     const devices =
+//       deviceIds.length > 0
+//         ? await Device.findAll({
+//             where: { id: deviceIds, tenantId },
+//             attributes: ["id", "name", "machineNo"],
+//           })
+//         : [];
+//     const deviceById = new Map(devices.map((d) => [d.id, d]));
+
+//     return transactions.map((t) => {
+//       const device = t.deviceId ? deviceById.get(t.deviceId) : null;
+//       return {
+//         id: t.id,
+//         type: t.type,
+//         amountMain: Number(t.amountMain),
+//         amountBonus: Number(t.amountBonus),
+//         amountTickets: t.amountTickets,
+//         finalAmount: Number(t.finalAmount),
+//         paymentMode: t.paymentMode,
+//         receiptNumber: t.receiptNumber,
+//         branchName: locationMap.get(t.locationId) ?? null,
+//         deviceName: device?.name ?? null, // NEW
+//         machineNo: device?.machineNo ?? null, // NEW
+//         source: t.cashierId === null ? "online" : "store",
+//         createdAt: t.createdAt,
+//       };
+//     });
 //   }
 
 //   async getMyTransactionById(
@@ -456,6 +480,15 @@
 //       where: { tenantId, walletTransactionId: transaction.id },
 //     });
 
+//     // NEW - same device info as getMyTransactions, for the
+//     // receipt/detail screen.
+//     const device = transaction.deviceId
+//       ? await Device.findOne({
+//           where: { id: transaction.deviceId, tenantId },
+//           attributes: ["id", "name", "machineNo"],
+//         })
+//       : null;
+
 //     return {
 //       source: transaction.cashierId === null ? "online" : "store",
 //       gatewayReference: paymentOrder?.gatewayTransactionId ?? null,
@@ -469,6 +502,8 @@
 //       receiptNumber: transaction.receiptNumber,
 //       branchName: location?.name ?? null,
 //       cardNumber: card?.rfidUid ?? null,
+//       deviceName: device?.name ?? null, // NEW
+//       machineNo: device?.machineNo ?? null, // NEW
 //       balanceAfterMain: Number(transaction.balanceAfterMain),
 //       balanceAfterBonus: Number(transaction.balanceAfterBonus),
 //       createdAt: transaction.createdAt,
@@ -533,7 +568,11 @@ import {
   UnauthorizedError,
 } from "../utils/errors/app.error";
 import promoSlideService from "./promoSlide.service";
-import smsService from "./sms.service";
+// FIXED - swapped Twilio SMS for direct Meta WhatsApp Cloud API.
+// Genuinely cheaper (no forex surcharge Twilio's India SMS route
+// carried) and consolidates onto the same provider already used for
+// owner-facing Cash Drawer/EOD WhatsApp reports.
+import whatsappService from "./whatsapp.service";
 
 const OTP_VERIFIED_TOKEN_MINUTES = 10;
 const CUSTOMER_JWT_SECRET = process.env.CUSTOMER_JWT_SECRET!;
@@ -587,6 +626,13 @@ class CustomerAuthService {
     return { exists: true, hasPassword };
   }
 
+  // FIXED - genuinely sends the OTP via WhatsApp now. appHash is
+  // kept in the signature (so the controller/frontend contract
+  // doesn't need to change) but is genuinely unused now - it was
+  // only ever for Android's SMS Retriever autofill, which has no
+  // WhatsApp equivalent under the "Copy code" delivery method
+  // approved for the customer_login_otp template. The customer now
+  // copies the code from the WhatsApp message manually.
   async requestOtp(tenantId: string, phone: string, appHash?: string) {
     const exists = await Customer.count({ where: { tenantId, phone } });
     if (exists === 0) {
@@ -601,7 +647,7 @@ class CustomerAuthService {
       console.log(`[customer-otp] ${phone} → ${code}`);
       return { devCode: code };
     }
-    await smsService.sendOtp(phone, code, appHash);
+    await whatsappService.sendOtp(phone, code);
     return { devCode: null };
   }
 
@@ -861,11 +907,6 @@ class CustomerAuthService {
     return bookingService.getMyBookings({ tenantId, customerId: customer.id });
   }
 
-  // FIXED - now attaches which physical machine a "deduct" (game
-  // play) actually happened on. The app's Activity/Home screens used
-  // to hardcode every play as a generic "Game Play" - with 100+
-  // machines that told the customer nothing. One batch device lookup
-  // for the whole page of transactions, not a query per row.
   async getMyTransactions(
     tenantId: string,
     phone: string,
@@ -922,7 +963,6 @@ class CustomerAuthService {
         : [];
     const locationMap = new Map(locations.map((l) => [l.id, l.name]));
 
-    // NEW - which physical machine each play happened on.
     const deviceIds = [
       ...new Set(transactions.map((t) => t.deviceId).filter(Boolean)),
     ] as string[];
@@ -947,8 +987,8 @@ class CustomerAuthService {
         paymentMode: t.paymentMode,
         receiptNumber: t.receiptNumber,
         branchName: locationMap.get(t.locationId) ?? null,
-        deviceName: device?.name ?? null, // NEW
-        machineNo: device?.machineNo ?? null, // NEW
+        deviceName: device?.name ?? null,
+        machineNo: device?.machineNo ?? null,
         source: t.cashierId === null ? "online" : "store",
         createdAt: t.createdAt,
       };
@@ -993,8 +1033,6 @@ class CustomerAuthService {
       where: { tenantId, walletTransactionId: transaction.id },
     });
 
-    // NEW - same device info as getMyTransactions, for the
-    // receipt/detail screen.
     const device = transaction.deviceId
       ? await Device.findOne({
           where: { id: transaction.deviceId, tenantId },
@@ -1015,8 +1053,8 @@ class CustomerAuthService {
       receiptNumber: transaction.receiptNumber,
       branchName: location?.name ?? null,
       cardNumber: card?.rfidUid ?? null,
-      deviceName: device?.name ?? null, // NEW
-      machineNo: device?.machineNo ?? null, // NEW
+      deviceName: device?.name ?? null,
+      machineNo: device?.machineNo ?? null,
       balanceAfterMain: Number(transaction.balanceAfterMain),
       balanceAfterBonus: Number(transaction.balanceAfterBonus),
       createdAt: transaction.createdAt,
