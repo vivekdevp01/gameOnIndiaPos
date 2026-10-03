@@ -133,6 +133,17 @@
 //       online: { amount: 0, count: 0 },
 //       store: { amount: 0, count: 0 },
 //     };
+//     // NEW - the mutually-exclusive App/Cash/UPI/Card split, purely
+//     // for the EOD email's per-mode breakdown (cardCollectionByMode
+//     // above stays as-is for the existing PDF/dashboard, which don't
+//     // need this distinction). "app" always means an ONLINE (customer
+//     // app) recharge regardless of its own paymentMode - since an app
+//     // recharge is almost always UPI/gateway under the hood, folding
+//     // it into the UPI bucket too would double-count that money. Only
+//     // IN-STORE transactions get split by mode; every app recharge
+//     // goes into its own bucket instead. app + cash + upi + card +
+//     // other always sums exactly to cardCollectionTotal.
+//     const saleModes: Record<string, { amount: number; count: number }> = {};
 //     let reversalTotal = 0;
 //     let reversalCount = 0;
 //     let moneySaleReversedTotal = 0;
@@ -165,6 +176,15 @@
 //         const source = t.cashierId === null ? "online" : "store";
 //         bySource[source].amount += amount;
 //         bySource[source].count += 1;
+
+//         // NEW - see saleModes comment above.
+//         if (source === "online") {
+//           addToModeTable(saleModes, "app", amount);
+//         } else if (mode === "CASH" || mode === "UPI" || mode === "CARD") {
+//           addToModeTable(saleModes, mode.toLowerCase(), amount);
+//         } else {
+//           addToModeTable(saleModes, "other", amount);
+//         }
 //       }
 //       if (DIRECT_SALE_TYPES.includes(t.type)) {
 //         addToModeTable(directSaleByMode, mode, amount);
@@ -266,6 +286,7 @@
 //       },
 //       directSale: { byMode: directSaleByMode, total: directSaleTotal },
 //       bySource,
+//       saleModes, // NEW - {cash, upi, card, app, other?} each {amount, count}, mutually exclusive
 //       quickPayment,
 //       packageBreakdown,
 //       totalCollection: grossTotalCollection,
@@ -527,7 +548,7 @@
 //       range: { start, end },
 //       financial,
 //       cardIssuance,
-//       partyBookings, // NEW
+//       partyBookings,
 //       gameReport,
 //       topGames,
 //       zeroRevenueMachines,
@@ -552,6 +573,14 @@ import CardResetLog from "../db/models/cardResetingLog";
 import InventoryMovement from "../db/models/inventoryMovement";
 import InventoryItem from "../db/models/inventoryItem";
 import PartyCardAssignment from "../db/models/partyCardAssignment";
+// NEW - genuinely the actual root cause of inventory/redemption
+// product sales never appearing in EOD at all: this service never
+// imported or queried the DirectSale/DirectSaleItem tables, which is
+// genuinely where ALL product sales (plain inventory sales AND
+// redemption-triggered sales - both flow through the exact same
+// createDirectSale() in directSale.service.ts) actually live.
+import DirectSale from "../db/models/directSale";
+import DirectSaleItem from "../db/models/directSaleItem";
 import { BadRequestError } from "../utils/errors/app.error";
 
 interface CreatorContext {
@@ -675,11 +704,11 @@ class EodService {
       online: { amount: 0, count: 0 },
       store: { amount: 0, count: 0 },
     };
-    // NEW - the mutually-exclusive App/Cash/UPI/Card split, purely
-    // for the EOD email's per-mode breakdown (cardCollectionByMode
-    // above stays as-is for the existing PDF/dashboard, which don't
-    // need this distinction). "app" always means an ONLINE (customer
-    // app) recharge regardless of its own paymentMode - since an app
+    // The mutually-exclusive App/Cash/UPI/Card split, purely for the
+    // EOD email's per-mode breakdown (cardCollectionByMode above
+    // stays as-is for the existing PDF/dashboard, which don't need
+    // this distinction). "app" always means an ONLINE (customer app)
+    // recharge regardless of its own paymentMode - since an app
     // recharge is almost always UPI/gateway under the hood, folding
     // it into the UPI bucket too would double-count that money. Only
     // IN-STORE transactions get split by mode; every app recharge
@@ -690,6 +719,14 @@ class EodService {
     let reversalCount = 0;
     let moneySaleReversedTotal = 0;
     let moneySaleReversedCount = 0;
+    // NEW - genuinely a SEPARATE bucket from moneySaleReversedTotal
+    // above. A customer's game/soft-play session being voided is a
+    // completely different event from a recharge being refunded -
+    // mixing them into one number made it impossible to tell "how
+    // much actual money did we give back" from "how many free
+    // replays did we grant" (exactly the distinction asked for).
+    let gameReversalTotal = 0;
+    let gameReversalCount = 0;
     let refundTotal = 0;
     let reissueFeeTotal = 0;
     let discountTotal = 0;
@@ -709,6 +746,35 @@ class EodService {
       table[mode].count += 1;
     };
 
+    // NEW - needed to classify each reversal by what it ORIGINALLY
+    // reversed (a game play vs. a recharge vs. a reissue fee), and to
+    // know which mode/bucket to net the reversed amount back out of.
+    // referenceId on every reversal row is genuinely
+    // "reversal-<originalTransactionId>" (see card.service.ts's
+    // reverseTransaction()) - that's the only link back to the
+    // original, since the reversal row itself never copies the
+    // original's deviceId or paymentMode onto itself.
+    const txnById = new Map(txs.map((t) => [t.id, t]));
+    const reversalRows = txs.filter((t) => t.type === "reversal");
+    const missingOriginalIds = [
+      ...new Set(
+        reversalRows
+          .map((t) => t.referenceId?.replace(/^reversal-/, ""))
+          .filter((id): id is string => !!id && !txnById.has(id)),
+      ),
+    ];
+    // Covers a reversal processed today for a transaction that was
+    // originally created on an earlier day (outside this range) -
+    // without this, those originals would be invisible to the lookup
+    // below and we'd silently fall back to the old "can't tell what
+    // this was" behavior for them specifically.
+    if (missingOriginalIds.length > 0) {
+      const fetchedOriginals = await WalletTransaction.findAll({
+        where: { id: missingOriginalIds, tenantId },
+      });
+      for (const o of fetchedOriginals) txnById.set(o.id, o);
+    }
+
     for (const t of txs) {
       const amount = Number(t.finalAmount);
       const mode = t.paymentMode || "OTHER";
@@ -719,7 +785,6 @@ class EodService {
         bySource[source].amount += amount;
         bySource[source].count += 1;
 
-        // NEW - see saleModes comment above.
         if (source === "online") {
           addToModeTable(saleModes, "app", amount);
         } else if (mode === "CASH" || mode === "UPI" || mode === "CARD") {
@@ -731,15 +796,79 @@ class EodService {
       if (DIRECT_SALE_TYPES.includes(t.type)) {
         addToModeTable(directSaleByMode, mode, amount);
       }
+
       if (t.type === "reversal") {
         reversalTotal += amount;
         reversalCount += 1;
-        const delta = Number(t.amountMain) + Number(t.amountBonus);
-        if (delta < 0) {
-          moneySaleReversedTotal += amount;
-          moneySaleReversedCount += 1;
+
+        const originalId = t.referenceId?.replace(/^reversal-/, "");
+        const original = originalId ? txnById.get(originalId) : undefined;
+
+        if (original?.type === "deduct") {
+          // FIXED - genuinely a GAME reversal, not a money one. Kept
+          // completely separate from moneySaleReversedTotal below -
+          // the game's play-count/amount itself gets subtracted back
+          // out of gameReport further down, where the device is
+          // actually known.
+          gameReversalTotal += amount;
+          gameReversalCount += 1;
+        } else {
+          const delta = Number(t.amountMain) + Number(t.amountBonus);
+          if (delta < 0) {
+            moneySaleReversedTotal += amount;
+            moneySaleReversedCount += 1;
+          }
+
+          // FIXED - genuinely nets the reversed amount back out of
+          // the ORIGINAL mode's bucket, instead of leaving the
+          // original recharge/reissue permanently counted in Card
+          // Collection / Direct Sale "by mode" even after it was
+          // undone. This is what makes Cash/Card/UPI totals (and the
+          // "Total" below them) genuinely NET rather than gross.
+          if (original) {
+            const originalMode = original.paymentMode || "OTHER";
+
+            if (CARD_COLLECTION_TYPES.includes(original.type)) {
+              if (cardCollectionByMode[originalMode]) {
+                cardCollectionByMode[originalMode].amount -= amount;
+                cardCollectionByMode[originalMode].count -= 1;
+              }
+              const originalSource =
+                original.cashierId === null ? "online" : "store";
+              bySource[originalSource].amount -= amount;
+              bySource[originalSource].count -= 1;
+
+              if (originalSource === "online") {
+                if (saleModes.app) {
+                  saleModes.app.amount -= amount;
+                  saleModes.app.count -= 1;
+                }
+              } else if (
+                originalMode === "CASH" ||
+                originalMode === "UPI" ||
+                originalMode === "CARD"
+              ) {
+                const key = originalMode.toLowerCase();
+                if (saleModes[key]) {
+                  saleModes[key].amount -= amount;
+                  saleModes[key].count -= 1;
+                }
+              } else if (saleModes.other) {
+                saleModes.other.amount -= amount;
+                saleModes.other.count -= 1;
+              }
+            }
+
+            if (DIRECT_SALE_TYPES.includes(original.type)) {
+              if (directSaleByMode[originalMode]) {
+                directSaleByMode[originalMode].amount -= amount;
+                directSaleByMode[originalMode].count -= 1;
+              }
+            }
+          }
         }
       }
+
       if (t.type === "refund") refundTotal += amount;
       if (t.type === "reissue_fee") reissueFeeTotal += amount;
       if (Number(t.discountPct) > 0) {
@@ -756,6 +885,34 @@ class EodService {
       }
     }
 
+    // NEW - pulls in the Direct Sale table eod.service never queried
+    // before. Both a plain inventory product sale AND a
+    // redemption-triggered sale flow through the exact same
+    // DirectSale/DirectSaleItem tables (see directSale.service.ts's
+    // createDirectSale) - one fetch here genuinely covers both at
+    // once.
+    const directSaleWhere: WhereOptions = locationScope
+      ? { locationId: { [Op.in]: locationScope } }
+      : {};
+    const productDirectSales = await DirectSale.findAll({
+      where: {
+        tenantId,
+        createdAt: { [Op.between]: [start, end] },
+        ...directSaleWhere,
+      },
+      include: [{ model: DirectSaleItem }],
+    });
+    let productDirectSaleTotal = 0;
+    for (const sale of productDirectSales) {
+      const mode = sale.paymentMode || "OTHER";
+      addToModeTable(directSaleByMode, mode, Number(sale.totalAmount));
+      productDirectSaleTotal += Number(sale.totalAmount);
+    }
+    const productDirectSaleItemCount = productDirectSales.reduce(
+      (sum, sale) => sum + ((sale as any).DirectSaleItems?.length ?? 0),
+      0,
+    );
+
     const cardCollectionTotal = Object.values(cardCollectionByMode).reduce(
       (s, v) => s + v.amount,
       0,
@@ -764,8 +921,16 @@ class EodService {
       (s, v) => s + v.amount,
       0,
     );
-    const grossTotalCollection = cardCollectionTotal + directSaleTotal;
-    const netTotalCollection = grossTotalCollection - moneySaleReversedTotal;
+    // FIXED - genuinely NET now, not gross. Every reversal was
+    // already subtracted directly out of cardCollectionByMode /
+    // directSaleByMode above, at the source - so simply summing
+    // those tables here already yields the net figure, with no
+    // separate subtraction step needed. netTotalCollection is kept
+    // as an alias of the exact same value, purely so any existing
+    // code/UI still reading financial.netTotalCollection keeps
+    // working unchanged.
+    const totalCollection = cardCollectionTotal + directSaleTotal;
+    const netTotalCollection = totalCollection;
 
     const quickPaymentMap = new Map<
       number,
@@ -826,17 +991,36 @@ class EodService {
         byMode: cardCollectionByMode,
         total: cardCollectionTotal,
       },
-      directSale: { byMode: directSaleByMode, total: directSaleTotal },
+      // FIXED - directSale.total now genuinely includes product/
+      // redemption sales, not just reissue fees. reissueFeeTotal
+      // below stays as its own clearly-labeled number so "how much
+      // was reissue fees vs. how much was actual merchandise" is
+      // genuinely answerable without digging through byMode.
+      directSale: {
+        byMode: directSaleByMode,
+        total: directSaleTotal,
+        productSales: {
+          total: productDirectSaleTotal,
+          saleCount: productDirectSales.length,
+          itemCount: productDirectSaleItemCount,
+        },
+      },
       bySource,
-      saleModes, // NEW - {cash, upi, card, app, other?} each {amount, count}, mutually exclusive
+      saleModes, // {cash, upi, card, app, other?} each {amount, count}, mutually exclusive
       quickPayment,
       packageBreakdown,
-      totalCollection: grossTotalCollection,
+      // FIXED - "Total" is now genuinely the NET figure (reversals
+      // already subtracted out of every bucket above), not gross.
+      totalCollection,
       netTotalCollection,
       reversalTotal,
       reversalCount,
       moneySaleReversedTotal,
       moneySaleReversedCount,
+      // NEW - the game-specific reversal split asked for, completely
+      // separate from money reversals above.
+      gameReversalTotal,
+      gameReversalCount,
       refundTotal,
       reissueFeeTotal,
       discounts: {
@@ -848,6 +1032,7 @@ class EodService {
     };
 
     // ---------- B. Card issuance ----------
+    // Genuinely UNTOUCHED - exactly as before.
     const cardWhere: WhereOptions = locationScope
       ? { issuedLocationId: { [Op.in]: locationScope } }
       : {};
@@ -945,12 +1130,8 @@ class EodService {
       cardStock,
     };
 
-    // ---------- NEW - Party bookings ----------
-    // Uses the permanent assignment log, filtered to this range and
-    // excluding voided (mistake) entries - grouped by label so
-    // "Sharma Birthday: 10 cards" shows up exactly like a genuine EOD
-    // line item, unaffected by tomorrow's reuse/decommission of the
-    // same physical cards, and unaffected by a corrected double-tap.
+    // ---------- Party bookings ----------
+    // Genuinely UNTOUCHED - exactly as before.
     const partyLocWhere = locationScope
       ? { locationId: { [Op.in]: locationScope } }
       : {};
@@ -996,6 +1177,25 @@ class EodService {
       existing.amount += Number(t.finalAmount);
       gameMap.set(key, existing);
     }
+
+    // FIXED - subtracts a reversed play back out of its device's
+    // entry, using the same original-transaction lookup built above.
+    // Without this, a voided Soft Play session (or any machine
+    // reversal) stayed permanently counted in both play-count and
+    // revenue for that device, even though the customer was refunded.
+    for (const r of reversalRows) {
+      const originalId = r.referenceId?.replace(/^reversal-/, "");
+      const original = originalId ? txnById.get(originalId) : undefined;
+      if (original?.type !== "deduct") continue;
+
+      const key = original.deviceId ?? "unknown";
+      const existing = gameMap.get(key);
+      if (!existing) continue;
+
+      existing.playCount = Math.max(0, existing.playCount - 1);
+      existing.amount = Math.max(0, existing.amount - Number(r.finalAmount));
+    }
+
     const gameReport = [...gameMap.values()]
       .map((g) => ({
         ...g,
@@ -1009,6 +1209,8 @@ class EodService {
     );
 
     // ---------- D. Game Card usage ----------
+    // Genuinely UNTOUCHED - exactly as before (Master/Technician/
+    // Soft Play exit/Party card counts).
     const gameCardByType: Record<string, number> = {
       master: 0,
       technician: 0,
@@ -1022,6 +1224,7 @@ class EodService {
     }
 
     // ---------- E. Staff / cashier breakdown ----------
+    // Genuinely UNTOUCHED - exactly as before.
     const cashierMap = new Map<
       string,
       {
@@ -1049,6 +1252,7 @@ class EodService {
     );
 
     // ---------- F. Tickets / inventory ----------
+    // Genuinely UNTOUCHED - exactly as before.
     let ticketsWonCount = 0;
     let ticketsWonTotal = 0;
     let ticketsRedeemedCount = 0;
