@@ -1,3 +1,4 @@
+// // export default new EmailService();
 // import { Resend } from "resend";
 // import Handlebars from "handlebars";
 // import fs from "fs";
@@ -8,28 +9,13 @@
 
 // const client = RESEND_API_KEY ? new Resend(RESEND_API_KEY) : null;
 
-// // FIXED - the actual bug behind the automatic Cash Drawer email
-// // showing a broken header with its title/branch-name block missing
-// // entirely, while a manually-clicked "Send Test Now" (sent minutes
-// // later from the same server) rendered correctly. The old version
-// // permanently cached every compiled template in `templateCache` for
-// // the lifetime of the running process - so if a deploy updated a
-// // .hbs file on disk while the OLD process was still alive and
-// // serving the scheduled cron tick, that process kept using whatever
-// // version it had cached from before, while a request that happened
-// // to hit a freshly-restarted process (or ran after the cache was
-// // naturally re-populated) got the new one. Two code paths hitting
-// // the exact same function ended up rendering two different outputs
-// // purely based on process-lifetime timing - genuinely not something
-// // that should ever be possible.
-// //
-// // Fix: read and recompile the .hbs from disk on every single call,
-// // no caching at all. Email volume here is low (report/notification
-// // emails, not a high-throughput transactional path), so the extra
-// // disk read + Handlebars.compile() per send is genuinely negligible
-// // cost - and it makes this entire class of staleness bug
-// // structurally impossible going forward, regardless of deploy timing
-// // or process lifetime.
+// // Genuinely NO caching here - reads and recompiles the .hbs from
+// // disk on every single call. Email volume is low (report/
+// // notification emails, not a high-throughput transactional path),
+// // so the extra disk read + Handlebars.compile() per send is
+// // negligible - and it structurally rules out a deploy updating a
+// // template on disk while an old process (with a stale cached
+// // version) is still alive and serving a scheduled send.
 // function getTemplate(name: string): HandlebarsTemplateDelegate {
 //   const filePath = path.join(__dirname, "../templates", `${name}.hbs`);
 //   const source = fs.readFileSync(filePath, "utf-8");
@@ -135,18 +121,38 @@
 //       managerName?: string | null;
 //       subjectDateLabel: string;
 //       sendTimeLabel: string;
-//       totalSaleAmount: string; // net-of-reversal, formatted number, no prefix
+//       totalSaleAmount: string;
+//       grossSaleAmount?: string;
+//       hasGrossDifference?: boolean;
 //       cashAmount?: string | null;
 //       upiAmount?: string | null;
 //       cardAmount?: string | null;
 //       appAmount?: string | null;
+//       // Genuinely the Split/MIXED mode row - without these two,
+//       // that money was counted toward Gross/Net totals but had no
+//       // corresponding row in "Collection by Mode", causing the two
+//       // sections to visibly disagree.
+//       otherAmount?: string | null;
 //       cashPct?: number;
 //       upiPct?: number;
 //       cardPct?: number;
 //       appPct?: number;
+//       otherPct?: number;
 //       hasReversal: boolean;
 //       reversalAmount?: string;
 //       reversalCount?: number;
+//       hasGameReversal?: boolean;
+//       gameReversalAmount?: string;
+//       gameReversalCount?: number;
+//       gameReversalPlural?: boolean;
+//       hasDirectSale?: boolean;
+//       inventoryAmount?: string | null;
+//       redemptionAmount?: string | null;
+//       reissueAmount?: string | null;
+//       hasComparison?: boolean;
+//       comparisonUp?: boolean;
+//       comparisonPct?: number | null;
+//       totalPlays?: number;
 //       branchAddress?: string | null;
 //       branchPhone?: string | null;
 //       supportEmail?: string | null;
@@ -176,24 +182,44 @@
 //       managerName: data.managerName,
 //       sendTimeLabel: data.sendTimeLabel,
 //       totalSaleAmount: data.totalSaleAmount,
+//       grossSaleAmount: data.grossSaleAmount,
+//       hasGrossDifference: data.hasGrossDifference,
+//       // otherAmount genuinely included in hasModeBreakdown's check
+//       // too, so a day with ONLY split payments (no plain cash/upi/
+//       // card/app) still correctly shows the mode section.
 //       hasModeBreakdown: !!(
 //         data.cashAmount ||
 //         data.upiAmount ||
 //         data.cardAmount ||
-//         data.appAmount
+//         data.appAmount ||
+//         data.otherAmount
 //       ),
 //       cashAmount: data.cashAmount,
 //       upiAmount: data.upiAmount,
 //       cardAmount: data.cardAmount,
 //       appAmount: data.appAmount,
+//       otherAmount: data.otherAmount,
 //       cashPct: data.cashPct,
 //       upiPct: data.upiPct,
 //       cardPct: data.cardPct,
 //       appPct: data.appPct,
+//       otherPct: data.otherPct,
 //       hasReversal: data.hasReversal,
 //       reversalAmount: data.reversalAmount,
 //       reversalCount: data.reversalCount,
 //       reversalPlural: (data.reversalCount ?? 0) !== 1,
+//       hasGameReversal: data.hasGameReversal,
+//       gameReversalAmount: data.gameReversalAmount,
+//       gameReversalCount: data.gameReversalCount,
+//       gameReversalPlural: data.gameReversalPlural,
+//       hasDirectSale: data.hasDirectSale,
+//       inventoryAmount: data.inventoryAmount,
+//       redemptionAmount: data.redemptionAmount,
+//       reissueAmount: data.reissueAmount,
+//       hasComparison: data.hasComparison,
+//       comparisonUp: data.comparisonUp,
+//       comparisonPct: data.comparisonPct,
+//       totalPlays: data.totalPlays,
 //       branchAddress: data.branchAddress,
 //       branchPhone: data.branchPhone,
 //       supportEmail: data.supportEmail,
@@ -258,7 +284,8 @@
 //       n == null ? "—" : n.toLocaleString("en-IN", { minimumFractionDigits: 2 });
 
 //     // Net movement lines - genuinely helps a reader see "did this
-//     // account grow or shrink today" at a glance, not just raw ins/outs.
+//     // account grow or shrink today" at a glance, not just raw ins/
+//     // outs.
 //     const netMain =
 //       data.closingMain != null && data.openingMain != null
 //         ? data.closingMain - data.openingMain
@@ -312,6 +339,7 @@
 // }
 
 // export default new EmailService();
+
 import { Resend } from "resend";
 import Handlebars from "handlebars";
 import fs from "fs";
@@ -322,22 +350,12 @@ const RESEND_FROM_EMAIL = process.env.RESEND_FROM_EMAIL;
 
 const client = RESEND_API_KEY ? new Resend(RESEND_API_KEY) : null;
 
-// Genuinely NO caching here - reads and recompiles the .hbs from
-// disk on every single call. Email volume is low (report/
-// notification emails, not a high-throughput transactional path),
-// so the extra disk read + Handlebars.compile() per send is
-// negligible - and it structurally rules out a deploy updating a
-// template on disk while an old process (with a stale cached
-// version) is still alive and serving a scheduled send.
 function getTemplate(name: string): HandlebarsTemplateDelegate {
   const filePath = path.join(__dirname, "../templates", `${name}.hbs`);
   const source = fs.readFileSync(filePath, "utf-8");
   return Handlebars.compile(source);
 }
 
-// Darkens a hex color by a percentage, purely for the EOD/Cash Drawer
-// emails' gradient headers (primaryColor -> a darker shade of the
-// same color, computed here since Handlebars can't do color math).
 function darkenColor(hex: string, amount = 0.25): string {
   const m = hex.replace("#", "");
   const bigint = parseInt(m, 16);
@@ -419,10 +437,6 @@ class EmailService {
     });
   }
 
-  // The Daily Sale / EOD report email. toEmails accepts however many
-  // recipients the branch has configured - Resend's `to` field
-  // natively takes an array, so all of them get the same email in
-  // ONE send.
   async sendEODReportEmail(
     toEmails: string[],
     data: {
@@ -441,10 +455,6 @@ class EmailService {
       upiAmount?: string | null;
       cardAmount?: string | null;
       appAmount?: string | null;
-      // Genuinely the Split/MIXED mode row - without these two,
-      // that money was counted toward Gross/Net totals but had no
-      // corresponding row in "Collection by Mode", causing the two
-      // sections to visibly disagree.
       otherAmount?: string | null;
       cashPct?: number;
       upiPct?: number;
@@ -497,9 +507,6 @@ class EmailService {
       totalSaleAmount: data.totalSaleAmount,
       grossSaleAmount: data.grossSaleAmount,
       hasGrossDifference: data.hasGrossDifference,
-      // otherAmount genuinely included in hasModeBreakdown's check
-      // too, so a day with ONLY split payments (no plain cash/upi/
-      // card/app) still correctly shows the mode section.
       hasModeBreakdown: !!(
         data.cashAmount ||
         data.upiAmount ||
@@ -554,9 +561,7 @@ class EmailService {
     });
   }
 
-  // The Cash Drawer Daily Report email. Genuinely independent of
-  // sendEODReportEmail() above - own template, own subject line, no
-  // PDF attachment.
+  // The Cash Drawer Daily Report email.
   async sendCashDrawerReportEmail(
     toEmails: string[],
     data: {
@@ -579,8 +584,22 @@ class EmailService {
       varianceMain: number | null;
       variancePetty: number | null;
       hasVariance: boolean;
+      // NEW - genuinely the itemized expense rows (time, which
+      // account, reason, who logged it, amount), rendered as a table
+      // in the email body and matched 1:1 in the attached PDF below.
+      expenseEntries?: {
+        time: Date | string;
+        account: "main" | "petty";
+        amount: number;
+        note: string;
+        performedByName: string;
+      }[];
       supportEmail?: string | null;
       website?: string | null;
+      // NEW - optional, since any caller without a built PDF can
+      // still send the plain summary email.
+      pdfBuffer?: Buffer;
+      pdfFileName?: string;
     },
   ): Promise<void> {
     if (!client || !RESEND_FROM_EMAIL) {
@@ -596,9 +615,6 @@ class EmailService {
     const fmt = (n: number | null) =>
       n == null ? "—" : n.toLocaleString("en-IN", { minimumFractionDigits: 2 });
 
-    // Net movement lines - genuinely helps a reader see "did this
-    // account grow or shrink today" at a glance, not just raw ins/
-    // outs.
     const netMain =
       data.closingMain != null && data.openingMain != null
         ? data.closingMain - data.openingMain
@@ -607,6 +623,24 @@ class EmailService {
       data.closingPetty != null && data.openingPetty != null
         ? data.closingPetty - data.openingPetty
         : null;
+
+    // NEW - genuinely builds the Handlebars-ready expense rows (time
+    // formatted in IST, a readable account label, amount formatted)
+    // for the itemized table added to the template above.
+    const entries = data.expenseEntries ?? [];
+    const expenses = entries.map((e) => ({
+      timeLabel: new Date(e.time).toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Asia/Kolkata",
+      }),
+      isMain: e.account === "main",
+      accountLabel: e.account === "main" ? "Main" : "Petty",
+      note: e.note,
+      performedByName: e.performedByName,
+      amount: fmt(e.amount),
+    }));
+    const totalExpenses = entries.reduce((s, e) => s + e.amount, 0);
 
     const html = getTemplate("cashDrawerReport")({
       tenantName: data.tenantName,
@@ -637,6 +671,11 @@ class EmailService {
       netMainIsPositive: (netMain ?? 0) >= 0,
       netPetty: netPetty != null ? fmt(Math.abs(netPetty)) : null,
       netPettyIsPositive: (netPetty ?? 0) >= 0,
+      // NEW
+      hasExpenses: entries.length > 0,
+      expenseCount: entries.length,
+      expenses,
+      totalExpenses: fmt(totalExpenses),
       supportEmail: data.supportEmail,
       website: data.website,
       websiteLabel: data.website?.replace(/^https?:\/\//, ""),
@@ -647,6 +686,17 @@ class EmailService {
       to: toEmails,
       subject: `Cash Drawer Report — ${data.branchLabel} — ${data.subjectDateLabel}`,
       html,
+      // NEW - attached only when a PDF was actually built.
+      ...(data.pdfBuffer && data.pdfFileName
+        ? {
+            attachments: [
+              {
+                filename: data.pdfFileName,
+                content: data.pdfBuffer.toString("base64"),
+              },
+            ],
+          }
+        : {}),
     });
   }
 }

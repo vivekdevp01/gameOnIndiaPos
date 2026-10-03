@@ -1,3 +1,4 @@
+// // export default new CashDrawerService();
 // import { Op, Transaction } from "sequelize";
 // import sequelize from "../db/models/sequelize";
 // import CashDrawerBalance from "../db/models/cashDrawerBalance";
@@ -9,7 +10,7 @@
 // import {
 //   BadRequestError,
 //   ForbiddenError,
-// //   NotFoundError,
+//   //   NotFoundError,
 // } from "../utils/errors/app.error";
 
 // type Account = "main" | "petty";
@@ -584,6 +585,25 @@
 //     };
 //   }
 
+//   // FIXED - the actual bug behind the email showing stale numbers
+//   // ("Closing balance: ₹49,000" when the live page genuinely already
+//   // showed ₹38,050). day.systemClosingMain/Petty are frozen SNAPSHOTS
+//   // taken at whatever moment closeDay() last ran - genuinely stale
+//   // the instant the drawer is reopened (reopenDay()) and anything new
+//   // happens after that, since nothing re-freezes them until the day
+//   // is properly closed again. Same story for varianceMain/Petty - a
+//   // variance number is only meaningful right after an actual close;
+//   // it describes nothing real once the day has been reopened and
+//   // more activity has happened since.
+//   //
+//   // Fix: only trust the frozen snapshot when the day is GENUINELY
+//   // closed right now. Otherwise, read the real, current balance
+//   // straight from cash_drawer_balances - the exact same authoritative
+//   // source getBalances() (and the Cash Drawer page itself) already
+//   // reads from, so the email and the live page can never disagree
+//   // again. This only changes what THIS function returns - it doesn't
+//   // touch applyCashMovement, closeDay, reopenDay, or any balance
+//   // writes, so nothing about how money actually moves is affected.
 //   async getDailySummary(tenantId: string, locationId: string, date: string) {
 //     const entries = await CashDrawerLedger.findAll({
 //       where: { tenantId, locationId, entryDate: date },
@@ -599,6 +619,28 @@
 //       where: { tenantId, locationId, drawerDate: date },
 //     });
 
+//     const isClosed = day?.status === "closed";
+
+//     let closingMain: number | null = null;
+//     let closingPetty: number | null = null;
+
+//     if (
+//       isClosed &&
+//       day?.systemClosingMain != null &&
+//       day?.systemClosingPetty != null
+//     ) {
+//       closingMain = Number(day.systemClosingMain);
+//       closingPetty = Number(day.systemClosingPetty);
+//     } else {
+//       const liveBalances = await CashDrawerBalance.findAll({
+//         where: { tenantId, locationId },
+//       });
+//       const main = liveBalances.find((b) => b.account === "main");
+//       const petty = liveBalances.find((b) => b.account === "petty");
+//       closingMain = main ? Number(main.currentBalance) : null;
+//       closingPetty = petty ? Number(petty.currentBalance) : null;
+//     }
+
 //     return {
 //       date,
 //       openingMain: day ? Number(day.openingMain) : null,
@@ -612,14 +654,15 @@
 //         sumOf("expense", "petty") + sumOf("expense_reversal", "petty"),
 //       ),
 //       transferredToPetty: sumOf("transfer_in", "petty"),
-//       closingMain:
-//         day?.systemClosingMain != null ? Number(day.systemClosingMain) : null,
-//       closingPetty:
-//         day?.systemClosingPetty != null ? Number(day.systemClosingPetty) : null,
-//       isClosed: day?.status === "closed",
-//       varianceMain: day?.varianceMain != null ? Number(day.varianceMain) : null,
+//       closingMain,
+//       closingPetty,
+//       isClosed,
+//       varianceMain:
+//         isClosed && day?.varianceMain != null ? Number(day.varianceMain) : null,
 //       variancePetty:
-//         day?.variancePetty != null ? Number(day.variancePetty) : null,
+//         isClosed && day?.variancePetty != null
+//           ? Number(day.variancePetty)
+//           : null,
 //     };
 //   }
 
@@ -723,6 +766,7 @@
 // }
 
 // export default new CashDrawerService();
+
 import { Op, Transaction } from "sequelize";
 import sequelize from "../db/models/sequelize";
 import CashDrawerBalance from "../db/models/cashDrawerBalance";
@@ -1328,9 +1372,18 @@ class CashDrawerService {
   // again. This only changes what THIS function returns - it doesn't
   // touch applyCashMovement, closeDay, reopenDay, or any balance
   // writes, so nothing about how money actually moves is affected.
+  //
+  // NEW - genuinely also now returns `expenseEntries`, an itemized
+  // list of every individual expense logged today (time, account,
+  // amount, reason, who logged it) - needed for the new Cash Drawer
+  // PDF report, which previously only had aggregate totals to work
+  // with and couldn't show "what was actually spent on, one line at
+  // a time." The User join below is the same `performer` association
+  // listLedger() already uses, so no new model relation is needed.
   async getDailySummary(tenantId: string, locationId: string, date: string) {
     const entries = await CashDrawerLedger.findAll({
       where: { tenantId, locationId, entryDate: date },
+      include: [{ model: User, as: "performer", attributes: ["id", "name"] }],
       order: [["createdAt", "ASC"]],
     });
 
@@ -1365,6 +1418,20 @@ class CashDrawerService {
       closingPetty = petty ? Number(petty.currentBalance) : null;
     }
 
+    // NEW - genuinely only real, active "expense" rows (not their
+    // offsetting "expense_reversal" rows, which would otherwise show
+    // up as a second, confusing line item - a reversal already nets
+    // out correctly in expensesFromMain/Petty below).
+    const expenseEntries = entries
+      .filter((e) => e.movementType === "expense")
+      .map((e) => ({
+        time: e.createdAt,
+        account: e.account as Account,
+        amount: Math.abs(parseFloat(e.amount)),
+        note: e.note || "Expense",
+        performedByName: (e as any).performer?.name ?? "—",
+      }));
+
     return {
       date,
       openingMain: day ? Number(day.openingMain) : null,
@@ -1378,6 +1445,7 @@ class CashDrawerService {
         sumOf("expense", "petty") + sumOf("expense_reversal", "petty"),
       ),
       transferredToPetty: sumOf("transfer_in", "petty"),
+      expenseEntries, // NEW
       closingMain,
       closingPetty,
       isClosed,

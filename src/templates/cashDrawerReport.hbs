@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+{{!-- <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -186,6 +186,248 @@
                     {{#if website}} &middot; <a href="{{website}}" style="color:#94a3b8; text-decoration:underline;">{{websiteLabel}}</a>{{/if}}
                   </p>
                   <p style="margin:7px 0 0; font-size:10.5px; color:#cbd5e1;">📸 Snapshot at send time &mdash; balances may change after this point.</p>
+                </td></tr>
+              </table>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html> --}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light" />
+<meta name="supported-color-schemes" content="light" />
+<title>Cash Drawer Report</title>
+</head>
+<body style="margin:0; padding:0; background-color:#eef1f6; font-family: 'Segoe UI', Arial, sans-serif; -webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#eef1f6;">
+    <tr>
+      <td align="center" style="padding:32px 16px;">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px; width:100%; background-color:#ffffff; border-radius:18px; overflow:hidden; box-shadow:0 4px 18px rgba(15,23,42,0.08);">
+
+          <!-- ═══════ Header ═══════ -->
+          <tr>
+            <td style="background:linear-gradient(135deg, {{primaryColor}} 0%, {{primaryColorDark}} 100%); background-color:{{primaryColor}}; padding:30px 32px 26px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td valign="middle" width="60%">
+                    {{#if tenantLogoUrl}}
+                      <img src="{{tenantLogoUrl}}" alt="{{tenantName}}" height="32" style="display:block; max-height:32px;" />
+                    {{else}}
+                      <table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="width:36px; height:36px; border-radius:10px; background-color:rgba(255,255,255,0.22); color:#ffffff; font-size:17px; font-weight:700; text-align:center; vertical-align:middle; font-family:'Segoe UI', Arial, sans-serif;">{{tenantInitial}}</td></tr></table>
+                    {{/if}}
+                  </td>
+                  <td valign="middle" align="right" width="40%" style="color:rgba(255,255,255,0.8); font-size:11px; font-weight:700; letter-spacing:0.06em;">
+                    🕐&nbsp;SENT {{sendTimeLabel}}
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:22px 0 3px; color:#ffffff; font-size:24px; font-weight:800; letter-spacing:-0.01em; line-height:1.2;">💰 Cash Drawer Report</p>
+              <p style="margin:0; color:rgba(255,255,255,0.85); font-size:14.5px; font-weight:600;">{{branchLabel}} &nbsp;&middot;&nbsp; {{dateLabel}}</p>
+            </td>
+          </tr>
+
+          <!-- ═══════ Plain-language TL;DR strip ═══════ -->
+          <tr>
+            <td style="padding:20px 32px 0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc; border-radius:12px;">
+                <tr><td style="padding:14px 18px;">
+                  <p style="margin:0; font-size:13.5px; color:#334155; line-height:1.55;">
+                    <strong>In short:</strong>
+                    Main cash {{#if netMainIsPositive}}grew{{else}}shrank{{/if}} by <strong style="{{#if netMainIsPositive}}color:#059669;{{else}}color:#dc2626;{{/if}}">&#8377;{{netMain}}</strong>,
+                    Petty cash {{#if netPettyIsPositive}}grew{{else}}shrank{{/if}} by <strong style="{{#if netPettyIsPositive}}color:#059669;{{else}}color:#dc2626;{{/if}}">&#8377;{{netPetty}}</strong> today.
+                  </p>
+                </td></tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- ═══════ Status strip ═══════ -->
+          <tr>
+            <td style="padding:14px 32px 0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="{{#if isClosed}}background-color:#ecfdf5; border:1px solid #a7f3d0;{{else}}background-color:#fffbeb; border:1px solid #fde68a;{{/if}} border-radius:12px; padding:13px 16px;">
+                    <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+                      <td style="font-size:17px; padding-right:9px; {{#if isClosed}}color:#059669;{{else}}color:#d97706;{{/if}}">{{#if isClosed}}&#9989;{{else}}&#9203;{{/if}}</td>
+                      <td style="font-size:13.5px; font-weight:700; {{#if isClosed}}color:#065f46;{{else}}color:#92400e;{{/if}}">
+                        {{#if isClosed}}Day closed &amp; reconciled{{else}}Not yet closed for reconciliation{{/if}}
+                      </td>
+                    </tr></table>
+                  </td>
+                </tr>
+                {{#if hasVariance}}
+                <tr><td style="height:8px;"></td></tr>
+                <tr>
+                  <td style="background-color:#fef2f2; border:1px solid #fecaca; border-radius:12px; padding:13px 16px;">
+                    <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+                      <td style="font-size:17px; padding-right:9px; color:#dc2626;">&#9888;&#65039;</td>
+                      <td style="font-size:13.5px; font-weight:700; color:#991b1b; line-height:1.5;">
+                        Variance found at last close
+                        {{#if varianceMain}}<br/>&nbsp;&nbsp;Main {{#if varianceMainIsShort}}short{{else}}over{{/if}} by &#8377;{{varianceMain}}{{/if}}
+                        {{#if variancePetty}}<br/>&nbsp;&nbsp;Petty {{#if variancePettyIsShort}}short{{else}}over{{/if}} by &#8377;{{variancePetty}}{{/if}}
+                      </td>
+                    </tr></table>
+                  </td>
+                </tr>
+                {{/if}}
+              </table>
+            </td>
+          </tr>
+
+          <!-- ═══════ Main Cash card ═══════ -->
+          <tr>
+            <td style="padding:22px 32px 0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0; border-radius:16px; overflow:hidden;">
+                <tr>
+                  <td style="background-color:#f0f9ff; padding:15px 20px; border-bottom:1px solid #e2e8f0;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                      <td style="font-size:13.5px; font-weight:800; text-transform:uppercase; letter-spacing:0.05em; color:#0369a1;">
+                        🏦&nbsp;Main Cash
+                      </td>
+                      <td align="right" style="font-size:12.5px; font-weight:800; {{#if netMainIsPositive}}color:#059669;{{else}}color:#dc2626;{{/if}}">
+                        {{#if netMain}}{{#if netMainIsPositive}}&#9650;{{else}}&#9660;{{/if}} &#8377;{{netMain}} today{{/if}}
+                      </td>
+                    </tr></table>
+                  </td>
+                </tr>
+                <tr><td style="padding:18px 20px 4px;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">🌅&nbsp;&nbsp;Opening balance</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#0f172a;">&#8377;{{openingMain}}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">💵&nbsp;&nbsp;Cash sales</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#059669;">+ &#8377;{{cashSalesTotal}}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">🧾&nbsp;&nbsp;Expenses paid from Main</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{expensesFromMain}}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:8px 0 16px; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;Transferred to Petty Cash</td>
+                      <td align="right" style="padding:8px 0 16px; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{transferredToPetty}}</td>
+                    </tr>
+                  </table>
+                </td></tr>
+                <tr>
+                  <td style="background-color:#f0fdf4; padding:16px 20px; border-top:1.5px dashed #bbf7d0;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                      <td style="font-size:14.5px; font-weight:800; color:#166534;">✅&nbsp;&nbsp;Closing balance</td>
+                      <td align="right" style="font-size:20px; font-weight:800; color:#166534;">&#8377;{{closingMain}}</td>
+                    </tr></table>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- ═══════ Petty Cash card ═══════ -->
+          <tr>
+            <td style="padding:20px 32px 0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0; border-radius:16px; overflow:hidden;">
+                <tr>
+                  <td style="background-color:#fffbeb; padding:15px 20px; border-bottom:1px solid #e2e8f0;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                      <td style="font-size:13.5px; font-weight:800; text-transform:uppercase; letter-spacing:0.05em; color:#b45309;">
+                        👛&nbsp;Petty Cash
+                      </td>
+                      <td align="right" style="font-size:12.5px; font-weight:800; {{#if netPettyIsPositive}}color:#059669;{{else}}color:#dc2626;{{/if}}">
+                        {{#if netPetty}}{{#if netPettyIsPositive}}&#9650;{{else}}&#9660;{{/if}} &#8377;{{netPetty}} today{{/if}}
+                      </td>
+                    </tr></table>
+                  </td>
+                </tr>
+                <tr><td style="padding:18px 20px 4px;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">🌅&nbsp;&nbsp;Opening balance</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#0f172a;">&#8377;{{openingPetty}}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;Received from Main</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#059669;">+ &#8377;{{transferredToPetty}}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding:8px 0 16px; font-size:14px; color:#475569;">🧾&nbsp;&nbsp;Expenses paid from Petty</td>
+                      <td align="right" style="padding:8px 0 16px; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{expensesFromPetty}}</td>
+                    </tr>
+                  </table>
+                </td></tr>
+                <tr>
+                  <td style="background-color:#fffbeb; padding:16px 20px; border-top:1.5px dashed #fde68a;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                      <td style="font-size:14.5px; font-weight:800; color:#92400e;">✅&nbsp;&nbsp;Closing balance</td>
+                      <td align="right" style="font-size:20px; font-weight:800; color:#92400e;">&#8377;{{closingPetty}}</td>
+                    </tr></table>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- ═══════ NEW - Itemized Expenses card ═══════ -->
+          {{#if hasExpenses}}
+          <tr>
+            <td style="padding:20px 32px 0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0; border-radius:16px; overflow:hidden;">
+                <tr>
+                  <td style="background-color:#fdf4ff; padding:15px 20px; border-bottom:1px solid #e2e8f0;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+                      <td style="font-size:13.5px; font-weight:800; text-transform:uppercase; letter-spacing:0.05em; color:#7e22ce;">
+                        🧾&nbsp;Today's Expenses ({{expenseCount}})
+                      </td>
+                    </tr></table>
+                  </td>
+                </tr>
+                <tr><td style="padding:6px 0;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                    <tr style="background-color:#f8fafc;">
+                      <td style="padding:9px 20px; font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:0.04em; color:#94a3b8;">Time</td>
+                      <td style="padding:9px 8px; font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:0.04em; color:#94a3b8;">Account</td>
+                      <td style="padding:9px 8px; font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:0.04em; color:#94a3b8;">Reason</td>
+                      <td align="right" style="padding:9px 20px; font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:0.04em; color:#94a3b8;">Amount</td>
+                    </tr>
+                    {{#each expenses}}
+                    <tr style="{{#if @odd}}background-color:#f8fafc;{{/if}}">
+                      <td style="padding:10px 20px; font-size:13px; color:#475569; white-space:nowrap;">{{this.timeLabel}}</td>
+                      <td style="padding:10px 8px; font-size:13px; color:#475569;">
+                        <span style="display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; {{#if this.isMain}}background-color:#e0f2fe; color:#0369a1;{{else}}background-color:#fef9c3; color:#854d0e;{{/if}}">{{this.accountLabel}}</span>
+                      </td>
+                      <td style="padding:10px 8px; font-size:13px; color:#0f172a; font-weight:600;">{{this.note}}<br/><span style="font-size:11px; font-weight:500; color:#94a3b8;">by {{this.performedByName}}</span></td>
+                      <td align="right" style="padding:10px 20px; font-size:13.5px; font-weight:800; color:#dc2626; white-space:nowrap;">&#8377;{{this.amount}}</td>
+                    </tr>
+                    {{/each}}
+                    <tr style="border-top:1.5px dashed #e2e8f0;">
+                      <td colspan="3" style="padding:12px 20px; font-size:13.5px; font-weight:800; color:#0f172a;">Total</td>
+                      <td align="right" style="padding:12px 20px; font-size:15px; font-weight:800; color:#dc2626;">&#8377;{{totalExpenses}}</td>
+                    </tr>
+                  </table>
+                </td></tr>
+              </table>
+            </td>
+          </tr>
+          {{/if}}
+
+          <!-- ═══════ Footer ═══════ -->
+          <tr>
+            <td style="padding:30px 32px 26px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #f1f5f9; padding-top:20px;">
+                <tr><td style="padding-top:20px;">
+                  <p style="margin:0; font-size:11.5px; color:#94a3b8; line-height:1.6;">
+                    {{tenantName}}
+                    {{#if supportEmail}} &middot; {{supportEmail}}{{/if}}
+                    {{#if website}} &middot; <a href="{{website}}" style="color:#94a3b8; text-decoration:underline;">{{websiteLabel}}</a>{{/if}}
+                  </p>
+                  <p style="margin:7px 0 0; font-size:10.5px; color:#cbd5e1;">📄 Full itemized report attached as PDF. 📸 Snapshot at send time &mdash; balances may change after this point.</p>
                 </td></tr>
               </table>
             </td>
