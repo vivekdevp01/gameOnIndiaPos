@@ -846,6 +846,28 @@ class CustomerAuthService {
     );
   }
 
+  // async getBranches(tenantId: string) {
+  //   const locations = await Location.findAll({
+  //     where: {
+  //       tenantId,
+  //       [Op.or]: [{ status: "active" }, { marketingStatus: "coming_soon" }],
+  //     },
+  //     order: [["name", "ASC"]],
+  //   });
+  //   return locations.map((l) => ({
+  //     id: l.id,
+  //     name: l.name,
+  //     city: l.city,
+  //     address: l.address,
+  //     phone: l.phone,
+  //     imageUrl: l.imageUrl,
+  //     lat: l.latitude ? Number(l.latitude) : null,
+  //     lng: l.longitude ? Number(l.longitude) : null,
+  //     status: l.marketingStatus,
+  //     openingDate: l.openingDate,
+  //   }));
+  // }
+
   async getBranches(tenantId: string) {
     const locations = await Location.findAll({
       where: {
@@ -865,9 +887,18 @@ class CustomerAuthService {
       lng: l.longitude ? Number(l.longitude) : null,
       status: l.marketingStatus,
       openingDate: l.openingDate,
+      // FIXED - the actual bug behind "OPEN NOW" never updating. This
+      // customer-facing serializer was built before openingTime/
+      // closingTime existed on Location, so it genuinely never
+      // included them - no matter what gets set in the POS admin
+      // panel, the customer app's useBranches() was always receiving
+      // undefined for both fields, which the live-status hook
+      // correctly treats as "no hours configured" and falls back to
+      // always-open.
+      openingTime: l.openingTime,
+      closingTime: l.closingTime,
     }));
   }
-
   async getBranchPackages(tenantId: string, locationId: string) {
     const packages = await Package.findAll({
       where: { tenantId, locationId, status: "active" },
