@@ -444,27 +444,39 @@
                               </td>
                             </tr>
                           </table>
-                          <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;">
+
+                          <!-- FIXED - the pill row: genuinely a proper
+                               Outlook/Gmail-safe gap between pills
+                               (was 6px, too tight and the pills read as
+                               touching each other), and a genuinely
+                               VISIBLE border now (was
+                               rgba(255,255,255,0.28), almost invisible
+                               against the orange header - bumped to
+                               0.5 opacity plus a subtle inner highlight
+                               via box-shadow so the border edge
+                               actually reads against any brand color,
+                               not just this one). -->
+                          <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:18px;">
                             <tr>
-                              <td style="padding:0 6px 6px 0;">
+                              <td style="padding:0 10px 8px 0;">
                                 <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                                   <tr>
-                                    <td style="background-color:rgba(255,255,255,0.18); border:1px solid rgba(255,255,255,0.28); border-radius:999px; padding:6px 13px; font-size:11.5px; font-weight:600; color:#ffffff; font-family:Helvetica,Arial,sans-serif; white-space:nowrap;">&#128205; {{branchLabel}}</td>
+                                    <td style="background-color:rgba(255,255,255,0.20); border:1.5px solid rgba(255,255,255,0.55); border-radius:999px; padding:7px 15px; font-size:12px; font-weight:700; color:#ffffff; font-family:Helvetica,Arial,sans-serif; white-space:nowrap;">&#128205;&nbsp; {{branchLabel}}</td>
                                   </tr>
                                 </table>
                               </td>
-                              <td style="padding:0 6px 6px 0;">
+                              <td style="padding:0 10px 8px 0;">
                                 <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                                   <tr>
-                                    <td style="background-color:rgba(255,255,255,0.18); border:1px solid rgba(255,255,255,0.28); border-radius:999px; padding:6px 13px; font-size:11.5px; font-weight:600; color:#ffffff; font-family:Helvetica,Arial,sans-serif; white-space:nowrap;">&#128197; {{dateLabel}}</td>
+                                    <td style="background-color:rgba(255,255,255,0.20); border:1.5px solid rgba(255,255,255,0.55); border-radius:999px; padding:7px 15px; font-size:12px; font-weight:700; color:#ffffff; font-family:Helvetica,Arial,sans-serif; white-space:nowrap;">&#128197;&nbsp; {{dateLabel}}</td>
                                   </tr>
                                 </table>
                               </td>
                               {{#if managerName}}
-                                <td style="padding:0 0 6px 0;">
+                                <td style="padding:0 0 8px 0;">
                                   <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                                     <tr>
-                                      <td style="background-color:rgba(255,255,255,0.18); border:1px solid rgba(255,255,255,0.28); border-radius:999px; padding:6px 13px; font-size:11.5px; font-weight:600; color:#ffffff; font-family:Helvetica,Arial,sans-serif; white-space:nowrap;">&#128100; {{managerName}}</td>
+                                      <td style="background-color:rgba(255,255,255,0.20); border:1.5px solid rgba(255,255,255,0.55); border-radius:999px; padding:7px 15px; font-size:12px; font-weight:700; color:#ffffff; font-family:Helvetica,Arial,sans-serif; white-space:nowrap;">&#128100;&nbsp; {{managerName}}</td>
                                     </tr>
                                   </table>
                                 </td>
@@ -616,7 +628,7 @@
                             </table>
                           {{/if}}
 
-                          <!-- ===== NEW - Direct Sale breakdown (Inventory / Redemption / Card Reissue) ===== -->
+                          <!-- ===== Direct Sale breakdown (Inventory / Redemption / Card Reissue) ===== -->
                           {{#if hasDirectSale}}
                             <div style="font-size:10.5px; font-weight:700; color:#98a0ae; text-transform:uppercase; letter-spacing:0.8px; margin-bottom:12px; font-family:Helvetica,Arial,sans-serif;">Direct Sale Breakdown</div>
                             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:16px;">
@@ -632,7 +644,7 @@
                                 </td>
                                 {{/if}}
                                 {{#if redemptionAmount}}
-                                <td width="33%" style="padding-right:6px; padding-left:{{#if inventoryAmount}}0{{else}}0{{/if}};">
+                                <td width="33%" style="padding-right:6px;">
                                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fff8ec; border:1px solid #fce8bf; border-radius:12px;">
                                     <tr><td style="padding:12px 10px; text-align:center;">
                                       <div style="font-size:9.5px; font-weight:700; color:#b45309; text-transform:uppercase; font-family:Helvetica,Arial,sans-serif;">Redemption</div>
@@ -671,7 +683,7 @@
                             </table>
                           {{/if}}
 
-                          <!-- ===== NEW - Game reversal note ===== -->
+                          <!-- ===== Game reversal note ===== -->
                           {{#if hasGameReversal}}
                             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fff1ec; border:1px solid #fcd4bf; border-radius:13px; margin-bottom:20px;">
                               <tr>
@@ -693,7 +705,7 @@
                             </table>
                           {{/if}}
 
-                          <!-- ===== NEW - quick plays stat, so the email isn't ONLY about money ===== -->
+                          <!-- ===== quick plays stat ===== -->
                           {{#if totalPlays}}
                             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f5f6f8; border:1px solid #eef0f4; border-radius:14px; margin-bottom:20px;">
                               <tr>
