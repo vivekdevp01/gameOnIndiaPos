@@ -593,6 +593,13 @@ class Location extends Model<
   declare longitude: string | null;
   declare marketingStatus: CreationOptional<"open" | "coming_soon">;
   declare openingDate: string | null;
+  // Daily operating hours, "HH:MM" 24-hour format (e.g. "11:00",
+  // "22:00"). Genuinely separate from marketingStatus above -
+  // marketingStatus is a one-time "has this branch launched yet" flag,
+  // these are the recurring daily timings customers actually need to
+  // know "is it open RIGHT NOW".
+  declare openingTime: string | null;
+  declare closingTime: string | null;
   // Daily Sale Report (EOD) email settings.
   declare eodEmailRecipients: CreationOptional<string[] | null>;
   declare eodEmailEnabled: CreationOptional<boolean>;
@@ -705,6 +712,14 @@ Location.init(
     },
     openingDate: {
       type: DataTypes.DATEONLY,
+      allowNull: true,
+    },
+    openingTime: {
+      type: DataTypes.STRING(5),
+      allowNull: true,
+    },
+    closingTime: {
+      type: DataTypes.STRING(5),
       allowNull: true,
     },
     eodEmailRecipients: {
