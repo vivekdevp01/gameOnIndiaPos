@@ -1592,8 +1592,20 @@ interface ApplyMovementParams {
   sourceId?: string | null;
   performedBy?: string | null;
   note?: string | null;
-  entryDate?: string; // defaults to today
+  entryDate?: string; // defaults to today (IST)
   allowNegative?: boolean;
+}
+
+// FIXED - the actual root cause behind Oct 4's post-midnight cash
+// movements silently landing in the "2026-10-03" bucket. new
+// Date().toISOString().slice(0, 10) genuinely computes today's date
+// in the SERVER's UTC clock, not IST - so between midnight and
+// 5:30am IST, every "today" computed this way was still YESTERDAY's
+// date. Same bug class already fixed in dashboard.service.ts - every
+// place this file decides "what day is it" now goes through this
+// single helper instead.
+function istTodayISO(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
 
 // The actual fix for the "No connection to the server" incident.
@@ -1617,7 +1629,9 @@ const movementQueues = new Map<string, Promise<unknown>>();
 
 function serializeMovement<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const previous = movementQueues.get(key) ?? Promise.resolve();
-  const run = previous.then(fn, fn);
+  const run = previous.then(fn, fn); // run fn regardless of the previous call's outcome
+  // Store a version that never rejects, so one failed movement never
+  // poisons the queue for the NEXT caller on the same key.
   movementQueues.set(
     key,
     run.catch(() => undefined),
@@ -1642,8 +1656,11 @@ class CashDrawerService {
   private async applyCashMovementLocked(
     params: ApplyMovementParams,
   ): Promise<CashDrawerLedger> {
-    const entryDate = params.entryDate ?? new Date().toISOString().slice(0, 10);
+    // FIXED - genuinely IST-aware now, not server-UTC.
+    const entryDate = params.entryDate ?? istTodayISO();
 
+    // Quick unlocked pre-check, outside the transaction - keeps the
+    // actual lock-holding transaction below as short as possible.
     const dayCheck = await CashDrawerDay.findOne({
       where: {
         tenantId: params.tenantId,
@@ -1658,6 +1675,11 @@ class CashDrawerService {
     }
 
     return sequelize.transaction(async (t: Transaction) => {
+      // Row-lock the balance record - this is what makes two
+      // simultaneous expenses/transfers safe. FOR UPDATE blocks any
+      // other transaction from reading this same row until this one
+      // commits or rolls back. Now serialized in-process too (above),
+      // so this lock is genuinely rarely contended in practice.
       let balanceRow = await CashDrawerBalance.findOne({
         where: {
           tenantId: params.tenantId,
@@ -1669,6 +1691,8 @@ class CashDrawerService {
       });
 
       if (!balanceRow) {
+        // First-ever movement for this branch+account - genuinely
+        // only legitimate for an "opening" seed.
         if (params.sourceType !== "opening") {
           throw new BadRequestError(
             "This branch's cash drawer hasn't been set up yet - a super admin needs to set the opening balance first.",
@@ -1718,6 +1742,10 @@ class CashDrawerService {
     });
   }
 
+  // Reverses every still-active ledger entry tied to a given source
+  // (an expense being edited/deleted, a wallet transaction being
+  // reversed) by inserting offsetting entries - never touches the
+  // original rows.
   async reverseMovementsForSource(
     sourceType: "wallet_transaction" | "expense",
     sourceId: string,
@@ -1754,6 +1782,11 @@ class CashDrawerService {
     }
   }
 
+  // ══════════════════════════════════════════════════════════════
+  // Called from WalletTransaction's Sequelize hooks (see
+  // src/services/cashDrawerHooks.service.ts) - never called directly
+  // by any controller.
+  // ══════════════════════════════════════════════════════════════
   async recordCashSaleFromTransaction(tx: {
     id: string;
     tenantId: string;
@@ -1957,28 +1990,16 @@ class CashDrawerService {
   // Daily open/close/reconcile
   // ══════════════════════════════════════════════════════════════
 
-  // FIXED - the "Opened today at ₹49,100" bug (genuinely proven
-  // against the ledger to be ₹38,050). This record is created
-  // LAZILY - whenever someone FIRST opens the Cash Drawer page (or
-  // hits this endpoint) that day. If that happened AFTER some cash
-  // sales/expenses already occurred, the old code snapshotted
-  // whatever the LIVE balance happened to be AT THAT MOMENT as
-  // "opening" - silently baking every transaction that happened
-  // before the page was first opened into a wrong "opening" figure,
-  // instead of counting it as today's genuine activity.
-  //
-  // Fix: genuinely derive the TRUE start-of-day balance by
-  // subtracting out everything that's already happened today (per
-  // the immutable, provably-correct ledger) from the current live
-  // balance - regardless of WHEN during the day this function first
-  // happens to run. This is independent of close/reopen status by
-  // design - auto-closing is deliberately NOT done (closing is a
-  // meaningful human check that cash was physically counted; the
-  // "open" status itself, kept visible in getRangeReport() below,
-  // is the genuine signal that a manager hasn't reconciled yet).
+  // FIXED - genuinely IST-aware "today" now (istTodayISO()), fixing
+  // both the page-load-right-after-midnight record-creation issue
+  // AND genuinely deriving the TRUE opening balance (current live
+  // balance minus everything that has genuinely happened today per
+  // the immutable ledger) instead of blindly snapshotting whatever
+  // the live balance happens to be at whatever moment this first
+  // runs that day.
   async getOrOpenToday(creator: CreatorContext, locationId: string) {
     this.assertCanAccess(creator, locationId);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = istTodayISO();
 
     let day = await CashDrawerDay.findOne({
       where: { tenantId: creator.tenantId, locationId, drawerDate: today },
@@ -2058,6 +2079,10 @@ class CashDrawerService {
     return day;
   }
 
+  // Unlocks today's drawer if it was closed by mistake or genuinely
+  // too early. Super-admin only, real reason mandatory - reopening is
+  // a meaningful audit event in its own right, exactly like closing
+  // is. FIXED - genuinely IST-aware "today" here too.
   async reopenDay(creator: CreatorContext, locationId: string, reason: string) {
     if (creator.role !== "tenant_super_admin") {
       throw new ForbiddenError("Only a super admin can reopen a closed drawer");
@@ -2068,7 +2093,7 @@ class CashDrawerService {
       );
     }
     this.assertCanAccess(creator, locationId);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = istTodayISO();
 
     const day = await CashDrawerDay.findOne({
       where: { tenantId: creator.tenantId, locationId, drawerDate: today },
@@ -2090,90 +2115,26 @@ class CashDrawerService {
   }
 
   // ══════════════════════════════════════════════════════════════
-  // NEW - Super-admin correction tool. Recalculates a given day's
-  // opening balance from the ledger itself (the same provably-
-  // correct logic getOrOpenToday() now uses) and overwrites whatever
-  // is currently stored - genuinely for fixing a day whose
-  // CashDrawerDay record was already created BEFORE this fix
-  // shipped, since the fix above only protects records created
-  // AFTER deployment. Only works on an OPEN day - a closed day's
-  // numbers are a finalized audit record, so this is deliberately
-  // blocked until reopenDay() is used first.
+  // Super-admin correction tool for a day's opening balance.
+  // Genuinely TWO modes:
+  //   - Auto (default): recalculates from the immutable ledger - the
+  //     same provably-correct logic getOrOpenToday() now uses, for
+  //     fixing a CashDrawerDay record created BEFORE that fix
+  //     shipped.
+  //   - Manual: when manualOpeningMain/manualOpeningPetty are BOTH
+  //     provided, those exact numbers are used instead - genuinely an
+  //     escape hatch for the rare case the ledger itself is missing
+  //     something (a movement that predates when tracking started)
+  //     and the auto-derived number still doesn't match physical
+  //     reality.
+  // Only works on an OPEN day - a closed day's numbers are a
+  // finalized audit record, so this stays blocked until reopenDay()
+  // is used first.
   // ══════════════════════════════════════════════════════════════
-  // async recalculateDayOpening(
-  //   creator: CreatorContext,
-  //   locationId: string,
-  //   date: string,
-  // ) {
-  //   if (creator.role !== "tenant_super_admin") {
-  //     throw new ForbiddenError(
-  //       "Only a super admin can correct a day's opening balance",
-  //     );
-  //   }
-  //   this.assertCanAccess(creator, locationId);
-
-  //   const day = await CashDrawerDay.findOne({
-  //     where: { tenantId: creator.tenantId, locationId, drawerDate: date },
-  //   });
-  //   if (!day) {
-  //     throw new BadRequestError(
-  //       `No drawer record exists for ${date} to correct`,
-  //     );
-  //   }
-  //   if (day.status === "closed") {
-  //     throw new BadRequestError(
-  //       `${date} is closed - reopen it first before correcting its opening balance`,
-  //     );
-  //   }
-
-  //   const balances = await this.getBalances(creator, locationId);
-  //   const daysEntries = await CashDrawerLedger.findAll({
-  //     where: { tenantId: creator.tenantId, locationId, entryDate: date },
-  //   });
-  //   const netOf = (account: Account) =>
-  //     daysEntries
-  //       .filter((e) => e.account === account)
-  //       .reduce((s, e) => s + parseFloat(e.amount), 0);
-
-  //   const correctedOpeningMain = Number(
-  //     (balances.main - netOf("main")).toFixed(2),
-  //   );
-  //   const correctedOpeningPetty = Number(
-  //     (balances.petty - netOf("petty")).toFixed(2),
-  //   );
-
-  //   const before = {
-  //     openingMain: Number(day.openingMain),
-  //     openingPetty: Number(day.openingPetty),
-  //   };
-
-  //   await day.update({
-  //     openingMain: correctedOpeningMain.toFixed(2),
-  //     openingPetty: correctedOpeningPetty.toFixed(2),
-  //   });
-
-  //   return {
-  //     date,
-  //     before,
-  //     after: {
-  //       openingMain: correctedOpeningMain,
-  //       openingPetty: correctedOpeningPetty,
-  //     },
-  //     corrected: true,
-  //   };
-  // }
   async recalculateDayOpening(
     creator: CreatorContext,
     locationId: string,
     date: string,
-    // NEW - optional manual override. When provided, these are used
-    // AS-IS instead of the ledger-derived values below - genuinely for
-    // a case where the manager/super-admin already knows the real
-    // physical opening amount (e.g. from a paper record) and the
-    // ledger-derived math still doesn't match reality for some other
-    // reason (a missing/unlogged movement that predates the ledger
-    // itself). Auto-calculation stays the DEFAULT path - this is an
-    // explicit opt-in escape hatch, not the normal flow.
     manualOpeningMain?: number,
     manualOpeningPetty?: number,
   ) {
@@ -2202,7 +2163,7 @@ class CashDrawerService {
       manualOpeningMain !== undefined && manualOpeningPetty !== undefined;
 
     if (isManual) {
-      if (manualOpeningMain < 0 || manualOpeningPetty < 0) {
+      if (manualOpeningMain! < 0 || manualOpeningPetty! < 0) {
         throw new BadRequestError("Opening amounts can't be negative");
       }
     }
@@ -2211,12 +2172,12 @@ class CashDrawerService {
     let correctedOpeningPetty: number;
 
     if (isManual) {
-      correctedOpeningMain = Number(manualOpeningMain.toFixed(2));
-      correctedOpeningPetty = Number(manualOpeningPetty.toFixed(2));
+      correctedOpeningMain = Number(manualOpeningMain!.toFixed(2));
+      correctedOpeningPetty = Number(manualOpeningPetty!.toFixed(2));
     } else {
-      // Genuinely the same auto-derivation getOrOpenToday() uses: true
-      // opening = current live balance minus everything that has
-      // happened on this date per the immutable ledger.
+      // Genuinely the same auto-derivation getOrOpenToday() uses:
+      // true opening = current live balance minus everything that's
+      // genuinely happened on this date per the ledger.
       const balances = await this.getBalances(creator, locationId);
       const daysEntries = await CashDrawerLedger.findAll({
         where: { tenantId: creator.tenantId, locationId, entryDate: date },
@@ -2253,10 +2214,15 @@ class CashDrawerService {
       corrected: true,
     };
   }
+
   // ══════════════════════════════════════════════════════════════
   // Reports / listing
   // ══════════════════════════════════════════════════════════════
 
+  // FIXED - genuinely IST-aware default date range now, so "today"
+  // in the ledger filters always matches the day the backend
+  // genuinely considers "today" everywhere else (the "Today" preset
+  // on the Cash Drawer page relies on this).
   async listLedger(
     creator: CreatorContext,
     filters: {
@@ -2280,14 +2246,12 @@ class CashDrawerService {
     if (filters.account) where.account = filters.account;
     if (filters.movementType) where.movementType = filters.movementType;
 
-    const now = new Date();
-    const defaultStart = new Date(now.getFullYear(), now.getMonth(), 1)
-      .toISOString()
-      .slice(0, 10);
+    const todayIso = istTodayISO();
+    const defaultStart = `${todayIso.slice(0, 7)}-01`;
     where.entryDate = {
       [Op.between]: [
         filters.startDate || defaultStart,
-        filters.endDate || now.toISOString().slice(0, 10),
+        filters.endDate || todayIso,
       ],
     };
 
@@ -2317,7 +2281,9 @@ class CashDrawerService {
   // Trusts the frozen closeDay() snapshot only when the day is
   // GENUINELY closed right now - otherwise reads the live balance,
   // the exact same authoritative source getBalances() reads from, so
-  // this can never disagree with the live page.
+  // this can never disagree with the live page. Also returns
+  // expenseEntries, an itemized list of today's expenses, for the
+  // Cash Drawer report PDF/email.
   async getDailySummary(tenantId: string, locationId: string, date: string) {
     const entries = await CashDrawerLedger.findAll({
       where: { tenantId, locationId, entryDate: date },
@@ -2392,6 +2358,7 @@ class CashDrawerService {
     };
   }
 
+  // FIXED - genuinely IST-aware default range here too.
   async getRangeReport(
     creator: CreatorContext,
     filters: { locationId?: string; startDate?: string; endDate?: string },
@@ -2413,12 +2380,10 @@ class CashDrawerService {
       where.locationId = filters.locationId;
     }
 
-    const now = new Date();
-    const defaultStart = new Date(now.getFullYear(), now.getMonth(), 1)
-      .toISOString()
-      .slice(0, 10);
+    const todayIso = istTodayISO();
+    const defaultStart = `${todayIso.slice(0, 7)}-01`;
     const startDate = filters.startDate || defaultStart;
-    const endDate = filters.endDate || now.toISOString().slice(0, 10);
+    const endDate = filters.endDate || todayIso;
     where.entryDate = { [Op.between]: [startDate, endDate] };
 
     const entries = await CashDrawerLedger.findAll({ where });
@@ -2466,10 +2431,9 @@ class CashDrawerService {
             (d.variancePetty != null &&
               Math.abs(Number(d.variancePetty)) >= 0.01),
         ).length,
-        // NEW - genuinely the direct count of "manager didn't check"
-        // days asked about, so this surfaces at a glance in the range
-        // summary rather than requiring someone to scan every row's
-        // status in dailyBreakdown below.
+        // The direct count of "manager didn't check" days, so it
+        // surfaces at a glance instead of requiring a row-by-row scan
+        // of dailyBreakdown below.
         daysNotClosed: days.filter((d) => d.status !== "closed").length,
       },
       dailyBreakdown: days.map((d) => ({
