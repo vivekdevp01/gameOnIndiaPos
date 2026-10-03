@@ -573,9 +573,9 @@ import CardResetLog from "../db/models/cardResetingLog";
 import InventoryMovement from "../db/models/inventoryMovement";
 import InventoryItem from "../db/models/inventoryItem";
 import PartyCardAssignment from "../db/models/partyCardAssignment";
-// NEW - genuinely the actual root cause of inventory/redemption
-// product sales never appearing in EOD at all: this service never
-// imported or queried the DirectSale/DirectSaleItem tables, which is
+// Genuinely the actual root cause of inventory/redemption product
+// sales never appearing in EOD at all: this service never imported
+// or queried the DirectSale/DirectSaleItem tables, which is
 // genuinely where ALL product sales (plain inventory sales AND
 // redemption-triggered sales - both flow through the exact same
 // createDirectSale() in directSale.service.ts) actually live.
@@ -719,8 +719,8 @@ class EodService {
     let reversalCount = 0;
     let moneySaleReversedTotal = 0;
     let moneySaleReversedCount = 0;
-    // NEW - genuinely a SEPARATE bucket from moneySaleReversedTotal
-    // above. A customer's game/soft-play session being voided is a
+    // Genuinely a SEPARATE bucket from moneySaleReversedTotal above.
+    // A customer's game/soft-play session being voided is a
     // completely different event from a recharge being refunded -
     // mixing them into one number made it impossible to tell "how
     // much actual money did we give back" from "how many free
@@ -735,6 +735,15 @@ class EodService {
     let packageSalesCount = 0;
     let splitTenderTotal = 0;
     let splitTenderCount = 0;
+    // NEW - forward-only sums, NEVER touched by reversal subtraction
+    // below. This is what genuinely feeds the "Gross Collection"
+    // banner in EODFinancialSummary.jsx - "how much money moved
+    // through the till today, period" - kept deliberately distinct
+    // from cardCollectionByMode/directSaleByMode, which DO get netted
+    // by reversals (those feed the by-mode tables and the "Net
+    // Collection" banner instead).
+    let grossCardCollectionTotal = 0;
+    let grossDirectSaleTotal = 0;
 
     const addToModeTable = (
       table: Record<string, { amount: number; count: number }>,
@@ -746,9 +755,9 @@ class EodService {
       table[mode].count += 1;
     };
 
-    // NEW - needed to classify each reversal by what it ORIGINALLY
-    // reversed (a game play vs. a recharge vs. a reissue fee), and to
-    // know which mode/bucket to net the reversed amount back out of.
+    // Needed to classify each reversal by what it ORIGINALLY reversed
+    // (a game play vs. a recharge vs. a reissue fee), and to know
+    // which mode/bucket to net the reversed amount back out of.
     // referenceId on every reversal row is genuinely
     // "reversal-<originalTransactionId>" (see card.service.ts's
     // reverseTransaction()) - that's the only link back to the
@@ -781,6 +790,7 @@ class EodService {
 
       if (CARD_COLLECTION_TYPES.includes(t.type)) {
         addToModeTable(cardCollectionByMode, mode, amount);
+        grossCardCollectionTotal += amount; // NEW - never reversal-subtracted
         const source = t.cashierId === null ? "online" : "store";
         bySource[source].amount += amount;
         bySource[source].count += 1;
@@ -795,6 +805,7 @@ class EodService {
       }
       if (DIRECT_SALE_TYPES.includes(t.type)) {
         addToModeTable(directSaleByMode, mode, amount);
+        grossDirectSaleTotal += amount; // NEW
       }
 
       if (t.type === "reversal") {
@@ -805,7 +816,7 @@ class EodService {
         const original = originalId ? txnById.get(originalId) : undefined;
 
         if (original?.type === "deduct") {
-          // FIXED - genuinely a GAME reversal, not a money one. Kept
+          // Genuinely a GAME reversal, not a money one. Kept
           // completely separate from moneySaleReversedTotal below -
           // the game's play-count/amount itself gets subtracted back
           // out of gameReport further down, where the device is
@@ -819,12 +830,14 @@ class EodService {
             moneySaleReversedCount += 1;
           }
 
-          // FIXED - genuinely nets the reversed amount back out of
-          // the ORIGINAL mode's bucket, instead of leaving the
-          // original recharge/reissue permanently counted in Card
-          // Collection / Direct Sale "by mode" even after it was
-          // undone. This is what makes Cash/Card/UPI totals (and the
-          // "Total" below them) genuinely NET rather than gross.
+          // Genuinely nets the reversed amount back out of the
+          // ORIGINAL mode's bucket, instead of leaving the original
+          // recharge/reissue permanently counted in Card Collection /
+          // Direct Sale "by mode" even after it was undone. This is
+          // what makes Cash/Card/UPI totals (and the "Total" below
+          // them) genuinely NET rather than gross. grossCardCollection
+          // Total/grossDirectSaleTotal above are deliberately NOT
+          // touched here - that's what keeps them genuinely gross.
           if (original) {
             const originalMode = original.paymentMode || "OTHER";
 
@@ -885,12 +898,15 @@ class EodService {
       }
     }
 
-    // NEW - pulls in the Direct Sale table eod.service never queried
+    // Pulls in the Direct Sale table eod.service never queried
     // before. Both a plain inventory product sale AND a
     // redemption-triggered sale flow through the exact same
     // DirectSale/DirectSaleItem tables (see directSale.service.ts's
     // createDirectSale) - one fetch here genuinely covers both at
-    // once.
+    // once. No reversal flow exists for this table, so it
+    // contributes equally to both gross and net - genuinely correct,
+    // since a product sale that was never reversed has nothing to
+    // net out.
     const directSaleWhere: WhereOptions = locationScope
       ? { locationId: { [Op.in]: locationScope } }
       : {};
@@ -908,6 +924,7 @@ class EodService {
       addToModeTable(directSaleByMode, mode, Number(sale.totalAmount));
       productDirectSaleTotal += Number(sale.totalAmount);
     }
+    grossDirectSaleTotal += productDirectSaleTotal; // NEW - counts toward gross too
     const productDirectSaleItemCount = productDirectSales.reduce(
       (sum, sale) => sum + ((sale as any).DirectSaleItems?.length ?? 0),
       0,
@@ -921,16 +938,22 @@ class EodService {
       (s, v) => s + v.amount,
       0,
     );
-    // FIXED - genuinely NET now, not gross. Every reversal was
-    // already subtracted directly out of cardCollectionByMode /
-    // directSaleByMode above, at the source - so simply summing
-    // those tables here already yields the net figure, with no
-    // separate subtraction step needed. netTotalCollection is kept
-    // as an alias of the exact same value, purely so any existing
-    // code/UI still reading financial.netTotalCollection keeps
-    // working unchanged.
-    const totalCollection = cardCollectionTotal + directSaleTotal;
-    const netTotalCollection = totalCollection;
+    // FIXED - genuinely restored as TWO distinct numbers, matching
+    // what EODFinancialSummary.jsx's UI already shows side-by-side
+    // (Gross Collection vs Net Collection). Gross is the forward-only
+    // sum (never touched by reversal subtraction) - "how much money
+    // genuinely moved through the till today, period." Net is the
+    // sum of the by-mode tables above, which already have every
+    // reversal subtracted directly out of them at the source - "what
+    // we're genuinely left holding after corrections." This also
+    // means cardCollectionTotal/directSaleTotal (bound to the
+    // "Card Collection (by mode)" and "Direct Sale (by mode)" cards'
+    // own Total rows) are genuinely NET too - exactly what was asked
+    // for.
+    const grossTotalCollection =
+      grossCardCollectionTotal + grossDirectSaleTotal;
+    const totalCollection = grossTotalCollection;
+    const netTotalCollection = cardCollectionTotal + directSaleTotal;
 
     const quickPaymentMap = new Map<
       number,
@@ -991,11 +1014,11 @@ class EodService {
         byMode: cardCollectionByMode,
         total: cardCollectionTotal,
       },
-      // FIXED - directSale.total now genuinely includes product/
-      // redemption sales, not just reissue fees. reissueFeeTotal
-      // below stays as its own clearly-labeled number so "how much
-      // was reissue fees vs. how much was actual merchandise" is
-      // genuinely answerable without digging through byMode.
+      // directSale.total now genuinely includes product/redemption
+      // sales, not just reissue fees. reissueFeeTotal below stays as
+      // its own clearly-labeled number so "how much was reissue fees
+      // vs. how much was actual merchandise" is genuinely answerable
+      // without digging through byMode.
       directSale: {
         byMode: directSaleByMode,
         total: directSaleTotal,
@@ -1009,15 +1032,16 @@ class EodService {
       saleModes, // {cash, upi, card, app, other?} each {amount, count}, mutually exclusive
       quickPayment,
       packageBreakdown,
-      // FIXED - "Total" is now genuinely the NET figure (reversals
-      // already subtracted out of every bucket above), not gross.
+      // "Total" (Gross Collection banner) stays genuinely gross -
+      // never reversal-subtracted. netTotalCollection (Net Collection
+      // banner) is genuinely net.
       totalCollection,
       netTotalCollection,
       reversalTotal,
       reversalCount,
       moneySaleReversedTotal,
       moneySaleReversedCount,
-      // NEW - the game-specific reversal split asked for, completely
+      // The game-specific reversal split asked for, completely
       // separate from money reversals above.
       gameReversalTotal,
       gameReversalCount,
@@ -1178,8 +1202,8 @@ class EodService {
       gameMap.set(key, existing);
     }
 
-    // FIXED - subtracts a reversed play back out of its device's
-    // entry, using the same original-transaction lookup built above.
+    // Subtracts a reversed play back out of its device's entry,
+    // using the same original-transaction lookup built above.
     // Without this, a voided Soft Play session (or any machine
     // reversal) stayed permanently counted in both play-count and
     // revenue for that device, even though the customer was refunded.
