@@ -3285,8 +3285,7 @@ class EodService {
     }
 
     // Pulls in the Direct Sale table (plain inventory sales AND
-    // redemption-triggered sales both live here - see
-    // directSale.service.ts's createDirectSale).
+    // redemption-triggered sales both live here).
     const directSaleWhere: WhereOptions = locationScope
       ? { locationId: { [Op.in]: locationScope } }
       : {};
@@ -3372,18 +3371,11 @@ class EodService {
     const totalCollection = grossTotalCollection;
     const netTotalCollection = cardCollectionTotal + directSaleTotal;
 
-    // Quick Payment Report, now with reversal-netting too - a
-    // ₹1,000 recharge that was later reversed shows up as reversed
-    // within its own bucket, with netTotal reflecting it.
+    // FIXED - back to the simple shape (amount, count, total) -
+    // genuinely no reversal columns here anymore.
     const quickPaymentMap = new Map<
       number,
-      {
-        amount: number;
-        count: number;
-        total: number;
-        reversedCount: number;
-        reversedTotal: number;
-      }
+      { amount: number; count: number; total: number }
     >();
     for (const t of txs) {
       if (t.type !== "recharge") continue;
@@ -3393,26 +3385,14 @@ class EodService {
         amount: amt,
         count: 0,
         total: 0,
-        reversedCount: 0,
-        reversedTotal: 0,
       };
       existing.count += 1;
       existing.total += amt;
       quickPaymentMap.set(amt, existing);
     }
-    for (const r of reversalRows) {
-      const originalId = r.referenceId?.replace(/^reversal-/, "");
-      const original = originalId ? txnById.get(originalId) : undefined;
-      if (original?.type !== "recharge") continue;
-      const amt = Math.round(Number(original.amountMain));
-      const bucket = quickPaymentMap.get(amt);
-      if (!bucket) continue;
-      bucket.reversedCount += 1;
-      bucket.reversedTotal += amt;
-    }
-    const quickPayment = [...quickPaymentMap.values()]
-      .map((q) => ({ ...q, netTotal: q.total - q.reversedTotal }))
-      .sort((a, b) => b.amount - a.amount);
+    const quickPayment = [...quickPaymentMap.values()].sort(
+      (a, b) => b.amount - a.amount,
+    );
 
     const packageIds = [
       ...new Set(
@@ -3716,13 +3696,6 @@ class EodService {
       }
     }
 
-    // FIXED - "Direct sale" and "Redeemed via prize counter" movements
-    // are now shown WITH their payment mode and amount in the
-    // Inventory/Redemption Direct Sale tables above - repeating them
-    // here (with none of that context, just a bare "-5") was pure
-    // confusing duplication. This section now genuinely exists for
-    // only what those tables DON'T cover: manual stock adjustments,
-    // damage, restocks, corrections.
     const inventoryMovements = await InventoryMovement.findAll({
       where: {
         tenantId,
