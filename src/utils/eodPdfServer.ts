@@ -1118,11 +1118,19 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
   // LARGER one is used to advance y.
   ensureSpace(140);
   y = sectionHeading("Collection by Payment Mode", y);
-  const modeBody = (obj: Record<string, { amount: number; count: number }>) =>
+  // const modeBody = (obj: Record<string, { amount: number; count: number }>) =>
+  //   Object.entries(obj).map(([mode, v]) => [
+  //     mode,
+  //     String(v.count),
+  //     rsAmount(v.amount),
+  //   ]);
+  const modeBody = (
+    obj: Record<string, { grossCount: number; netAmount: number }>,
+  ) =>
     Object.entries(obj).map(([mode, v]) => [
       mode,
-      String(v.count),
-      rsAmount(v.amount),
+      String(v.grossCount),
+      rsAmount(v.netAmount),
     ]);
   const cardModeRows = modeBody(data.financial.cardCollection.byMode);
   const directModeRows = modeBody(data.financial.directSale.byMode);
