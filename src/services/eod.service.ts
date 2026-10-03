@@ -2397,14 +2397,10 @@ class EodService {
       }
     }
 
-    // The single combined line-item list that backs the ONE
-    // "Direct Sale — Item Breakdown" table on the frontend: inventory
-    // sales, redemption sales, AND card-reissue/lost-card fees all
-    // live here as rows, each carrying its own payment mode - so
-    // this table's total genuinely tallies exactly against "Direct
-    // Sale (by mode)" above. The frontend groups these by category
-    // and skips any category with zero rows that day, so there's
-    // never an empty "Redemption" section taking up space.
+    // Item-level lines, tagged by category - genuinely still used to
+    // build THREE separate tables on the frontend (Inventory,
+    // Redemption, Reissue), filtered by category client-side. Each
+    // line carries its own payment mode.
     const directSaleLines: {
       itemName: string;
       category: "inventory" | "redemption" | "reissue";
@@ -2413,6 +2409,7 @@ class EodService {
       amount: number;
     }[] = [];
     let reissueFeeTotal = 0;
+    let reissueFeeCount = 0;
 
     // PASS 2 - reversals + reissue fees.
     for (const t of txs) {
@@ -2420,6 +2417,7 @@ class EodService {
 
       if (t.type === "reissue_fee") {
         reissueFeeTotal += amount;
+        reissueFeeCount += 1;
         directSaleLines.push({
           itemName: "Card Reissue (Lost Card)",
           category: "reissue",
@@ -2491,8 +2489,7 @@ class EodService {
     }
 
     // Pulls in the Direct Sale table (plain inventory sales AND
-    // redemption-triggered sales both live here - see
-    // directSale.service.ts's createDirectSale).
+    // redemption-triggered sales both live here).
     const directSaleWhere: WhereOptions = locationScope
       ? { locationId: { [Op.in]: locationScope } }
       : {};
@@ -2515,6 +2512,9 @@ class EodService {
         amount: number;
       }
     >();
+    // NEW - genuinely per-SALE (not per-item) counts, used for the
+    // "X sales" label in each separate table's total row.
+    const saleCountByCategory = { inventory: 0, redemption: 0 };
 
     for (const sale of productDirectSales) {
       const mode = sale.paymentMode || "OTHER";
@@ -2525,6 +2525,9 @@ class EodService {
       bucket.netAmount += saleAmount;
 
       const items = (sale as any).DirectSaleItems ?? [];
+      const saleIsRedemption = items.some((i: any) => i.prizeId);
+      saleCountByCategory[saleIsRedemption ? "redemption" : "inventory"] += 1;
+
       for (const item of items) {
         const category: "inventory" | "redemption" = item.prizeId
           ? "redemption"
@@ -2544,6 +2547,16 @@ class EodService {
     }
     directSaleLines.push(...lineMap.values());
     directSaleLines.sort((a, b) => b.amount - a.amount);
+
+    // NEW - the three explicit category totals, used for the
+    // "Inventory + Redemption + Reissue = Direct Sale Total"
+    // transparency breakdown on the frontend.
+    const inventoryTotal = directSaleLines
+      .filter((l) => l.category === "inventory")
+      .reduce((s, l) => s + l.amount, 0);
+    const redemptionTotal = directSaleLines
+      .filter((l) => l.category === "redemption")
+      .reduce((s, l) => s + l.amount, 0);
 
     // ---------- Totals ----------
     const cardCollectionTotal = Object.values(cardCollectionByMode).reduce(
@@ -2632,6 +2645,19 @@ class EodService {
         total: directSaleTotal,
         grossTotal: directSaleGrossTotal,
         lineItems: directSaleLines,
+        // NEW - the three category totals, for the transparency
+        // addition row + for building 3 separate tables.
+        categoryTotals: {
+          inventory: {
+            total: inventoryTotal,
+            saleCount: saleCountByCategory.inventory,
+          },
+          redemption: {
+            total: redemptionTotal,
+            saleCount: saleCountByCategory.redemption,
+          },
+          reissue: { total: reissueFeeTotal, count: reissueFeeCount },
+        },
       },
       bySource,
       saleModes,
