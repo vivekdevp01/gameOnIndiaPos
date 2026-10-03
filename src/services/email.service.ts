@@ -312,7 +312,6 @@
 // }
 
 // export default new EmailService();
-
 import { Resend } from "resend";
 import Handlebars from "handlebars";
 import fs from "fs";
@@ -323,12 +322,22 @@ const RESEND_FROM_EMAIL = process.env.RESEND_FROM_EMAIL;
 
 const client = RESEND_API_KEY ? new Resend(RESEND_API_KEY) : null;
 
+// Genuinely NO caching here - reads and recompiles the .hbs from
+// disk on every single call. Email volume is low (report/
+// notification emails, not a high-throughput transactional path),
+// so the extra disk read + Handlebars.compile() per send is
+// negligible - and it structurally rules out a deploy updating a
+// template on disk while an old process (with a stale cached
+// version) is still alive and serving a scheduled send.
 function getTemplate(name: string): HandlebarsTemplateDelegate {
   const filePath = path.join(__dirname, "../templates", `${name}.hbs`);
   const source = fs.readFileSync(filePath, "utf-8");
   return Handlebars.compile(source);
 }
 
+// Darkens a hex color by a percentage, purely for the EOD/Cash Drawer
+// emails' gradient headers (primaryColor -> a darker shade of the
+// same color, computed here since Handlebars can't do color math).
 function darkenColor(hex: string, amount = 0.25): string {
   const m = hex.replace("#", "");
   const bigint = parseInt(m, 16);
@@ -426,25 +435,22 @@ class EmailService {
       subjectDateLabel: string;
       sendTimeLabel: string;
       totalSaleAmount: string;
-      // FIXED - the actual bug. This explicit-fields object was
-      // silently dropping every new variable eodEmail.service.ts's
-      // buildEmailVars() computed (hasDirectSale, inventoryAmount,
-      // gameReversal*, hasComparison*, totalPlays, grossSaleAmount)
-      // since Handlebars only ever sees whatever gets passed into
-      // getTemplate("eodReport")(...) below - a field genuinely
-      // being computed upstream means nothing if this function never
-      // forwards it. All new fields declared here and genuinely
-      // passed through now.
       grossSaleAmount?: string;
       hasGrossDifference?: boolean;
       cashAmount?: string | null;
       upiAmount?: string | null;
       cardAmount?: string | null;
       appAmount?: string | null;
+      // Genuinely the Split/MIXED mode row - without these two,
+      // that money was counted toward Gross/Net totals but had no
+      // corresponding row in "Collection by Mode", causing the two
+      // sections to visibly disagree.
+      otherAmount?: string | null;
       cashPct?: number;
       upiPct?: number;
       cardPct?: number;
       appPct?: number;
+      otherPct?: number;
       hasReversal: boolean;
       reversalAmount?: string;
       reversalCount?: number;
@@ -489,28 +495,32 @@ class EmailService {
       managerName: data.managerName,
       sendTimeLabel: data.sendTimeLabel,
       totalSaleAmount: data.totalSaleAmount,
-      // NEW - genuinely forwarded through now.
       grossSaleAmount: data.grossSaleAmount,
       hasGrossDifference: data.hasGrossDifference,
+      // otherAmount genuinely included in hasModeBreakdown's check
+      // too, so a day with ONLY split payments (no plain cash/upi/
+      // card/app) still correctly shows the mode section.
       hasModeBreakdown: !!(
         data.cashAmount ||
         data.upiAmount ||
         data.cardAmount ||
-        data.appAmount
+        data.appAmount ||
+        data.otherAmount
       ),
       cashAmount: data.cashAmount,
       upiAmount: data.upiAmount,
       cardAmount: data.cardAmount,
       appAmount: data.appAmount,
+      otherAmount: data.otherAmount,
       cashPct: data.cashPct,
       upiPct: data.upiPct,
       cardPct: data.cardPct,
       appPct: data.appPct,
+      otherPct: data.otherPct,
       hasReversal: data.hasReversal,
       reversalAmount: data.reversalAmount,
       reversalCount: data.reversalCount,
       reversalPlural: (data.reversalCount ?? 0) !== 1,
-      // NEW - genuinely forwarded through now.
       hasGameReversal: data.hasGameReversal,
       gameReversalAmount: data.gameReversalAmount,
       gameReversalCount: data.gameReversalCount,
@@ -546,7 +556,7 @@ class EmailService {
 
   // The Cash Drawer Daily Report email. Genuinely independent of
   // sendEODReportEmail() above - own template, own subject line, no
-  // PDF attachment. Genuinely UNTOUCHED.
+  // PDF attachment.
   async sendCashDrawerReportEmail(
     toEmails: string[],
     data: {
@@ -586,6 +596,9 @@ class EmailService {
     const fmt = (n: number | null) =>
       n == null ? "—" : n.toLocaleString("en-IN", { minimumFractionDigits: 2 });
 
+    // Net movement lines - genuinely helps a reader see "did this
+    // account grow or shrink today" at a glance, not just raw ins/
+    // outs.
     const netMain =
       data.closingMain != null && data.openingMain != null
         ? data.closingMain - data.openingMain

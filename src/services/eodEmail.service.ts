@@ -283,16 +283,25 @@ function formatTimeLabel(hhmm: string): string {
   return `${h12}:${String(m).padStart(2, "0")} ${period}`;
 }
 
-// NEW - builds every Handlebars variable the enriched template below
-// needs, from a single computed EOD summary. Pulled out so both the
-// scheduled send and sendWhatsappTest don't duplicate this logic.
+// Builds every Handlebars variable the enriched template needs, from
+// a single computed EOD summary. Pulled out so both the scheduled
+// send and sendWhatsappTest don't duplicate this logic.
 function buildEmailVars(summary: any) {
   const sm = summary.financial.saleModes ?? {};
   const cash = sm.cash?.amount ?? 0;
   const upi = sm.upi?.amount ?? 0;
   const card = sm.card?.amount ?? 0;
   const app = sm.app?.amount ?? 0;
-  const modeMax = Math.max(cash, upi, card, app, 1);
+  // FIXED - the actual mismatch bug. saleModes genuinely buckets
+  // anything that isn't CASH/UPI/CARD (in-store) or an app recharge
+  // into "other" - which is where every MIXED/split-tender sale
+  // lands. That money was always counted toward Gross/Net totals,
+  // but this "other" bucket was never read here, so it silently
+  // vanished from the "Collection by Mode" breakdown entirely - the
+  // exact ₹6,000 gap reported between Gross and the sum of the 4
+  // visible mode rows.
+  const other = sm.other?.amount ?? 0;
+  const modeMax = Math.max(cash, upi, card, app, other, 1);
 
   const reversalTotal = summary.financial.moneySaleReversedTotal ?? 0;
   const gameReversalTotal = summary.financial.gameReversalTotal ?? 0;
@@ -302,11 +311,8 @@ function buildEmailVars(summary: any) {
   const grossTotal = Number(summary.financial.totalCollection);
   const hasGrossDifference = grossTotal !== netTotal;
 
-  // NEW - the Direct Sale category breakdown (Inventory / Redemption
-  // / Card Reissue), straight from eod.service.ts's categoryTotals -
-  // genuinely the same numbers the EOD report page and PDF now show,
-  // finally surfaced in the email too instead of being invisible
-  // there.
+  // The Direct Sale category breakdown (Inventory / Redemption /
+  // Card Reissue), straight from eod.service.ts's categoryTotals.
   const ct = summary.financial.directSale?.categoryTotals;
   const inventoryTotal = ct?.inventory?.total ?? 0;
   const redemptionTotal = ct?.redemption?.total ?? 0;
@@ -314,9 +320,8 @@ function buildEmailVars(summary: any) {
   const hasDirectSale =
     inventoryTotal > 0 || redemptionTotal > 0 || reissueTotal > 0;
 
-  // NEW - "vs yesterday" comparison, already computed by
-  // getEODSummary({ compareToPrevious: true }) but never actually
-  // read by the email before now.
+  // "vs yesterday" comparison, already computed by
+  // getEODSummary({ compareToPrevious: true }).
   const comparison = summary.comparison;
   const hasComparison = comparison?.changePct != null;
   const comparisonUp = hasComparison && comparison.changePct >= 0;
@@ -334,10 +339,13 @@ function buildEmailVars(summary: any) {
     upiAmount: upi > 0 ? upi.toLocaleString("en-IN") : null,
     cardAmount: card > 0 ? card.toLocaleString("en-IN") : null,
     appAmount: app > 0 ? app.toLocaleString("en-IN") : null,
+    // NEW - genuinely the missing Split/MIXED row's amount+percent.
+    otherAmount: other > 0 ? other.toLocaleString("en-IN") : null,
     cashPct: Math.round((cash / modeMax) * 100),
     upiPct: Math.round((upi / modeMax) * 100),
     cardPct: Math.round((card / modeMax) * 100),
     appPct: Math.round((app / modeMax) * 100),
+    otherPct: Math.round((other / modeMax) * 100),
     hasReversal: reversalTotal > 0,
     reversalAmount:
       reversalTotal > 0 ? reversalTotal.toLocaleString("en-IN") : undefined,

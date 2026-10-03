@@ -445,17 +445,6 @@
                             </tr>
                           </table>
 
-                          <!-- FIXED - the pill row: genuinely a proper
-                               Outlook/Gmail-safe gap between pills
-                               (was 6px, too tight and the pills read as
-                               touching each other), and a genuinely
-                               VISIBLE border now (was
-                               rgba(255,255,255,0.28), almost invisible
-                               against the orange header - bumped to
-                               0.5 opacity plus a subtle inner highlight
-                               via box-shadow so the border edge
-                               actually reads against any brand color,
-                               not just this one). -->
                           <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:18px;">
                             <tr>
                               <td style="padding:0 10px 8px 0;">
@@ -620,6 +609,36 @@
                                           </table>
                                         </td>
                                         <td style="width:76px; padding-bottom:14px; padding-left:10px; text-align:right; font-size:13px; font-weight:800; color:#131620; font-family:Helvetica,Arial,sans-serif; white-space:nowrap;">&#8377;{{appAmount}}</td>
+                                      </tr>
+                                    {{/if}}
+                                    <!-- NEW - the missing Split/MIXED row. Without this, that
+                                         money was counted in Gross/Net totals but had no
+                                         corresponding row here, causing the mode section's
+                                         sum to never match the Net/Gross figures above it. -->
+                                    {{#if otherAmount}}
+                                      <tr>
+                                        <td style="width:16px; padding-bottom:14px;">
+                                          <table cellpadding="0" cellspacing="0" border="0">
+                                            <tr>
+                                              <td width="9" height="9" style="background-color:#64748b; border-radius:3px; font-size:0; line-height:0;">&nbsp;</td>
+                                            </tr>
+                                          </table>
+                                        </td>
+                                        <td style="width:48px; padding-bottom:14px; padding-left:8px; font-size:12.5px; font-weight:700; color:#374151; font-family:Helvetica,Arial,sans-serif; white-space:nowrap;">Split</td>
+                                        <td style="padding-bottom:14px; padding-left:6px;">
+                                          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f1f2f5; border-radius:999px;">
+                                            <tr>
+                                              <td style="border-radius:999px;">
+                                                <table role="presentation" width="{{otherPct}}%" cellpadding="0" cellspacing="0" border="0">
+                                                  <tr>
+                                                    <td height="8" style="background-color:#64748b; border-radius:999px; font-size:0; line-height:0;">&nbsp;</td>
+                                                  </tr>
+                                                </table>
+                                              </td>
+                                            </tr>
+                                          </table>
+                                        </td>
+                                        <td style="width:76px; padding-bottom:14px; padding-left:10px; text-align:right; font-size:13px; font-weight:800; color:#131620; font-family:Helvetica,Arial,sans-serif; white-space:nowrap;">&#8377;{{otherAmount}}</td>
                                       </tr>
                                     {{/if}}
                                   </table>
