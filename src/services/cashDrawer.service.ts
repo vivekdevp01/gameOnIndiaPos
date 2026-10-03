@@ -2100,10 +2100,82 @@ class CashDrawerService {
   // numbers are a finalized audit record, so this is deliberately
   // blocked until reopenDay() is used first.
   // ══════════════════════════════════════════════════════════════
+  // async recalculateDayOpening(
+  //   creator: CreatorContext,
+  //   locationId: string,
+  //   date: string,
+  // ) {
+  //   if (creator.role !== "tenant_super_admin") {
+  //     throw new ForbiddenError(
+  //       "Only a super admin can correct a day's opening balance",
+  //     );
+  //   }
+  //   this.assertCanAccess(creator, locationId);
+
+  //   const day = await CashDrawerDay.findOne({
+  //     where: { tenantId: creator.tenantId, locationId, drawerDate: date },
+  //   });
+  //   if (!day) {
+  //     throw new BadRequestError(
+  //       `No drawer record exists for ${date} to correct`,
+  //     );
+  //   }
+  //   if (day.status === "closed") {
+  //     throw new BadRequestError(
+  //       `${date} is closed - reopen it first before correcting its opening balance`,
+  //     );
+  //   }
+
+  //   const balances = await this.getBalances(creator, locationId);
+  //   const daysEntries = await CashDrawerLedger.findAll({
+  //     where: { tenantId: creator.tenantId, locationId, entryDate: date },
+  //   });
+  //   const netOf = (account: Account) =>
+  //     daysEntries
+  //       .filter((e) => e.account === account)
+  //       .reduce((s, e) => s + parseFloat(e.amount), 0);
+
+  //   const correctedOpeningMain = Number(
+  //     (balances.main - netOf("main")).toFixed(2),
+  //   );
+  //   const correctedOpeningPetty = Number(
+  //     (balances.petty - netOf("petty")).toFixed(2),
+  //   );
+
+  //   const before = {
+  //     openingMain: Number(day.openingMain),
+  //     openingPetty: Number(day.openingPetty),
+  //   };
+
+  //   await day.update({
+  //     openingMain: correctedOpeningMain.toFixed(2),
+  //     openingPetty: correctedOpeningPetty.toFixed(2),
+  //   });
+
+  //   return {
+  //     date,
+  //     before,
+  //     after: {
+  //       openingMain: correctedOpeningMain,
+  //       openingPetty: correctedOpeningPetty,
+  //     },
+  //     corrected: true,
+  //   };
+  // }
   async recalculateDayOpening(
     creator: CreatorContext,
     locationId: string,
     date: string,
+    // NEW - optional manual override. When provided, these are used
+    // AS-IS instead of the ledger-derived values below - genuinely for
+    // a case where the manager/super-admin already knows the real
+    // physical opening amount (e.g. from a paper record) and the
+    // ledger-derived math still doesn't match reality for some other
+    // reason (a missing/unlogged movement that predates the ledger
+    // itself). Auto-calculation stays the DEFAULT path - this is an
+    // explicit opt-in escape hatch, not the normal flow.
+    manualOpeningMain?: number,
+    manualOpeningPetty?: number,
   ) {
     if (creator.role !== "tenant_super_admin") {
       throw new ForbiddenError(
@@ -2126,21 +2198,39 @@ class CashDrawerService {
       );
     }
 
-    const balances = await this.getBalances(creator, locationId);
-    const daysEntries = await CashDrawerLedger.findAll({
-      where: { tenantId: creator.tenantId, locationId, entryDate: date },
-    });
-    const netOf = (account: Account) =>
-      daysEntries
-        .filter((e) => e.account === account)
-        .reduce((s, e) => s + parseFloat(e.amount), 0);
+    const isManual =
+      manualOpeningMain !== undefined && manualOpeningPetty !== undefined;
 
-    const correctedOpeningMain = Number(
-      (balances.main - netOf("main")).toFixed(2),
-    );
-    const correctedOpeningPetty = Number(
-      (balances.petty - netOf("petty")).toFixed(2),
-    );
+    if (isManual) {
+      if (manualOpeningMain < 0 || manualOpeningPetty < 0) {
+        throw new BadRequestError("Opening amounts can't be negative");
+      }
+    }
+
+    let correctedOpeningMain: number;
+    let correctedOpeningPetty: number;
+
+    if (isManual) {
+      correctedOpeningMain = Number(manualOpeningMain.toFixed(2));
+      correctedOpeningPetty = Number(manualOpeningPetty.toFixed(2));
+    } else {
+      // Genuinely the same auto-derivation getOrOpenToday() uses: true
+      // opening = current live balance minus everything that has
+      // happened on this date per the immutable ledger.
+      const balances = await this.getBalances(creator, locationId);
+      const daysEntries = await CashDrawerLedger.findAll({
+        where: { tenantId: creator.tenantId, locationId, entryDate: date },
+      });
+      const netOf = (account: Account) =>
+        daysEntries
+          .filter((e) => e.account === account)
+          .reduce((s, e) => s + parseFloat(e.amount), 0);
+
+      correctedOpeningMain = Number((balances.main - netOf("main")).toFixed(2));
+      correctedOpeningPetty = Number(
+        (balances.petty - netOf("petty")).toFixed(2),
+      );
+    }
 
     const before = {
       openingMain: Number(day.openingMain),
@@ -2159,10 +2249,10 @@ class CashDrawerService {
         openingMain: correctedOpeningMain,
         openingPetty: correctedOpeningPetty,
       },
+      isManual,
       corrected: true,
     };
   }
-
   // ══════════════════════════════════════════════════════════════
   // Reports / listing
   // ══════════════════════════════════════════════════════════════

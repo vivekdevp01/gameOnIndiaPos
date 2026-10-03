@@ -389,27 +389,61 @@ export async function reopenDayHandler(
 // NEW - super-admin-only correction endpoint for a day's opening
 // balance, genuinely for fixing CashDrawerDay records created before
 // the getOrOpenToday() fix shipped.
+// export async function recalculateDayOpeningHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const creator = requireCreatorContext(req);
+//   const { locationId, date } = req.body;
+//   if (!locationId) throw new BadRequestError("locationId is required");
+//   if (!date) throw new BadRequestError("date is required (YYYY-MM-DD)");
+//   const result = await cashDrawerService.recalculateDayOpening(
+//     creator,
+//     locationId,
+//     date,
+//   );
+//   res.status(StatusCodes.OK).json({
+//     message: "Opening balance recalculated from the ledger",
+//     data: result,
+//     success: true,
+//   });
+// }
 export async function recalculateDayOpeningHandler(
   req: Request,
   res: Response,
   next: NextFunction,
 ) {
   const creator = requireCreatorContext(req);
-  const { locationId, date } = req.body;
+  const { locationId, date, manualOpeningMain, manualOpeningPetty } = req.body;
   if (!locationId) throw new BadRequestError("locationId is required");
   if (!date) throw new BadRequestError("date is required (YYYY-MM-DD)");
+  // NEW - both-or-neither: a half-filled manual override is almost
+  // certainly a mistake (e.g. Main typed but Petty forgotten), so
+  // this rejects it outright rather than silently falling back to
+  // auto-calculating the one that's missing.
+  const hasMain = manualOpeningMain !== undefined;
+  const hasPetty = manualOpeningPetty !== undefined;
+  if (hasMain !== hasPetty) {
+    throw new BadRequestError(
+      "Provide both manualOpeningMain and manualOpeningPetty together, or neither",
+    );
+  }
   const result = await cashDrawerService.recalculateDayOpening(
     creator,
     locationId,
     date,
+    hasMain ? Number(manualOpeningMain) : undefined,
+    hasPetty ? Number(manualOpeningPetty) : undefined,
   );
   res.status(StatusCodes.OK).json({
-    message: "Opening balance recalculated from the ledger",
+    message: result.isManual
+      ? "Opening balance set manually"
+      : "Opening balance recalculated from the ledger",
     data: result,
     success: true,
   });
 }
-
 export async function listLedgerHandler(
   req: Request,
   res: Response,
