@@ -1,0 +1,40 @@
+// src/routers/v1/party.router.ts
+import express from "express";
+import { authenticate } from "../../middlewares/authenticate.middleware";
+import { authorize } from "../../middlewares/authorize.middleware";
+import { validateRequestBody } from "../../validators";
+import {
+  createPartyHandler,
+  getPartyHandler,
+  listPartiesHandler,
+  voidPartyHandler,
+} from "../../controllers/party.controller";
+import { createPartySchema, voidPartySchema } from "../../dto/party.dto";
+
+const partyRouter = express.Router();
+partyRouter.use(authenticate);
+
+partyRouter.post(
+  "/",
+  authorize("tenant_super_admin", "location_admin"),
+  validateRequestBody(createPartySchema),
+  createPartyHandler,
+);
+partyRouter.get(
+  "/",
+  authorize("tenant_super_admin", "location_admin"),
+  listPartiesHandler,
+);
+partyRouter.get(
+  "/:id",
+  authorize("tenant_super_admin", "location_admin"),
+  getPartyHandler,
+);
+partyRouter.post(
+  "/:id/void",
+  authorize("tenant_super_admin", "location_admin"),
+  validateRequestBody(voidPartySchema),
+  voidPartyHandler,
+);
+
+export default partyRouter;

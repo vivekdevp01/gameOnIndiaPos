@@ -32,12 +32,6 @@
 //     | "ticket_redeem"
 //     | "reversal"
 //     | "reissue_fee"
-//     // NEW - a legacy customer's old balance being manually carried
-//     // onto a new card. Deliberately its own type, never "recharge" -
-//     // this is what lets getRevenue() and every report exclude it from
-//     // real money collected without any extra filtering logic; it's
-//     // simply a different type they were never summing in the first
-//     // place.
 //     | "migration_credit";
 //   declare cardType: CreationOptional<
 //     "customer" | "master" | "technician" | "soft_play_exit" | "party"
@@ -46,6 +40,14 @@
 //   declare amountMain: CreationOptional<string>;
 //   declare amountBonus: CreationOptional<string>;
 //   declare amountTickets: CreationOptional<number>;
+//   // NEW - what the reader reported for THIS specific WIN_TICKETS
+//   // event (0: E-ticket, 1: Physical). Only ever meaningful on
+//   // ticket_credit rows; every other type just carries the column's
+//   // default. Deliberately per-transaction, not read from the
+//   // device's own default ticketType setting - the reader sends this
+//   // explicitly every time, so we record exactly what it said rather
+//   // than assuming from the device's static config.
+//   declare ticketType: CreationOptional<0 | 1>;
 //   declare discountPct: CreationOptional<string>;
 //   declare finalAmount: string;
 //   declare paymentMode: "CASH" | "CARD" | "UPI" | "MIXED" | null;
@@ -66,10 +68,6 @@
 //     | "other"
 //     | null;
 //   declare reversalRemarks: string | null;
-//   // NEW - edit tracking for a mistaken payment mode, kept deliberately
-//   // separate from reversal. A reversal voids the whole transaction; an
-//   // edit corrects one field on a transaction that genuinely happened,
-//   // just recorded with the wrong tender.
 //   declare originalPaymentMode: "CASH" | "CARD" | "UPI" | "MIXED" | null;
 //   declare paymentModeEditedBy: string | null;
 //   declare paymentModeEditedAt: Date | null;
@@ -104,11 +102,6 @@
 //       allowNull: true,
 //       references: { model: User, key: "id" },
 //     },
-//     // ticket_credit = tap-to-add, staff crediting tickets won on the
-//     // machines. ticket_redeem = tickets spent at the prize counter.
-//     // ticket_deposit stays untouched by this feature - reserved separately.
-//     // migration_credit = a legacy customer's old balance manually
-//     // carried onto a new card - never counted as revenue anywhere.
 //     type: {
 //       type: DataTypes.ENUM(
 //         "recharge",
@@ -154,6 +147,11 @@
 //       type: DataTypes.INTEGER,
 //       allowNull: false,
 //       defaultValue: 0,
+//     },
+//     ticketType: {
+//       type: DataTypes.TINYINT,
+//       allowNull: false,
+//       defaultValue: 1, // Physical - matches this tenant's real hardware
 //     },
 //     discountPct: {
 //       type: DataTypes.DECIMAL(5, 2),
@@ -240,11 +238,6 @@
 //   onDelete: "RESTRICT",
 // });
 
-// // Two separate User relationships (who processed it, who reversed it) -
-// // each needs its OWN alias on the hasMany side too, or Sequelize throws
-// // "alias WalletTransactions used in two separate associations" at
-// // model-load time, since a bare hasMany() defaults to the target model's
-// // plural name for every relation on that source model.
 // User.hasMany(WalletTransaction, {
 //   foreignKey: "cashierId",
 //   onDelete: "SET NULL",
@@ -311,6 +304,7 @@ import Location from "./location";
 import User from "./user";
 import Package from "./package";
 import Device from "./device";
+import Coupon from "./coupon";
 
 class WalletTransaction extends Model<
   InferAttributes<WalletTransaction>,
@@ -339,15 +333,15 @@ class WalletTransaction extends Model<
   declare amountMain: CreationOptional<string>;
   declare amountBonus: CreationOptional<string>;
   declare amountTickets: CreationOptional<number>;
-  // NEW - what the reader reported for THIS specific WIN_TICKETS
-  // event (0: E-ticket, 1: Physical). Only ever meaningful on
-  // ticket_credit rows; every other type just carries the column's
-  // default. Deliberately per-transaction, not read from the
-  // device's own default ticketType setting - the reader sends this
-  // explicitly every time, so we record exactly what it said rather
-  // than assuming from the device's static config.
   declare ticketType: CreationOptional<0 | 1>;
   declare discountPct: CreationOptional<string>;
+  // NEW (Phase A) - which coupon, if any, discounted this sale, and
+  // the exact rupee amount it took off. Set together, always both
+  // null or both filled - see card.service.ts's recharge()/
+  // registerCustomerWithCard(). Never touched by anything else, so a
+  // reversal row (type: "reversal") simply has neither.
+  declare couponId: string | null;
+  declare discountAmount: string | null;
   declare finalAmount: string;
   declare paymentMode: "CASH" | "CARD" | "UPI" | "MIXED" | null;
   declare packageId: string | null;
@@ -450,12 +444,22 @@ WalletTransaction.init(
     ticketType: {
       type: DataTypes.TINYINT,
       allowNull: false,
-      defaultValue: 1, // Physical - matches this tenant's real hardware
+      defaultValue: 1,
     },
     discountPct: {
       type: DataTypes.DECIMAL(5, 2),
       allowNull: false,
       defaultValue: 0,
+    },
+    // NEW (Phase A)
+    couponId: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      references: { model: Coupon, key: "id" },
+    },
+    discountAmount: {
+      type: DataTypes.DECIMAL(10, 2),
+      allowNull: true,
     },
     finalAmount: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
     paymentMode: {
@@ -587,4 +591,15 @@ WalletTransaction.belongsTo(Device, {
   foreignKey: "deviceId",
   onDelete: "SET NULL",
 });
+
+// NEW (Phase A)
+Coupon.hasMany(WalletTransaction, {
+  foreignKey: "couponId",
+  onDelete: "SET NULL",
+});
+WalletTransaction.belongsTo(Coupon, {
+  foreignKey: "couponId",
+  onDelete: "SET NULL",
+});
+
 export default WalletTransaction;

@@ -42,14 +42,6 @@
 //   return rgb.map((c) => Math.round(c * (1 - t))) as [number, number, number];
 // }
 
-// // FIXED - the actual logo bug that the frontend already had fixed but
-// // this backend copy never received: format was hardcoded to "PNG"
-// // regardless of the real file type - a .jpg or .webp logo would
-// // silently render blank or corrupted. This now detects the real
-// // content-type from the fetch response and passes the matching
-// // format to jsPDF, and returns null on any failure so the header
-// // below can fall back to a branded initial-letter badge instead of a
-// // blank gap.
 // async function fetchImageAsDataUrl(
 //   url?: string | null,
 // ): Promise<{ dataUrl: string; format: string } | null> {
@@ -130,8 +122,6 @@
 
 //   const logo = await fetchImageAsDataUrl(tenantLogoUrl);
 
-//   // Richer header band (two overlaid rects fake a gradient-ish strip
-//   // since jsPDF has no native gradient support).
 //   const decoratePage = () => {
 //     doc.setFillColor(...brand);
 //     doc.rect(0, 0, pageWidth, 6, "F");
@@ -202,16 +192,6 @@
 //     }
 //   };
 
-//   // FIXED - the actual overlap bug. Before, ensureSpace() was called
-//   // once with a flat guess (e.g. 150pt) regardless of how many rows
-//   // of stat cards would actually be drawn - a section needing TWO
-//   // rows (e.g. "Adjustments & Fees": 3 items then 2 items) only had
-//   // space reserved for one, so the second row could run past the
-//   // page bottom or straight into the next section's heading.
-//   // statRowsHeight() computes the real height from the actual item
-//   // count, and sectionHeadingWithRows() reserves space for the
-//   // heading AND every row that will follow it, together, before
-//   // drawing anything.
 //   const statRowsHeight = (itemCount: number) => {
 //     const rows = Math.ceil(itemCount / MAX_PER_ROW);
 //     return rows * (CARD_H + ROW_GAP);
@@ -389,23 +369,8 @@
 //   ]);
 
 //   /* ── Collection by Payment Mode ─────────────────────────── */
-//   // FIXED - the actual overlap bug shown in the emailed PDF. Two
-//   // side-by-side tables were each drawn with their own autoTable()
-//   // call, but only the SECOND call's finalY was ever read afterward -
-//   // if the left ("Card Collection") table had more rows than the
-//   // right ("Direct Sale") table, the next section started before the
-//   // left table's real bottom, overlapping it (exactly what showed up
-//   // as "Quick Payment & Package Sales" overlapping the "Total"
-//   // row above it). Both finalYs are now captured explicitly and the
-//   // LARGER one is used to advance y.
 //   ensureSpace(140);
 //   y = sectionHeading("Collection by Payment Mode", y);
-//   // const modeBody = (obj: Record<string, { amount: number; count: number }>) =>
-//   //   Object.entries(obj).map(([mode, v]) => [
-//   //     mode,
-//   //     String(v.count),
-//   //     rsAmount(v.amount),
-//   //   ]);
 //   const modeBody = (
 //     obj: Record<string, { grossCount: number; netAmount: number }>,
 //   ) =>
@@ -472,9 +437,72 @@
 
 //   y = Math.max(leftFinalY, rightFinalY) + 20;
 
+//   /* ── NEW - Direct Sale Breakdown (Inventory / Redemption /
+//      Card Reissue), item-wise ───────────────────────────────── */
+//   // The EOD report page and email already show this breakdown - the
+//   // PDF previously stopped at just the mode-level "Direct Sale"
+//   // total above, with no way to see WHICH products were actually
+//   // sold. This pulls directSale.lineItems (built in eod.service.ts)
+//   // straight into a table, grouped by category.
+//   const lineItems: any[] = data.financial.directSale?.lineItems ?? [];
+//   if (lineItems.length > 0) {
+//     const categoryLabel: Record<string, string> = {
+//       inventory: "Inventory",
+//       redemption: "Redemption",
+//       reissue: "Card Reissue (Lost Card)",
+//     };
+//     const categoryOrder = ["inventory", "redemption", "reissue"];
+//     const rows: any[] = [];
+//     for (const cat of categoryOrder) {
+//       const items = lineItems.filter((l) => l.category === cat);
+//       if (items.length === 0) continue;
+//       const subtotal = items.reduce((s, i) => s + i.amount, 0);
+//       for (const it of items) {
+//         rows.push([
+//           it.itemName,
+//           categoryLabel[cat],
+//           it.mode,
+//           `x ${it.qty}`,
+//           rsAmount(it.amount),
+//         ]);
+//       }
+//       rows.push([
+//         { content: `Subtotal — ${categoryLabel[cat]}`, colSpan: 4 },
+//         rsAmount(subtotal),
+//       ]);
+//     }
+
+//     ensureSpace(80);
+//     y = sectionHeading("Direct Sale Breakdown", y);
+//     autoTable(doc, {
+//       startY: y,
+//       margin: { left: margin, right: margin },
+//       head: [["Item", "Category", "Mode", "Qty", "Amount"]],
+//       body: rows,
+//       theme: "striped",
+//       styles: { fontSize: 8.4, cellPadding: 6, textColor: INK },
+//       headStyles: TABLE_HEAD(brand),
+//       columnStyles: {
+//         3: { halign: "right" },
+//         4: { halign: "right" },
+//       },
+//       didParseCell: (d) => {
+//         // FIXED - genuinely a TypeScript indexing issue, not a logic
+//         // bug: autoTable's RowInput type doesn't allow direct numeric
+//         // indexing without a cast. Casting to any[] first, same
+//         // runtime behavior.
+//         const rawRow = d.row.raw as any[];
+//         if (rawRow?.[0] && typeof rawRow[0] === "object" && rawRow[0].colSpan) {
+//           d.cell.styles.fontStyle = "bold";
+//           d.cell.styles.fillColor = CARD_BG;
+//         }
+//       },
+//       willDrawPage: decoratePage,
+//     });
+//     y = (doc as any).lastAutoTable.finalY + 20;
+//   }
+
 //   /* ── Quick Payment + Package Breakdown ──────────────────── */
-//   // FIXED - same side-by-side height bug, same fix: capture both
-//   // tables' finalY and advance past whichever ran longer.
 //   ensureSpace(110);
 //   y = sectionHeading("Quick Payment & Package Sales", y);
 //   const qpStartY = y;
@@ -521,26 +549,39 @@
 //   y = Math.max(qpLeftFinalY, qpRightFinalY) + 20;
 
 //   /* ── Adjustments & Fees ──────────────────────────────────── */
-//   sectionHeadingWithRows("Adjustments & Fees", [3, 2]);
+//   // FIXED - "Reversals" used to combine money AND game reversals
+//   // into one number, making it impossible to tell "how much actual
+//   // money did we give back" from "how many free replays did we
+//   // grant". Now genuinely two separate cards, matching the EOD
+//   // report page and email. 6 items total now ([3, 3] instead of
+//   // [3, 2]) - sectionHeadingWithRows reserves space for both rows
+//   // correctly either way.
+//   sectionHeadingWithRows("Adjustments & Fees", [3, 3]);
 //   drawStatRow(y, [
 //     {
-//       label: "Reversals",
-//       value: rsAmount(data.financial.reversalTotal),
-//       sub: `${data.financial.reversalCount} transactions`,
+//       label: "Money Reversals",
+//       value: rsAmount(data.financial.moneySaleReversedTotal),
+//       sub: `${data.financial.moneySaleReversedCount} transactions`,
 //       color: DANGER,
+//     },
+//     {
+//       label: "Game Reversals",
+//       value: rsAmount(data.financial.gameReversalTotal),
+//       sub: `${data.financial.gameReversalCount} sessions`,
+//       color: [234, 88, 12] as any,
 //     },
 //     {
 //       label: "Refunds",
 //       value: rsAmount(data.financial.refundTotal),
 //       color: WARNING,
 //     },
+//   ]);
+//   drawStatRow(y, [
 //     {
 //       label: "Reissue Fees",
 //       value: rsAmount(data.financial.reissueFeeTotal),
 //       color: INK,
 //     },
-//   ]);
-//   drawStatRow(y, [
 //     {
 //       label: "Discounts Given",
 //       value: rsAmount(data.financial.discounts.total),
@@ -826,6 +867,7 @@
 
 //   return y + rows.length * (barHeight + gap);
 // }
+
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
@@ -834,6 +876,15 @@ function plainAmount(v: number): string {
 }
 function rsAmount(v: number): string {
   return `Rs. ${plainAmount(v)}`;
+}
+// NEW - keeps up to 2 decimals. Used only where a table shows
+// original / discount / charged side by side: rounding each to whole
+// rupees there can make the three columns visibly fail to add up.
+function rsAmountDec(v: number): string {
+  return `Rs. ${Number(v ?? 0).toLocaleString("en-IN", {
+    minimumFractionDigits: Number.isInteger(Number(v ?? 0)) ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 const BRAND_DEFAULT: [number, number, number] = [16, 129, 186];
@@ -917,6 +968,14 @@ const TABLE_HEAD = (dark: [number, number, number]) => ({
   valign: "middle" as const,
 });
 
+// NEW - header cell with explicit alignment, so a right-aligned
+// number column gets a right-aligned header too (autoTable otherwise
+// leaves the header text left-aligned above right-aligned values).
+const H = (label: string, align: "left" | "center" | "right" = "left") => ({
+  content: label,
+  styles: { halign: align },
+});
+
 export interface EODPdfInput {
   tenantName: string;
   tenantLogoUrl?: string | null;
@@ -976,6 +1035,24 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
     doc.text(text, margin + 12, ly);
     doc.setFont(undefined as any, "normal");
     return ly + 23;
+  };
+
+  // Any table row whose first cell spans columns (subtotal / total
+  // rows) gets bold text on the tinted card background - one shared
+  // rule so every table in this report styles its totals the same way.
+  const styleSpanRows = (d: any) => {
+    const rawRow = d.row.raw as any[];
+    if (rawRow?.[0] && typeof rawRow[0] === "object" && rawRow[0].colSpan) {
+      d.cell.styles.fontStyle = "bold";
+      d.cell.styles.fillColor = CARD_BG;
+    }
+  };
+  // Same idea for tables whose last row is a plain "Total" row.
+  const styleLastRow = (bodyLen: number) => (d: any) => {
+    if (d.section === "body" && d.row.index === bodyLen - 1) {
+      d.cell.styles.fontStyle = "bold";
+      d.cell.styles.fillColor = CARD_BG;
+    }
   };
 
   const CARD_H = 64;
@@ -1169,7 +1246,7 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
     const up = data.comparison.changePct >= 0;
     doc.setTextColor(...(up ? SUCCESS : DANGER));
     doc.text(
-      `${up ? "▲" : "▼"} ${Math.abs(data.comparison.changePct)}% vs previous`,
+      `${up ? "+" : "-"}${Math.abs(data.comparison.changePct)}% vs previous`,
       grossX + inset,
       y + 60,
     );
@@ -1195,6 +1272,85 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
       color: brand,
     },
   ]);
+
+  /* ── NEW - New Card Issue vs Recharge ─────────────────────── */
+  // The two always add up to the Card Collection total (they are the
+  // same money, just sliced by "was this the card's first recharge
+  // ever"). Skipped entirely if the backend didn't send the split.
+  const kindData = data.financial.cardCollection?.byKind;
+  if (kindData) {
+    sectionHeadingWithRows("New Card Issue vs Recharge", [3]);
+    drawStatRow(y, [
+      {
+        label: "New Card Issue",
+        value: rsAmount(kindData.newCard.netAmount),
+        sub: `${kindData.newCard.netCount} cards • ${kindData.newCard.sharePct}% of card sales`,
+        color: brand,
+      },
+      {
+        label: "Recharge (existing cards)",
+        value: rsAmount(kindData.recharge.netAmount),
+        sub: `${kindData.recharge.netCount} recharges • ${kindData.recharge.sharePct}% of card sales`,
+        color: SUCCESS,
+      },
+      {
+        label: "Total Card Collection (net)",
+        value: rsAmount(data.financial.cardCollection.total),
+        sub: `${kindData.newCard.netCount + kindData.recharge.netCount} transactions`,
+        color: INK,
+      },
+    ]);
+
+    const kbm = data.financial.cardCollection.byKindAndMode;
+    const kindModes = [
+      ...new Set([
+        ...Object.keys(kbm?.newCard ?? {}),
+        ...Object.keys(kbm?.recharge ?? {}),
+      ]),
+    ];
+    if (kindModes.length > 0) {
+      let totNew = 0;
+      let totRech = 0;
+      const kindRows = kindModes.map((m) => {
+        const n = kbm?.newCard?.[m]?.netAmount ?? 0;
+        const r = kbm?.recharge?.[m]?.netAmount ?? 0;
+        totNew += n;
+        totRech += r;
+        return [m, rsAmount(n), rsAmount(r), rsAmount(n + r)];
+      });
+      kindRows.push([
+        "Total",
+        rsAmount(totNew),
+        rsAmount(totRech),
+        rsAmount(totNew + totRech),
+      ]);
+      ensureSpace(40 + kindRows.length * 22);
+      autoTable(doc, {
+        startY: y,
+        margin: { left: margin, right: margin },
+        head: [
+          [
+            H("Payment Mode"),
+            H("New Card Issue", "right"),
+            H("Recharge", "right"),
+            H("Total", "right"),
+          ],
+        ],
+        body: kindRows,
+        theme: "striped",
+        styles: { fontSize: 8.6, cellPadding: 6, textColor: INK },
+        headStyles: TABLE_HEAD(brand),
+        columnStyles: {
+          1: { halign: "right" },
+          2: { halign: "right" },
+          3: { halign: "right" },
+        },
+        didParseCell: styleLastRow(kindRows.length),
+        willDrawPage: decoratePage,
+      });
+      y = (doc as any).lastAutoTable.finalY + 20;
+    }
+  }
 
   /* ── Collection by Payment Mode ─────────────────────────── */
   ensureSpace(140);
@@ -1265,13 +1421,8 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
 
   y = Math.max(leftFinalY, rightFinalY) + 20;
 
-  /* ── NEW - Direct Sale Breakdown (Inventory / Redemption /
+  /* ── Direct Sale Breakdown (Inventory / Redemption /
      Card Reissue), item-wise ───────────────────────────────── */
-  // The EOD report page and email already show this breakdown - the
-  // PDF previously stopped at just the mode-level "Direct Sale"
-  // total above, with no way to see WHICH products were actually
-  // sold. This pulls directSale.lineItems (built in eod.service.ts)
-  // straight into a table, grouped by category.
   const lineItems: any[] = data.financial.directSale?.lineItems ?? [];
   if (lineItems.length > 0) {
     const categoryLabel: Record<string, string> = {
@@ -1314,17 +1465,7 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
         3: { halign: "right" },
         4: { halign: "right" },
       },
-      didParseCell: (d) => {
-        // FIXED - genuinely a TypeScript indexing issue, not a logic
-        // bug: autoTable's RowInput type doesn't allow direct numeric
-        // indexing without a cast. Casting to any[] first, same
-        // runtime behavior.
-        const rawRow = d.row.raw as any[];
-        if (rawRow?.[0] && typeof rawRow[0] === "object" && rawRow[0].colSpan) {
-          d.cell.styles.fontStyle = "bold";
-          d.cell.styles.fillColor = CARD_BG;
-        }
-      },
+      didParseCell: styleSpanRows,
       willDrawPage: decoratePage,
     });
     y = (doc as any).lastAutoTable.finalY + 20;
@@ -1376,14 +1517,70 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
 
   y = Math.max(qpLeftFinalY, qpRightFinalY) + 20;
 
+  /* ── NEW - Product Breakdown (what was sold, split New Card Issue
+     vs Recharge, with qty) ──────────────────────────────────── */
+  const pb = data.financial.productBreakdown;
+  const pLines: any[] = pb?.lines ?? [];
+  if (pLines.length > 0) {
+    const kinds = [
+      { key: "new_card", label: "New Card Issue", tot: pb.totals?.newCard },
+      { key: "recharge", label: "Recharge", tot: pb.totals?.recharge },
+    ];
+    const pRows: any[] = [];
+    for (const k of kinds) {
+      const items = pLines.filter((l) => l.kind === k.key);
+      if (items.length === 0) continue;
+      for (const it of items) {
+        // "12 (-1)" = 12 sold net, 1 more was sold and then reversed
+        const qtyText =
+          it.reversedQty > 0
+            ? `${it.netQty} (-${it.reversedQty})`
+            : String(it.netQty);
+        pRows.push([
+          it.name,
+          it.discountPct > 0 ? `${it.discountPct}%` : "—",
+          rsAmount(it.unitAmount),
+          qtyText,
+          rsAmount(it.netAmount),
+        ]);
+      }
+      pRows.push([
+        { content: `Total — ${k.label}`, colSpan: 3 },
+        String(k.tot?.qty ?? 0),
+        rsAmount(k.tot?.amount ?? 0),
+      ]);
+    }
+    ensureSpace(80);
+    y = sectionHeading("Product Breakdown", y);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [
+        [
+          H("Product"),
+          H("Discount", "center"),
+          H("Rate", "right"),
+          H("Qty", "right"),
+          H("Amount", "right"),
+        ],
+      ],
+      body: pRows,
+      theme: "striped",
+      styles: { fontSize: 8.4, cellPadding: 6, textColor: INK },
+      headStyles: TABLE_HEAD(brand),
+      columnStyles: {
+        1: { halign: "center" },
+        2: { halign: "right" },
+        3: { halign: "right" },
+        4: { halign: "right" },
+      },
+      didParseCell: styleSpanRows,
+      willDrawPage: decoratePage,
+    });
+    y = (doc as any).lastAutoTable.finalY + 20;
+  }
+
   /* ── Adjustments & Fees ──────────────────────────────────── */
-  // FIXED - "Reversals" used to combine money AND game reversals
-  // into one number, making it impossible to tell "how much actual
-  // money did we give back" from "how many free replays did we
-  // grant". Now genuinely two separate cards, matching the EOD
-  // report page and email. 6 items total now ([3, 3] instead of
-  // [3, 2]) - sectionHeadingWithRows reserves space for both rows
-  // correctly either way.
   sectionHeadingWithRows("Adjustments & Fees", [3, 3]);
   drawStatRow(y, [
     {
@@ -1423,6 +1620,57 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
       color: INK,
     },
   ]);
+
+  /* ── NEW - Discount Breakdown (only on days a discount was
+     actually given) ─────────────────────────────────────────── */
+  const disc = data.financial.discountBreakdown;
+  if (disc?.hasDiscounts && disc.rows?.length) {
+    const dRows: any[] = disc.rows.map((r: any) => [
+      `${r.discountPct}%`,
+      r.cashierName,
+      String(r.count),
+      rsAmountDec(r.originalAmount),
+      rsAmountDec(r.discountAmount),
+      rsAmountDec(r.chargedAmount),
+    ]);
+    dRows.push([
+      { content: "Total", colSpan: 2, styles: { halign: "left" } },
+      String(disc.totals.count),
+      rsAmountDec(disc.totals.originalAmount),
+      rsAmountDec(disc.totals.discountAmount),
+      rsAmountDec(disc.totals.chargedAmount),
+    ]);
+    ensureSpace(90);
+    y = sectionHeading("Discount Breakdown", y);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [
+        [
+          H("Discount", "center"),
+          H("Given by"),
+          H("Count", "center"),
+          H("Original", "right"),
+          H("Discount", "right"),
+          H("Charged", "right"),
+        ],
+      ],
+      body: dRows,
+      theme: "striped",
+      styles: { fontSize: 8.4, cellPadding: 6, textColor: INK },
+      headStyles: TABLE_HEAD(brand),
+      columnStyles: {
+        0: { halign: "center" },
+        2: { halign: "center" },
+        3: { halign: "right" },
+        4: { halign: "right" },
+        5: { halign: "right" },
+      },
+      didParseCell: styleSpanRows,
+      willDrawPage: decoratePage,
+    });
+    y = (doc as any).lastAutoTable.finalY + 20;
+  }
 
   /* ── Card Issuance ────────────────────────────────────────── */
   sectionHeadingWithRows("Card Issuance", [3, 2]);
@@ -1469,6 +1717,51 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
     );
     doc.setFont(undefined as any, "normal");
     y += 26;
+  }
+
+  /* ── NEW - Card Replacements (only on days a card was replaced) ── */
+  const reps: any[] = data.cardIssuance.cardReplacements ?? [];
+  if (reps.length > 0) {
+    const fmtWhen = (iso: string) =>
+      new Date(iso).toLocaleString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Asia/Kolkata",
+      });
+    ensureSpace(80);
+    y = sectionHeading(`Card Replacements (${reps.length})`, y);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [
+        [
+          H("Time"),
+          H("Card"),
+          H("Customer"),
+          H("Processed by"),
+          H("Mode"),
+          H("Fee", "right"),
+        ],
+      ],
+      body: reps.map((r: any) => [
+        fmtWhen(r.at),
+        r.cardRef,
+        r.customerPhoneMasked
+          ? `${r.customerName}\n${r.customerPhoneMasked}`
+          : r.customerName,
+        r.processedBy,
+        r.mode,
+        r.reversed ? `${rsAmount(r.fee)} (reversed)` : rsAmount(r.fee),
+      ]),
+      theme: "striped",
+      styles: { fontSize: 8.4, cellPadding: 6, textColor: INK },
+      headStyles: TABLE_HEAD(brand),
+      columnStyles: { 5: { halign: "right" } },
+      willDrawPage: decoratePage,
+    });
+    y = (doc as any).lastAutoTable.finalY + 20;
   }
 
   /* ── Game Card usage — conditional whole section ─────────── */
@@ -1544,9 +1837,15 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
     y = (doc as any).lastAutoTable.finalY + 20;
   }
 
-  /* ── Cashier collection ──────────────────────────────────── */
-  if (data.staffBreakdown?.length) {
-    const chartRows = Math.min(data.staffBreakdown.length, 6);
+  /* ── Cashier-wise: collection chart + activity table + payment
+     mode table ───────────────────────────────────────────────── */
+  // `total` / `count` are the old (gross) fields; every new field is
+  // read with a fallback so a summary built by an older backend still
+  // renders instead of printing "undefined".
+  const staff: any[] = data.staffBreakdown ?? [];
+  if (staff.length > 0) {
+    const netOf = (c: any) => Number(c.netTotal ?? c.total ?? 0);
+    const chartRows = Math.min(staff.length, 6);
     const chartHeight = chartRows * (9 + 7) + 40;
     ensureSpace(23 + chartHeight + 40);
     y = sectionHeading("Cashier-wise Collection", y);
@@ -1554,25 +1853,137 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
       x: margin,
       y,
       width: contentWidth,
-      rows: data.staffBreakdown.slice(0, 6),
-      valueKey: "total",
+      rows: staff
+        .slice(0, 6)
+        .map((c) => ({ cashierName: c.cashierName, netValue: netOf(c) })),
+      valueKey: "netValue",
       labelKey: "cashierName",
       color: SUCCESS,
     });
     y += 12;
+
+    // Activity table: who sold what kind of thing, and what got reversed
+    const tot = staff.reduce(
+      (a, c) => ({
+        newCards: a.newCards + (c.newCards ?? 0),
+        recharges: a.recharges + (c.recharges ?? 0),
+        reissues: a.reissues + (c.reissues ?? 0),
+        reversedAmount: a.reversedAmount + (c.reversedAmount ?? 0),
+        reversedCount: a.reversedCount + (c.reversedCount ?? 0),
+        net: a.net + netOf(c),
+      }),
+      {
+        newCards: 0,
+        recharges: 0,
+        reissues: 0,
+        reversedAmount: 0,
+        reversedCount: 0,
+        net: 0,
+      },
+    );
+    const revText = (amt: number, cnt: number) =>
+      amt > 0 ? `${rsAmount(amt)} (${cnt})` : "—";
+    const actRows: any[] = staff.map((c) => [
+      c.cashierName,
+      String(c.newCards ?? 0),
+      String(c.recharges ?? 0),
+      String(c.reissues ?? 0),
+      revText(c.reversedAmount ?? 0, c.reversedCount ?? 0),
+      rsAmount(netOf(c)),
+    ]);
+    actRows.push([
+      "Total",
+      String(tot.newCards),
+      String(tot.recharges),
+      String(tot.reissues),
+      revText(tot.reversedAmount, tot.reversedCount),
+      rsAmount(tot.net),
+    ]);
     autoTable(doc, {
       startY: y,
       margin: { left: margin, right: margin },
-      head: [["Cashier", "Transactions", "Total"]],
-      body: data.staffBreakdown.map((c: any) => [
-        c.cashierName,
-        String(c.count),
-        rsAmount(c.total),
-      ]),
+      head: [
+        [
+          H("Cashier"),
+          H("New Cards", "center"),
+          H("Recharges", "center"),
+          H("Reissues", "center"),
+          H("Reversed", "right"),
+          H("Net Total", "right"),
+        ],
+      ],
+      body: actRows,
       theme: "striped",
       styles: { fontSize: 8.6, cellPadding: 6, textColor: INK },
       headStyles: TABLE_HEAD(brand),
-      columnStyles: { 1: { halign: "right" }, 2: { halign: "right" } },
+      columnStyles: {
+        1: { halign: "center" },
+        2: { halign: "center" },
+        3: { halign: "center" },
+        4: { halign: "right" },
+        5: { halign: "right" },
+      },
+      didParseCell: styleLastRow(actRows.length),
+      willDrawPage: decoratePage,
+    });
+    y = (doc as any).lastAutoTable.finalY + 16;
+
+    // Payment-mode table: how each cashier's money actually came in
+    const modeOf = (c: any, m: string) => Number(c.byMode?.[m]?.amount ?? 0);
+    const mRows: any[] = staff.map((c) => {
+      const cash = modeOf(c, "CASH");
+      const upi = modeOf(c, "UPI");
+      const card = modeOf(c, "CARD");
+      // Whatever isn't cash/UPI/card (split payments etc.) - computed
+      // as the remainder so every row always adds up to its Net Total.
+      const other = netOf(c) - cash - upi - card;
+      return [
+        c.cashierName,
+        rsAmount(cash),
+        rsAmount(upi),
+        rsAmount(card),
+        rsAmount(other),
+        rsAmount(netOf(c)),
+      ];
+    });
+    const sumCol = (m: string) => staff.reduce((s, c) => s + modeOf(c, m), 0);
+    const tCash = sumCol("CASH");
+    const tUpi = sumCol("UPI");
+    const tCard = sumCol("CARD");
+    mRows.push([
+      "Total",
+      rsAmount(tCash),
+      rsAmount(tUpi),
+      rsAmount(tCard),
+      rsAmount(tot.net - tCash - tUpi - tCard),
+      rsAmount(tot.net),
+    ]);
+    ensureSpace(40 + mRows.length * 22);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [
+        [
+          H("Cashier"),
+          H("Cash", "right"),
+          H("UPI", "right"),
+          H("Card", "right"),
+          H("Other", "right"),
+          H("Net Total", "right"),
+        ],
+      ],
+      body: mRows,
+      theme: "striped",
+      styles: { fontSize: 8.6, cellPadding: 6, textColor: INK },
+      headStyles: TABLE_HEAD(brand),
+      columnStyles: {
+        1: { halign: "right" },
+        2: { halign: "right" },
+        3: { halign: "right" },
+        4: { halign: "right" },
+        5: { halign: "right" },
+      },
+      didParseCell: styleLastRow(mRows.length),
       willDrawPage: decoratePage,
     });
     y = (doc as any).lastAutoTable.finalY + 20;
