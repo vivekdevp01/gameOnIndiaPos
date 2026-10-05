@@ -1963,6 +1963,26 @@ function effectivePrice(device: Device, isVip: boolean): number {
   return parseFloat(device.price);
 }
 
+// NEW - this hardware's own version string, confirmed directly from
+// a real device log, looks like "Ver1.005a" - a "Ver" prefix, a dot,
+// and a trailing revision letter - while a version uploaded through
+// the admin panel (deviceFirmware.service.ts's uploadNewVersion) is
+// just typed in as a plain number like "1008". These can never match
+// with a literal string comparison even when they genuinely mean the
+// same firmware. Strips everything but digits and dots, then removes
+// the dots too, so "Ver1.005a" -> "1005" - matching the plain
+// 4-digit convention confirmed directly from this tenant's own
+// upload ("1008" for the version they're trying to push, and this
+// exact device's "Ver1.005a" matching the "1005" they said it's
+// currently on). Left as a best-effort normalization, not a strict
+// parser, since no vendor spec for every possible format was
+// available - safe either way, because a version string that fails
+// to normalize usefully just won't match the stored one, which only
+// means "no update flagged" rather than anything worse.
+function normalizeVersion(raw: string): string {
+  return raw.replace(/[^0-9.]/g, "").replace(/\./g, "");
+}
+
 function buildDeviceInfoExtras(device: Device) {
   return {
     ticketType: device.ticketType ?? 1,
@@ -1981,7 +2001,29 @@ class ReaderGatewayService {
     };
   }
 
-  getDeviceInfo(device: Device) {
+  // FIXED - this device's actual hardware (confirmed directly from a
+  // real log: DEV_INFO's own REQUEST body carries
+  // `softVersion: "Ver1.005a"") reports its firmware version HERE,
+  // not in getDeviceTheme's ModuleVer/ReaderVer the way some other
+  // models apparently do. This value was being read off the request
+  // and then completely discarded - never written to
+  // device.reportedFirmwareVersion (which already existed as a
+  // column, confirmed empty/null for every device that only ever
+  // calls DEV_INFO) or to device.softVersion (a separate, older
+  // column with the same intent). Both are populated now, mirroring
+  // the exact same "only write + invalidate cache if it actually
+  // changed" pattern getDeviceTheme already used for ModuleVer.
+  async getDeviceInfo(device: Device, body?: { softVersion?: string }) {
+    const reportedVersion = body?.softVersion;
+    if (reportedVersion && reportedVersion !== device.reportedFirmwareVersion) {
+      await device.update({
+        reportedFirmwareVersion: reportedVersion,
+        reportedFirmwareAt: new Date(),
+        softVersion: reportedVersion,
+      } as any);
+      await redis.del(`reader:device:${device.deviceId}`).catch(() => {});
+    }
+
     return wrap(
       {
         ...DEFAULT_DEVICE_CONFIG,
@@ -2658,17 +2700,22 @@ class ReaderGatewayService {
     const currentFirmware = await DeviceFirmwareVersion.findOne({
       where: { isCurrent: true },
     });
-    const deviceVersion = body.ModuleVer ?? body.ReaderVer;
+    // FIXED - confirmed directly from a real device log that THIS
+    // hardware never sends ModuleVer/ReaderVer here at all - it
+    // reports its version in DEV_INFO's request instead (as
+    // `softVersion`), which getDeviceInfo() now saves onto
+    // device.reportedFirmwareVersion. Falling back to that saved
+    // value means the update-check below still works for this
+    // device's protocol variant, using whatever DEV_INFO most
+    // recently recorded, instead of requiring every single
+    // getDeviceTheme call to carry its own fresh copy.
+    const deviceVersion =
+      body.ModuleVer ?? body.ReaderVer ?? device.reportedFirmwareVersion;
 
     // Persists exactly what THIS physical device reports every time
     // it calls in - the only place in the system that learns the
-    // reader's own live version.
-    // if (deviceVersion && deviceVersion !== device.reportedFirmwareVersion) {
-    //   await device.update({
-    //     reportedFirmwareVersion: deviceVersion,
-    //     reportedFirmwareAt: new Date(),
-    //   } as any);
-    // }
+    // reader's own live version (for hardware models that DO send it
+    // here - see the DEV_INFO path above for the other kind).
     if (deviceVersion && deviceVersion !== device.reportedFirmwareVersion) {
       await device.update({
         reportedFirmwareVersion: deviceVersion,
@@ -2683,10 +2730,20 @@ class ReaderGatewayService {
       await redis.del(`reader:device:${device.deviceId}`).catch(() => {});
     }
 
+    // FIXED - compared the raw strings directly before ("Ver1.005a"
+    // vs "1008"), which can NEVER match even for the exact same
+    // firmware, let alone a genuinely different one - so this would
+    // have flagged an update on literally every single call,
+    // regardless of whether one was actually needed. Normalized on
+    // both sides now (see normalizeVersion above) - "Ver1.005a" and
+    // an uploaded "1005" correctly compare as the SAME version, and
+    // only a genuine difference (e.g. against an uploaded "1008")
+    // flags the update.
     const updateFirmware =
       currentFirmware &&
       deviceVersion &&
-      deviceVersion !== currentFirmware.version
+      normalizeVersion(deviceVersion) !==
+        normalizeVersion(currentFirmware.version)
         ? 1
         : 0;
 

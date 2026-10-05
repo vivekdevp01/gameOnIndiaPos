@@ -308,6 +308,11 @@
                       <td style="padding:8px 0; font-size:14px; color:#475569;">💵&nbsp;&nbsp;Cash sales</td>
                       <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#059669;">+ &#8377;{{cashSalesTotal}}</td>
                     </tr>
+                    {{#if hasCashSalesBreakdown}}
+                    <tr>
+                      <td colspan="2" style="padding:0 0 8px; font-size:11.5px; color:#94a3b8;">from: {{cashSalesBreakdownLine}}</td>
+                    </tr>
+                    {{/if}}
                     <tr>
                       <td style="padding:8px 0; font-size:14px; color:#475569;">🧾&nbsp;&nbsp;Expenses paid from Main</td>
                       <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{expensesFromMain}}</td>
