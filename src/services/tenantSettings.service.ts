@@ -1,9 +1,129 @@
+// import Tenant from "../db/models/tenant";
+// import { BadRequestError, NotFoundError } from "../utils/errors/app.error";
+// import {
+//   UpdateReissueFeeDTO,
+//   UpdateTenantProfileDTO,
+// } from "../dto/tenantSettings.dto";
+
+// class TenantSettingsService {
+//   async getReissueFee(tenantId: string) {
+//     const tenant = await Tenant.findByPk(tenantId);
+//     if (!tenant) throw new NotFoundError("Tenant not found");
+//     return { cardReissueFee: tenant.cardReissueFee };
+//   }
+
+//   async updateReissueFee(tenantId: string, data: UpdateReissueFeeDTO) {
+//     const tenant = await Tenant.findByPk(tenantId);
+//     if (!tenant) throw new NotFoundError("Tenant not found");
+//     await tenant.update({ cardReissueFee: data.cardReissueFee.toFixed(2) });
+//     return { cardReissueFee: tenant.cardReissueFee };
+//   }
+
+//   async getProfile(tenantId: string) {
+//     const tenant = await Tenant.findByPk(tenantId);
+//     if (!tenant) throw new NotFoundError("Tenant not found");
+//     return this.toProfileSummary(tenant);
+//   }
+
+//   // NEW - powers the "your subscription expires in N days" banner on
+//   // the tenant's own dashboard. Internal (platform owner's own)
+//   // tenants always get isExpiringSoon: false - they're never billed,
+//   // so there's nothing to warn them about.
+//   async getSubscriptionStatus(tenantId: string) {
+//     const tenant = await Tenant.findByPk(tenantId);
+//     if (!tenant) throw new NotFoundError("Tenant not found");
+
+//     if (tenant.isInternal || !tenant.subscriptionExpiresAt) {
+//       return {
+//         subscriptionExpiresAt: null,
+//         daysRemaining: null,
+//         isExpiringSoon: false,
+//         isExpired: false,
+//       };
+//     }
+
+//     const now = new Date();
+//     const daysRemaining = Math.ceil(
+//       (tenant.subscriptionExpiresAt.getTime() - now.getTime()) /
+//         (24 * 60 * 60 * 1000),
+//     );
+
+//     return {
+//       subscriptionExpiresAt: tenant.subscriptionExpiresAt,
+//       daysRemaining,
+//       isExpiringSoon: daysRemaining <= 7 && daysRemaining >= 0,
+//       isExpired: daysRemaining < 0,
+//     };
+//   }
+
+//   async updateProfile(tenantId: string, data: UpdateTenantProfileDTO) {
+//     const tenant = await Tenant.findByPk(tenantId);
+//     if (!tenant) throw new NotFoundError("Tenant not found");
+
+//     const updates: any = {};
+//     if (data.name !== undefined) updates.name = data.name;
+//     if (data.gstin !== undefined) updates.gstin = data.gstin;
+//     if (data.gstRate !== undefined) updates.gstRate = data.gstRate.toFixed(2);
+//     if (data.logoUrl !== undefined) updates.logoUrl = data.logoUrl;
+//     if (data.supportPhone !== undefined)
+//       updates.supportPhone = data.supportPhone;
+//     if (data.supportEmail !== undefined)
+//       updates.supportEmail = data.supportEmail;
+//     if (data.tagline !== undefined) updates.tagline = data.tagline;
+//     if (data.primaryColor !== undefined)
+//       updates.primaryColor = data.primaryColor;
+
+//     await tenant.update(updates);
+//     return this.toProfileSummary(tenant);
+//   }
+//   // NEW - login_logs retention, tenant's own choice. Clamped 30-365
+//   // days server-side (not just at the DTO/validation layer) so a
+//   // direct API call can't bypass sane bounds either - too short
+//   // genuinely defeats the audit trail's purpose, too long lets the
+//   // table grow without limit.
+//   async getLoginLogRetention(tenantId: string) {
+//     const tenant = await Tenant.findByPk(tenantId);
+//     if (!tenant) throw new NotFoundError("Tenant not found");
+//     return { loginLogRetentionDays: tenant.loginLogRetentionDays };
+//   }
+
+//   async updateLoginLogRetention(tenantId: string, days: number) {
+//     if (!Number.isInteger(days) || days < 30 || days > 365) {
+//       throw new BadRequestError(
+//         "Retention must be an integer between 30 and 365 days",
+//       );
+//     }
+//     const tenant = await Tenant.findByPk(tenantId);
+//     if (!tenant) throw new NotFoundError("Tenant not found");
+//     await tenant.update({ loginLogRetentionDays: days });
+//     return { loginLogRetentionDays: tenant.loginLogRetentionDays };
+//   }
+//   private toProfileSummary(tenant: Tenant) {
+//     return {
+//       id: tenant.id,
+//       name: tenant.name,
+//       plan: tenant.plan,
+//       status: tenant.status,
+//       gstin: tenant.gstin,
+//       gstRate: tenant.gstRate,
+//       logoUrl: tenant.logoUrl,
+//       supportPhone: tenant.supportPhone,
+//       supportEmail: tenant.supportEmail,
+//       tagline: tenant.tagline,
+//       primaryColor: tenant.primaryColor,
+//     };
+//   }
+// }
+// export default new TenantSettingsService();
 
 import Tenant from "../db/models/tenant";
+import PaymentGatewayConfig from "../db/models/paymentGatewayConfig";
+import { encryptSecret } from "../utils/crypto.util";
 import { BadRequestError, NotFoundError } from "../utils/errors/app.error";
 import {
   UpdateReissueFeeDTO,
   UpdateTenantProfileDTO,
+  SetPaymentGatewayConfigDTO,
 } from "../dto/tenantSettings.dto";
 
 class TenantSettingsService {
@@ -99,6 +219,62 @@ class TenantSettingsService {
     await tenant.update({ loginLogRetentionDays: days });
     return { loginLogRetentionDays: tenant.loginLogRetentionDays };
   }
+  // Returns which gateway/environment is active, and the key_id
+  // (clientId) for visual confirmation ("yes, this is the right
+  // account") - NEVER the secret itself, not even masked. If you
+  // genuinely need to check the secret is right, regenerate it and
+  // set it again; this endpoint is write-only for anything sensitive
+  // on purpose.
+  async getPaymentGatewayConfig(tenantId: string) {
+    const config = await PaymentGatewayConfig.findOne({
+      where: { tenantId, isActive: true },
+    });
+    if (!config) return null;
+    return {
+      gateway: config.gateway,
+      environment: config.environment,
+      clientId: config.clientId,
+      hasWebhookSecret: !!config.webhookSecretEncrypted,
+    };
+  }
+
+  // Sets (or replaces) this tenant's active gateway config. Secrets
+  // are encrypted here, at the very first point they're received -
+  // they are NEVER written to the database in plaintext, and never
+  // logged (don't add a console.log of `data` anywhere near this
+  // function). Any OTHER row for this tenant+environment is
+  // deactivated in the same breath, so createRechargeOrder's
+  // `isActive: true` lookup (payment.service.ts) can never find two
+  // active rows and accidentally pick the wrong one.
+  async setPaymentGatewayConfig(
+    tenantId: string,
+    data: SetPaymentGatewayConfigDTO,
+  ) {
+    await PaymentGatewayConfig.update(
+      { isActive: false },
+      { where: { tenantId, environment: data.environment, isActive: true } },
+    );
+
+    const config = await PaymentGatewayConfig.create({
+      tenantId,
+      gateway: data.gateway,
+      environment: data.environment,
+      clientId: data.keyId,
+      clientSecretEncrypted: encryptSecret(data.keySecret),
+      webhookSecretEncrypted: data.webhookSecret
+        ? encryptSecret(data.webhookSecret)
+        : null,
+      isActive: true,
+    } as any);
+
+    return {
+      gateway: config.gateway,
+      environment: config.environment,
+      clientId: config.clientId,
+      hasWebhookSecret: !!config.webhookSecretEncrypted,
+    };
+  }
+
   private toProfileSummary(tenant: Tenant) {
     return {
       id: tenant.id,
