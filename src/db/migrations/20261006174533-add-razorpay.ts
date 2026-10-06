@@ -47,13 +47,19 @@ module.exports = {
     //      safe NOW, because step 2 already made every single row
     //      hold exactly 'razorpay' - there is nothing left for MySQL
     //      to reject.
+    // VARCHAR, not a wider ENUM - this is the actually-bulletproof
+    // version. Any ENUM value, whatever it happens to be ('phonepe',
+    // 'razorpay', even a stray '' from some earlier partial attempt),
+    // ALWAYS fits into a VARCHAR with room to spare - there is no
+    // enum-to-enum edge case left to get wrong, because this step
+    // cannot truncate ANY string short enough to fit 20 characters.
     await queryInterface.sequelize.query(`
       ALTER TABLE payment_gateway_configs
-      MODIFY COLUMN gateway ENUM('phonepe', 'razorpay') NOT NULL DEFAULT 'razorpay';
+      MODIFY COLUMN gateway VARCHAR(20) NOT NULL DEFAULT 'razorpay';
     `);
     await queryInterface.sequelize.query(`
       ALTER TABLE payment_orders
-      MODIFY COLUMN gateway ENUM('phonepe', 'razorpay') NOT NULL DEFAULT 'razorpay';
+      MODIFY COLUMN gateway VARCHAR(20) NOT NULL DEFAULT 'razorpay';
     `);
 
     await queryInterface.sequelize.query(`
@@ -190,6 +196,26 @@ module.exports = {
       `);
     }
 
+    // Same VARCHAR-intermediate technique as up() above, mirrored -
+    // by the time down() runs, every row says 'razorpay', which does
+    // NOT fit into ENUM('phonepe') any more than 'phonepe' fit into
+    // ENUM('razorpay') going the other way. Converting to a string
+    // relabels every row to 'phonepe' (a rollback has no real PhonePe
+    // data to restore anyway, so this is just "pick the old default"
+    // rather than any genuine data recovery) before the ENUM is
+    // narrowed back down.
+    await queryInterface.sequelize.query(`
+      ALTER TABLE payment_orders MODIFY COLUMN gateway VARCHAR(20) NOT NULL DEFAULT 'phonepe';
+    `);
+    await queryInterface.sequelize.query(`
+      ALTER TABLE payment_gateway_configs MODIFY COLUMN gateway VARCHAR(20) NOT NULL DEFAULT 'phonepe';
+    `);
+    await queryInterface.sequelize.query(`
+      UPDATE payment_orders SET gateway = 'phonepe' WHERE gateway <> 'phonepe';
+    `);
+    await queryInterface.sequelize.query(`
+      UPDATE payment_gateway_configs SET gateway = 'phonepe' WHERE gateway <> 'phonepe';
+    `);
     await queryInterface.sequelize.query(`
       ALTER TABLE payment_orders
       MODIFY COLUMN gateway ENUM('phonepe') NOT NULL DEFAULT 'phonepe';
