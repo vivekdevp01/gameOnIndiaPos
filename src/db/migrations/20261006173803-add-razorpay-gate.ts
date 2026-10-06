@@ -29,18 +29,39 @@ async function hasColumn(
 
 module.exports = {
   up: async (queryInterface: QueryInterface) => {
-    // MUST run BEFORE narrowing the ENUM below. Any row still saying
-    // 'phonepe' (e.g. from earlier PAYMENT_MOCK_MODE=true testing,
-    // back when the old code defaulted every order to gateway:
-    // "phonepe") makes MySQL reject the narrower ENUM outright
-    // ("Data truncated for column 'gateway'") - there is no real
-    // PhonePe-specific meaning being lost here (these are mock-mode
-    // test rows, not real transactions; and even for a genuine
-    // historical PhonePe row, "razorpay" is simply a wrong-but-harmless
-    // label on an already-closed order, never read by any gateway
-    // call again). Safe to run unconditionally, every time - a row
-    // already saying 'razorpay' is just left untouched by its own
-    // WHERE clause.
+    // The textbook-safe way to SHRINK a MySQL ENUM, in three steps -
+    // guaranteed to never throw "Data truncated", regardless of what
+    // is actually sitting in the column right now (a stray 'phonepe'
+    // row from earlier PAYMENT_MOCK_MODE=true testing, or even an
+    // empty-string '' that a PREVIOUS non-strict/partial attempt at
+    // this same narrowing may have already left behind - either way,
+    // this sequence corrects it):
+    //
+    //   1. WIDEN the ENUM to allow both old and new values. This step
+    //      can NEVER truncate anything - every value that was already
+    //      legal under the OLD definition is still legal here too.
+    //   2. UPDATE every row to the new value. Now safe to do with a
+    //      plain string literal, since the column can currently hold
+    //      it either way.
+    //   3. NARROW the ENUM down to just the new value. Guaranteed
+    //      safe NOW, because step 2 already made every single row
+    //      hold exactly 'razorpay' - there is nothing left for MySQL
+    //      to reject.
+    // VARCHAR, not a wider ENUM - this is the actually-bulletproof
+    // version. Any ENUM value, whatever it happens to be ('phonepe',
+    // 'razorpay', even a stray '' from some earlier partial attempt),
+    // ALWAYS fits into a VARCHAR with room to spare - there is no
+    // enum-to-enum edge case left to get wrong, because this step
+    // cannot truncate ANY string short enough to fit 20 characters.
+    await queryInterface.sequelize.query(`
+      ALTER TABLE payment_gateway_configs
+      MODIFY COLUMN gateway VARCHAR(20) NOT NULL DEFAULT 'razorpay';
+    `);
+    await queryInterface.sequelize.query(`
+      ALTER TABLE payment_orders
+      MODIFY COLUMN gateway VARCHAR(20) NOT NULL DEFAULT 'razorpay';
+    `);
+
     await queryInterface.sequelize.query(`
       UPDATE payment_gateway_configs SET gateway = 'razorpay' WHERE gateway <> 'razorpay';
     `);
@@ -48,9 +69,6 @@ module.exports = {
       UPDATE payment_orders SET gateway = 'razorpay' WHERE gateway <> 'razorpay';
     `);
 
-    // MySQL has no "ADD/REMOVE VALUE FROM ENUM" - the whole column is
-    // redefined. Safe now that every row genuinely holds a value the
-    // new ENUM allows.
     await queryInterface.sequelize.query(`
       ALTER TABLE payment_gateway_configs
       MODIFY COLUMN gateway ENUM('razorpay') NOT NULL DEFAULT 'razorpay';
@@ -62,12 +80,20 @@ module.exports = {
 
     // merchant_id / client_version were PhonePe-only columns - dropped
     // only if actually still present.
-    if (await hasColumn(queryInterface, "payment_gateway_configs", "merchant_id")) {
+    if (
+      await hasColumn(queryInterface, "payment_gateway_configs", "merchant_id")
+    ) {
       await queryInterface.sequelize.query(`
         ALTER TABLE payment_gateway_configs DROP COLUMN merchant_id;
       `);
     }
-    if (await hasColumn(queryInterface, "payment_gateway_configs", "client_version")) {
+    if (
+      await hasColumn(
+        queryInterface,
+        "payment_gateway_configs",
+        "client_version",
+      )
+    ) {
       await queryInterface.sequelize.query(`
         ALTER TABLE payment_gateway_configs DROP COLUMN client_version;
       `);
@@ -79,7 +105,13 @@ module.exports = {
     // following the exact same "encrypted at the app layer, never
     // plaintext in this table" rule client_secret_encrypted already
     // follows.
-    if (!(await hasColumn(queryInterface, "payment_gateway_configs", "webhook_secret_encrypted"))) {
+    if (
+      !(await hasColumn(
+        queryInterface,
+        "payment_gateway_configs",
+        "webhook_secret_encrypted",
+      ))
+    ) {
       await queryInterface.sequelize.query(`
         ALTER TABLE payment_gateway_configs
         ADD COLUMN webhook_secret_encrypted TEXT NULL AFTER client_secret_encrypted;
@@ -91,7 +123,9 @@ module.exports = {
     // link is created - stored here so a reconciliation job can ask
     // Razorpay directly "what's the status of plink_xxx" without
     // re-deriving it from anywhere.
-    if (!(await hasColumn(queryInterface, "payment_orders", "gateway_order_id"))) {
+    if (
+      !(await hasColumn(queryInterface, "payment_orders", "gateway_order_id"))
+    ) {
       await queryInterface.sequelize.query(`
         ALTER TABLE payment_orders
         ADD COLUMN gateway_order_id VARCHAR(128) NULL AFTER merchant_order_id;
@@ -124,7 +158,13 @@ module.exports = {
         ALTER TABLE payment_orders DROP COLUMN gateway_order_id;
       `);
     }
-    if (await hasColumn(queryInterface, "payment_gateway_configs", "webhook_secret_encrypted")) {
+    if (
+      await hasColumn(
+        queryInterface,
+        "payment_gateway_configs",
+        "webhook_secret_encrypted",
+      )
+    ) {
       await queryInterface.sequelize.query(`
         ALTER TABLE payment_gateway_configs DROP COLUMN webhook_secret_encrypted;
       `);
@@ -133,17 +173,49 @@ module.exports = {
     // Restores the original (PhonePe-era) columns, nullable - a
     // genuine rollback has no PhonePe data to backfill them with
     // either, so NOT NULL would be wrong here regardless.
-    if (!(await hasColumn(queryInterface, "payment_gateway_configs", "merchant_id"))) {
+    if (
+      !(await hasColumn(
+        queryInterface,
+        "payment_gateway_configs",
+        "merchant_id",
+      ))
+    ) {
       await queryInterface.sequelize.query(`
         ALTER TABLE payment_gateway_configs ADD COLUMN merchant_id VARCHAR(255) NULL;
       `);
     }
-    if (!(await hasColumn(queryInterface, "payment_gateway_configs", "client_version"))) {
+    if (
+      !(await hasColumn(
+        queryInterface,
+        "payment_gateway_configs",
+        "client_version",
+      ))
+    ) {
       await queryInterface.sequelize.query(`
         ALTER TABLE payment_gateway_configs ADD COLUMN client_version VARCHAR(20) NULL DEFAULT '1';
       `);
     }
 
+    // Same VARCHAR-intermediate technique as up() above, mirrored -
+    // by the time down() runs, every row says 'razorpay', which does
+    // NOT fit into ENUM('phonepe') any more than 'phonepe' fit into
+    // ENUM('razorpay') going the other way. Converting to a string
+    // relabels every row to 'phonepe' (a rollback has no real PhonePe
+    // data to restore anyway, so this is just "pick the old default"
+    // rather than any genuine data recovery) before the ENUM is
+    // narrowed back down.
+    await queryInterface.sequelize.query(`
+      ALTER TABLE payment_orders MODIFY COLUMN gateway VARCHAR(20) NOT NULL DEFAULT 'phonepe';
+    `);
+    await queryInterface.sequelize.query(`
+      ALTER TABLE payment_gateway_configs MODIFY COLUMN gateway VARCHAR(20) NOT NULL DEFAULT 'phonepe';
+    `);
+    await queryInterface.sequelize.query(`
+      UPDATE payment_orders SET gateway = 'phonepe' WHERE gateway <> 'phonepe';
+    `);
+    await queryInterface.sequelize.query(`
+      UPDATE payment_gateway_configs SET gateway = 'phonepe' WHERE gateway <> 'phonepe';
+    `);
     await queryInterface.sequelize.query(`
       ALTER TABLE payment_orders
       MODIFY COLUMN gateway ENUM('phonepe') NOT NULL DEFAULT 'phonepe';
