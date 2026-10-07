@@ -4823,22 +4823,58 @@ export async function getOnlinePaymentsReport(
     }
   }
 
+  // NEW - one batch query for every order on THIS page, instead of
+  // the frontend having to open a refund-preview call per row just
+  // to find out "has this already been refunded" - that's exactly
+  // the kind of N+1 this report must avoid, since a page can show up
+  // to 100 rows. Grouped by paymentOrderId so each order's own
+  // already-refunded total is a single lookup afterward, not a
+  // separate query per row.
+  const orderIds = rows.map((o: any) => o.id);
+  const refundTotals =
+    orderIds.length > 0
+      ? await PaymentRefund.findAll({
+          where: { paymentOrderId: { [Op.in]: orderIds }, status: "success" },
+          attributes: [
+            "paymentOrderId",
+            [sequelize.fn("SUM", sequelize.col("amount")), "total"],
+          ],
+          group: ["paymentOrderId"],
+          raw: true,
+        })
+      : [];
+  const refundedByOrderId = new Map<string, number>(
+    (refundTotals as any[]).map((r) => [r.paymentOrderId, Number(r.total)]),
+  );
+
   return {
-    orders: rows.map((o: any) => ({
-      id: o.id,
-      merchantOrderId: o.merchantOrderId,
-      gateway: o.gateway,
-      status: o.status,
-      amount: Number(o.amount),
-      bonusAmount: Number(o.bonusAmount),
-      failureReason: o.failureReason,
-      customerName: o.Customer?.name ?? null,
-      customerPhone: o.Customer?.phone ?? null,
-      cardRfid: o.Card?.rfidUid ?? null,
-      locationId: o.locationId,
-      locationName: o.Location?.name ?? "—",
-      createdAt: o.createdAt,
-    })),
+    orders: rows.map((o: any) => {
+      const refundedAmount = refundedByOrderId.get(o.id) ?? 0;
+      return {
+        id: o.id,
+        merchantOrderId: o.merchantOrderId,
+        gateway: o.gateway,
+        status: o.status,
+        amount: Number(o.amount),
+        bonusAmount: Number(o.bonusAmount),
+        failureReason: o.failureReason,
+        customerName: o.Customer?.name ?? null,
+        customerPhone: o.Customer?.phone ?? null,
+        cardRfid: o.Card?.rfidUid ?? null,
+        locationId: o.locationId,
+        locationName: o.Location?.name ?? "—",
+        createdAt: o.createdAt,
+        // NEW - lets the frontend hide/disable the Refund action
+        // without a round-trip: 0 means never refunded, equal to
+        // `amount` means fully refunded (nothing left to click), and
+        // anything in between is a partial refund (the action stays
+        // available, just for a smaller remaining amount).
+        refundedAmount,
+        remainingRefundable: Number(
+          (Number(o.amount) - refundedAmount).toFixed(2),
+        ),
+      };
+    }),
     summary,
     pagination: {
       page,
