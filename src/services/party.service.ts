@@ -214,9 +214,21 @@ class PartyService {
       if (filters.endDate) where.createdAt[Op.lte] = end;
     }
 
-    const page = filters.page && filters.page > 0 ? filters.page : 1;
+    // FIXED - the real cause of GET /parties 500ing every time
+    // ("You have an error in your SQL syntax ... near ''20''" - a
+    // LIMIT clause with a quoted string instead of a number). This
+    // route has no validateRequestQuery/Zod coercion on it (unlike
+    // POST /parties), so req.query.page/pageSize always arrive as
+    // STRINGS straight off the URL ("20", not 20). "20" > 0 is still
+    // true in JS, so the old `filters.pageSize && filters.pageSize >
+    // 0 ? filters.pageSize : 25` kept the STRING "20" instead of
+    // falling through to the numeric default - and Sequelize/mysql2
+    // renders a string `limit` as a quoted literal, which MySQL
+    // rejects outright. Number(...) here forces a real number before
+    // it ever reaches Sequelize.
+    const page = Number(filters.page) > 0 ? Number(filters.page) : 1;
     const pageSize =
-      filters.pageSize && filters.pageSize > 0 ? filters.pageSize : 25;
+      Number(filters.pageSize) > 0 ? Number(filters.pageSize) : 25;
 
     const { rows, count } = await Party.findAndCountAll({
       where,
