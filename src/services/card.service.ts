@@ -26364,11 +26364,22 @@ class CardService {
     };
     if (filters.cardType) where.cardType = filters.cardType;
     if (filters.cardId) where.cardId = filters.cardId;
+    // FIXED - was new Date(filters.startDate)/new Date(filters.endDate),
+    // parsed in UTC, not IST. For "today" as endDate specifically, this
+    // meant where.createdAt[Op.lte] landed at UTC midnight = 5:30 AM
+    // IST THAT SAME DAY - so every tap recorded after 5:30 AM IST today
+    // (i.e. almost the entire day, for anyone testing in the evening)
+    // was silently excluded from both the summary counts and the row
+    // list. This is the exact bug behind "card tap counts not showing" -
+    // the data was being written fine, just filtered OUT of the report
+    // by a too-early cutoff. Same istStart/istEnd helpers this file
+    // already uses elsewhere (getCardsByPartyLabel, etc.), now applied
+    // here too.
     if (filters.startDate || filters.endDate) {
       where.createdAt = {};
       if (filters.startDate)
-        where.createdAt[Op.gte] = new Date(filters.startDate);
-      if (filters.endDate) where.createdAt[Op.lte] = new Date(filters.endDate);
+        where.createdAt[Op.gte] = istStart(filters.startDate);
+      if (filters.endDate) where.createdAt[Op.lte] = istEnd(filters.endDate);
     }
 
     if (creator.role !== "tenant_super_admin") {
