@@ -15,6 +15,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from "../utils/errors/app.error";
+import { istDayBounds } from "../utils/date.util";
 
 interface CreatorContext {
   tenantId: string;
@@ -83,7 +84,17 @@ class PartyService {
     }
 
     const cardCount = data.cards.length;
-    const unitPrice = data.unitPrice ?? Number(pkg!.basePrice);
+    // FIXED - a packageId used to only supply the DEFAULT rate; a
+    // caller-supplied unitPrice silently overrode it with no check
+    // that it matched, so a package's real price could be undercut
+    // (e.g. sent as ₹1 instead of the package's real ₹500) with zero
+    // discountReason, zero audit trail, and no flag in EOD's
+    // Discount Breakdown - the exact discount-accounting path this
+    // schema otherwise enforces everywhere else. Once a package is
+    // given, its basePrice is now the ONLY source for unitPrice; the
+    // only way to charge less is finalTotal + a reason, same as
+    // every other discount in this codebase.
+    const unitPrice = pkg ? Number(pkg.basePrice) : Number(data.unitPrice);
     const listTotal = Number((unitPrice * cardCount).toFixed(2));
     const finalTotal = data.finalTotal ?? listTotal;
 
@@ -185,12 +196,22 @@ class PartyService {
       where.locationId = { [Op.in]: creator.locationIds };
     }
     if (filters.bookingId) where.bookingId = filters.bookingId;
+    // FIXED - was new Date(`${dateStr}T00:00:00`) with no UTC offset,
+    // which this codebase's date.util.ts header comment exists
+    // specifically to warn against: parsed in the SERVER's timezone
+    // (UTC on Railway), not IST, silently shifting the whole day's
+    // filter by 5h30m. A party created just after midnight IST could
+    // be missed when filtering for "today," or wrongly included when
+    // filtering for "yesterday." Every other report in this codebase
+    // already uses istDayBounds - this was the one file that didn't.
     if (filters.startDate || filters.endDate) {
+      const { start, end } = istDayBounds(
+        filters.startDate ?? filters.endDate!,
+        filters.endDate ?? filters.startDate,
+      );
       where.createdAt = {};
-      if (filters.startDate)
-        where.createdAt[Op.gte] = new Date(`${filters.startDate}T00:00:00`);
-      if (filters.endDate)
-        where.createdAt[Op.lte] = new Date(`${filters.endDate}T23:59:59`);
+      if (filters.startDate) where.createdAt[Op.gte] = start;
+      if (filters.endDate) where.createdAt[Op.lte] = end;
     }
 
     const page = filters.page && filters.page > 0 ? filters.page : 1;
