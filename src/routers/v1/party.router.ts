@@ -7,9 +7,14 @@ import {
   createPartyHandler,
   getPartyHandler,
   listPartiesHandler,
+  addCardsToPartyHandler,
   voidPartyHandler,
 } from "../../controllers/party.controller";
-import { createPartySchema, voidPartySchema } from "../../dto/party.dto";
+import {
+  createPartySchema,
+  addCardsToPartySchema,
+  voidPartySchema,
+} from "../../dto/party.dto";
 
 const partyRouter = express.Router();
 partyRouter.use(authenticate);
@@ -29,6 +34,12 @@ partyRouter.get(
   "/:id",
   authorize("tenant_super_admin", "location_admin"),
   getPartyHandler,
+);
+partyRouter.post(
+  "/:id/cards",
+  authorize("tenant_super_admin", "location_admin"),
+  validateRequestBody(addCardsToPartySchema),
+  addCardsToPartyHandler,
 );
 partyRouter.post(
   "/:id/void",

@@ -5,17 +5,32 @@ import Party from "../db/models/party";
 import Card from "../db/models/card";
 import PartyCardAssignment from "../db/models/partyCardAssignment";
 import Booking from "../db/models/booking";
+import BookingPayment from "../db/models/bookingPayment";
+import cashDrawerService from "./cashDrawer.service";
 import Package from "../db/models/package";
 import Location from "../db/models/location";
 import User from "../db/models/user";
 import cardService from "./card.service";
-import { CreatePartyDTO, ListPartiesDTO } from "../dto/party.dto";
+import {
+  CreatePartyDTO,
+  ListPartiesDTO,
+  AddCardsToPartyDTO,
+} from "../dto/party.dto";
 import {
   BadRequestError,
   ForbiddenError,
   NotFoundError,
 } from "../utils/errors/app.error";
 import { istDayBounds } from "../utils/date.util";
+
+// MUST stay byte-for-byte identical to the prefix CreatePartyModal.jsx
+// writes into a walk-in booking's `notes` field when it auto-creates
+// one behind the scenes. This is the ONLY way voidParty (below) can
+// tell "a booking that only ever existed FOR this party, safe to
+// cancel outright" apart from "a real booking a customer actually
+// made, never touch it" - there is no boolean flag on Booking for
+// this (adding one is a schema migration; this marker needed none).
+const AUTO_WALKIN_BOOKING_MARKER = "[party-walkin-auto]";
 
 interface CreatorContext {
   tenantId: string;
@@ -265,6 +280,156 @@ class PartyService {
     };
   }
 
+  // ══════════════════════════════════════════════════════════════
+  // NEW - adds MORE cards to a party that's already running (e.g. 5
+  // kids got cards already, 2 more just showed up for the SAME
+  // birthday party) - without creating a second, disconnected Party
+  // record. Every new card is issued with the SAME partyId as the
+  // existing ones (via issueGameCardWithinTransaction's partyId
+  // param, exactly like createParty uses it above), so its usage -
+  // device taps, soft play, everything the Game Card Usage Report and
+  // getParty's own card list already query by partyId - ties back to
+  // this one party automatically. There is nothing to "link up"
+  // afterwards; this is the whole point of this endpoint existing.
+  //
+  // Two things are deliberately COPIED from the party's own existing,
+  // still-active cards rather than asked for again in the request:
+  //   - which games/devices the new cards can play (the party's own
+  //     gameEntitlements - every card in one party plays the same
+  //     games, same as createParty's rule)
+  //   - WHEN the new cards expire - BY DEFAULT they get the party's
+  //     REMAINING time (an existing active card's expiresAt minus
+  //     now), not a fresh full duration. A kid who joins an hour into
+  //     a 2-hour party can't end up with cards valid for a fresh 2
+  //     hours of their own; they stop when the rest of the party does.
+  //     Passing data.durationMinutes explicitly OVERRIDES this and
+  //     gives the new cards their own fresh window instead - staff's
+  //     call, for whenever that's genuinely what's needed (the event
+  //     itself ran long, say).
+  // If every one of the party's existing cards has already expired
+  // or been decommissioned AND no explicit durationMinutes was given,
+  // there's nothing to match the new cards' timing against - this
+  // throws (telling the caller to pass a custom duration, or create a
+  // fresh party) rather than silently guessing a window.
+  //
+  // Pricing: defaults to the party's own existing unitPrice for the
+  // new cards, ADDED ON TOP of the party's existing cardCount/
+  // listTotal/finalTotal/discountAmount - same list-vs-final/
+  // discount-reason accounting createParty enforces, just scoped to
+  // this top-up batch. A discount reason already on the party is left
+  // untouched unless THIS batch itself needs one.
+  // ══════════════════════════════════════════════════════════════
+  async addCardsToParty(
+    creator: CreatorContext,
+    partyId: string,
+    data: AddCardsToPartyDTO,
+  ) {
+    const party = await this.findAccessible(creator, partyId);
+    if (party.status === "voided") {
+      throw new BadRequestError(
+        "This party is voided - create a new party instead of adding cards to it",
+      );
+    }
+
+    const rfids = data.cards.map((c) => c.rfidUid);
+    if (new Set(rfids).size !== rfids.length) {
+      throw new BadRequestError(
+        "The same RFID was listed more than once for this request",
+      );
+    }
+
+    // Timing: "match" (default - data.durationMinutes omitted) copies
+    // the REMAINING time off one of the party's own still-active
+    // cards, via the latest-expiring one as the template. An explicit
+    // data.durationMinutes instead gives these new cards their OWN
+    // fresh window, deliberately independent of the rest of the
+    // party - for when staff genuinely wants that (the event itself
+    // got extended, say), not just as a default anyone could land on
+    // by accident.
+    let validForMinutes: number;
+    if (data.durationMinutes != null) {
+      validForMinutes = Math.max(1, Math.round(data.durationMinutes));
+    } else {
+      const existingCards = await Card.findAll({
+        where: { partyId: party.id, status: "active" },
+        order: [["expiresAt", "DESC"]],
+      });
+      const template = existingCards[0];
+      if (!template) {
+        throw new BadRequestError(
+          "None of this party's cards are still active, so there's nothing to match the new cards' timing to - give these new cards a custom duration instead, or create a new party",
+        );
+      }
+      const remainingMs = template.expiresAt
+        ? new Date(template.expiresAt as any).getTime() - Date.now()
+        : null;
+      if (remainingMs == null || remainingMs <= 0) {
+        throw new BadRequestError(
+          "This party's cards have already expired - give these new cards a custom duration instead, or create a new party",
+        );
+      }
+      validForMinutes = Math.max(1, Math.round(remainingMs / 60_000));
+    }
+
+    const newCardCount = data.cards.length;
+    const unitPrice =
+      data.unitPrice != null ? Number(data.unitPrice) : Number(party.unitPrice);
+    const listTotalForNew = Number((unitPrice * newCardCount).toFixed(2));
+    const finalTotalForNew = data.finalTotal ?? listTotalForNew;
+
+    if (finalTotalForNew > listTotalForNew) {
+      throw new BadRequestError(
+        `The agreed total (₹${finalTotalForNew}) can't be MORE than the list price for these new cards (₹${listTotalForNew}) - adjust the rate or card count instead if more should genuinely be charged.`,
+      );
+    }
+    const discountForNew = Number(
+      (listTotalForNew - finalTotalForNew).toFixed(2),
+    );
+    if (discountForNew > 0 && !data.discountReason) {
+      throw new BadRequestError(
+        `A reason is required to discount ₹${discountForNew} off these new cards' list price (₹${listTotalForNew} → ₹${finalTotalForNew}).`,
+      );
+    }
+
+    const devices = (party.gameEntitlements as any) ?? [];
+
+    await sequelize.transaction(async (transaction: Transaction) => {
+      for (const c of data.cards) {
+        await cardService.issueGameCardWithinTransaction(
+          creator,
+          {
+            cardType: "party",
+            locationId: party.locationId,
+            rfidUid: c.rfidUid,
+            devices,
+            validForMinutes,
+            partyLabel: party.label,
+            customerPackageId: party.customerPackageId ?? undefined,
+            partyId: party.id,
+          } as any,
+          transaction,
+        );
+      }
+
+      await party.update(
+        {
+          cardCount: party.cardCount + newCardCount,
+          listTotal: (Number(party.listTotal) + listTotalForNew).toFixed(2),
+          discountAmount: (
+            Number(party.discountAmount) + discountForNew
+          ).toFixed(2),
+          discountReason:
+            discountForNew > 0 ? data.discountReason : party.discountReason,
+          finalTotal: (Number(party.finalTotal) + finalTotalForNew).toFixed(2),
+        } as any,
+        { transaction },
+      );
+    });
+
+    const allCards = await Card.findAll({ where: { partyId: party.id } });
+    return this.toDetail(party, allCards);
+  }
+
   // Voids a party WITHOUT touching the physical cards themselves -
   // they stay exactly as issued (still active, still usable for the
   // rest of the event). This only corrects the PARTY RECORD (a
@@ -274,11 +439,47 @@ class PartyService {
   // (wallet_transactions, party_card_assignments). If the cards
   // themselves genuinely need freeing up, decommissionGameCard
   // (card.service.ts) handles that separately, per card.
+  //
+  // ══════════════════════════════════════════════════════════════
+  // FIXED - a confirmed real bug, found while testing: voiding a
+  // walk-in party used to leave its auto-created Booking (see
+  // CreatePartyModal.jsx's EOD NOTE) sitting there with status
+  // "confirmed" forever. That stale booking then collided with
+  // booking.service.ts's assertNoConflict same-day/same-
+  // location/overlapping-time check the NEXT time a walk-in party was
+  // created that day - the exact "This transaction already went
+  // through..." / 409 error reported after voiding one party and
+  // trying to create another. Now, voiding a party that has a linked
+  // booking ALSO cancels that booking - but ONLY when it's safe to:
+  // the booking's notes carry AUTO_WALKIN_BOOKING_MARKER, meaning it
+  // was created FOR this party and nothing else ever used it. A real
+  // booking a customer actually made (picked from the "Linked
+  // booking" dropdown instead of walk-in) is never touched - only its
+  // `price` was ever synced by createParty, never its lifecycle.
+  //
+  // Money already collected on that booking is NEVER edited on the
+  // original BookingPayment row - this codebase never does that
+  // (BookingPayment's own comment: "a payment record is never edited,
+  // only ever appended"). Instead, exactly like a WalletTransaction
+  // reversal or a corrected payment tender elsewhere in this
+  // codebase, an OFFSETTING entry is inserted via
+  // cashDrawerService.reverseMovementsForSource - the original
+  // payment stays on record forever (full audit trail of what was
+  // actually taken), but its effect on the cash drawer's running
+  // balance and on EOD's party-revenue total is now genuinely
+  // reversed, not silently left sitting there. See the matching fix
+  // in eod.service.ts (bookingPayments now excludes a cancelled
+  // booking's payments from its NET total) - these two fixes are a
+  // pair, neither is complete without the other.
+  // ══════════════════════════════════════════════════════════════
   async voidParty(creator: CreatorContext, partyId: string, reason: string) {
     const party = await this.findAccessible(creator, partyId);
     if (party.status === "voided") {
       throw new BadRequestError("This party is already voided");
     }
+
+    let bookingCancelled = false;
+    let moneyReversed = 0;
 
     await sequelize.transaction(async (transaction: Transaction) => {
       await party.update(
@@ -299,9 +500,84 @@ class PartyService {
         } as any,
         { where: { partyId: party.id, isVoided: false }, transaction },
       );
+
+      if (party.bookingId) {
+        const booking = await Booking.findOne({
+          where: { id: party.bookingId, tenantId: creator.tenantId },
+          transaction,
+        });
+        if (
+          booking &&
+          booking.status !== "cancelled" &&
+          booking.status !== "completed" &&
+          typeof booking.notes === "string" &&
+          booking.notes.startsWith(AUTO_WALKIN_BOOKING_MARKER)
+        ) {
+          await booking.update(
+            {
+              status: "cancelled",
+              cancelledBy: creator.userId,
+              cancelledAt: new Date(),
+              cancelledReason: `Auto-created for party "${party.label}", which was voided (${reason})`,
+            } as any,
+            { transaction },
+          );
+          bookingCancelled = true;
+
+          const payments = await BookingPayment.findAll({
+            where: { bookingId: booking.id, tenantId: creator.tenantId },
+            transaction,
+          });
+          moneyReversed = payments.reduce(
+            (sum, p) => sum + Number(p.amount),
+            0,
+          );
+
+          // NEW - actually reverse each payment's cash-drawer impact,
+          // not just report the number. Deferred to AFTER this
+          // transaction commits via Sequelize's own afterCommit hook -
+          // the exact same convention cashDrawerHooks.service.ts
+          // already uses for every other cash-drawer side effect in
+          // this codebase, so a cash-drawer reversal can never "stick"
+          // against a party-void that itself got rolled back, and
+          // this transaction never risks a nested-transaction deadlock
+          // against cashDrawerService's own internal locking.
+          const paymentIds = payments.map((p) => p.id);
+          const voidedBy = creator.userId;
+          const partyLabel = party.label;
+          transaction.afterCommit(() => {
+            for (const paymentId of paymentIds) {
+              cashDrawerService
+                .reverseMovementsForSource(
+                  "booking_payment",
+                  paymentId,
+                  voidedBy,
+                  `Party "${partyLabel}" voided`,
+                )
+                .catch((err) =>
+                  console.error(
+                    "[Party] Cash drawer reversal after void failed:",
+                    err,
+                  ),
+                );
+            }
+          });
+        }
+      }
     });
 
-    return { id: party.id, status: "voided" };
+    return {
+      id: party.id,
+      status: "voided",
+      bookingCancelled,
+      // >0 only when this party's own auto-created booking is the one
+      // that got cancelled AND money was actually taken on it - that
+      // amount's cash-drawer entry (and EOD's party-revenue total) is
+      // now genuinely reversed, not just flagged. If any of it was
+      // physically handed over in cash, that part still needs handing
+      // back to the customer - this fixes the BOOKS, not the drawer.
+      moneyReversed: Number(moneyReversed.toFixed(2)),
+    };
   }
 
   private async findAccessible(creator: CreatorContext, partyId: string) {

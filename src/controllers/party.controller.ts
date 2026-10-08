@@ -2,7 +2,12 @@
 import { Request, Response, NextFunction } from "express";
 import { StatusCodes } from "http-status-codes";
 import partyService from "../services/party.service";
-import { CreatePartyDTO, ListPartiesDTO, VoidPartyDTO } from "../dto/party.dto";
+import {
+  CreatePartyDTO,
+  ListPartiesDTO,
+  VoidPartyDTO,
+  AddCardsToPartyDTO,
+} from "../dto/party.dto";
 import { UnauthorizedError } from "../utils/errors/app.error";
 
 function requireCreatorContext(req: Request) {
@@ -58,6 +63,25 @@ export async function listPartiesHandler(
   res.status(StatusCodes.OK).json({ data: result, success: true });
 }
 
+export async function addCardsToPartyHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const body = req.body as AddCardsToPartyDTO;
+  const party = await partyService.addCardsToParty(
+    creator,
+    req.params.id,
+    body,
+  );
+  res.status(StatusCodes.OK).json({
+    message: `${body.cards.length} more card(s) added to this party - now ${party.cardCount} total`,
+    data: party,
+    success: true,
+  });
+}
+
 export async function voidPartyHandler(
   req: Request,
   res: Response,
@@ -70,7 +94,13 @@ export async function voidPartyHandler(
     (req.body as VoidPartyDTO).reason,
   );
   res.status(StatusCodes.OK).json({
-    message: "Party voided",
+    message: result.bookingCancelled
+      ? `Party voided - its auto-created booking was cancelled too${
+          result.moneyReversed > 0
+            ? ` (₹${result.moneyReversed} collected on it was reversed in the cash drawer and EOD - hand back any physical cash separately)`
+            : ""
+        }`
+      : "Party voided",
     data: result,
     success: true,
   });
