@@ -9,6 +9,7 @@ import {
   listPartiesHandler,
   addCardsToPartyHandler,
   voidPartyHandler,
+  decommissionAllPartyCardsHandler,
 } from "../../controllers/party.controller";
 import {
   createPartySchema,
@@ -46,6 +47,11 @@ partyRouter.post(
   authorize("tenant_super_admin", "location_admin"),
   validateRequestBody(voidPartySchema),
   voidPartyHandler,
+);
+partyRouter.post(
+  "/:id/decommission-cards",
+  authorize("tenant_super_admin", "location_admin"),
+  decommissionAllPartyCardsHandler,
 );
 
 export default partyRouter;

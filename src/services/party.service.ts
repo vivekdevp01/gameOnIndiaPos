@@ -200,7 +200,20 @@ class PartyService {
   async getParty(creator: CreatorContext, partyId: string) {
     const party = await this.findAccessible(creator, partyId);
     const cards = await Card.findAll({ where: { partyId: party.id } });
-    return this.toDetail(party, cards);
+    // NEW - the linked booking's status, so the frontend can tell "this
+    // event is over" (booking completed/cancelled) apart from "this
+    // party record was a mistake" (party.status === voided) - two
+    // genuinely different things that used to look identical to the
+    // UI (addCardsToPartyModal had no way to know the event was
+    // already over, so it would happily let staff add cards to a
+    // finished party and only find out from a cryptic 400 on submit).
+    const booking = party.bookingId
+      ? await Booking.findOne({
+          where: { id: party.bookingId, tenantId: creator.tenantId },
+          attributes: ["id", "status"],
+        })
+      : null;
+    return this.toDetail(party, cards, booking?.status ?? null);
   }
 
   async listParties(creator: CreatorContext, filters: ListPartiesDTO) {
@@ -250,6 +263,10 @@ class PartyService {
       include: [
         { model: Location, attributes: ["id", "name"] },
         { model: User, as: "creator", attributes: ["id", "name"] },
+        // NEW - status only, just enough for the list view to grey out
+        // "Add Cards" once the event is actually over (booking
+        // completed/cancelled) without a separate request per row.
+        { model: Booking, attributes: ["id", "status"], required: false },
       ],
       order: [["createdAt", "DESC"]],
       limit: pageSize,
@@ -267,6 +284,11 @@ class PartyService {
         discountReason: p.discountReason,
         finalTotal: p.finalTotal,
         status: p.status,
+        // NEW - "completed"/"cancelled" means the event is over, even
+        // though the PARTY record itself is still "active" (status
+        // only ever flips to "voided" for a mistaken entry - two
+        // different concepts, see getParty's comment).
+        bookingStatus: p.Booking?.status ?? null,
         branchName: p.Location?.name ?? null,
         createdByName: p.creator?.name ?? null,
         createdAt: p.createdAt,
@@ -329,6 +351,30 @@ class PartyService {
       throw new BadRequestError(
         "This party is voided - create a new party instead of adding cards to it",
       );
+    }
+
+    // NEW - once the linked booking is completed (or cancelled), the
+    // event is over - no custom durationMinutes override should be
+    // able to sneak new cards in after that, which is exactly the
+    // loophole a "match" vs "custom" duration choice would otherwise
+    // leave open (match-mode already throws once cards expire, but
+    // custom-mode has no natural stopping point of its own). Void
+    // stays available regardless - voiding a party is correcting a
+    // mistaken record, a different action from issuing new cards for
+    // a finished event, and the two shouldn't be coupled.
+    if (party.bookingId) {
+      const booking = await Booking.findOne({
+        where: { id: party.bookingId, tenantId: creator.tenantId },
+        attributes: ["id", "status"],
+      });
+      if (
+        booking &&
+        (booking.status === "completed" || booking.status === "cancelled")
+      ) {
+        throw new BadRequestError(
+          `This party's booking is already ${booking.status} - the event is over, so no more cards can be added. Decommission the party's cards instead if they need freeing up.`,
+        );
+      }
     }
 
     const rfids = data.cards.map((c) => c.rfidUid);
@@ -580,6 +626,68 @@ class PartyService {
     };
   }
 
+  // ══════════════════════════════════════════════════════════════
+  // NEW - the other half of the booking-completion flow: once an
+  // event is actually over, every card issued FOR that party gets
+  // reset back to a blank, reusable customer card in one action,
+  // instead of a manager hunting down and decommissioning each RFID
+  // one by one from the general card list. This is a convenience
+  // wrapper, not a new decommission mechanism - each card still goes
+  // through decommissionGameCard (card.service.ts) exactly as if
+  // done individually, just looped here.
+  //
+  // Deliberately per-card, NOT one shared transaction: decommission-
+  // GameCard already runs its own transaction per call (it has to -
+  // it's also reachable standalone, outside any party context), and
+  // a physical stack of cards being reset has no reason to succeed
+  // or fail as one atomic unit - if 7 of 8 cards reset fine and the
+  // 8th is jammed in a reader mid-tap or already reassigned
+  // elsewhere, the other 7 should stay reset rather than rolling
+  // back just because one was awkward. Results are collected per
+  // card so the caller can see exactly which ones failed and why,
+  // rather than one all-or-nothing error hiding which card was the
+  // problem.
+  //
+  // Already-decommissioned cards (cardType === "customer") are
+  // skipped up front rather than sent into decommissionGameCard,
+  // which would otherwise throw on every single one of them - this
+  // action is meant to be safely repeatable (e.g. called again after
+  // a partial failure) without that noise.
+  // ══════════════════════════════════════════════════════════════
+  async decommissionAllCards(creator: CreatorContext, partyId: string) {
+    const party = await this.findAccessible(creator, partyId);
+
+    const cards = await Card.findAll({
+      where: { partyId: party.id, cardType: { [Op.ne]: "customer" } },
+    });
+
+    if (cards.length === 0) {
+      return {
+        id: party.id,
+        decommissioned: 0,
+        failed: [] as { cardId: string; rfidUid: string; error: string }[],
+      };
+    }
+
+    const failed: { cardId: string; rfidUid: string; error: string }[] = [];
+    let decommissioned = 0;
+
+    for (const card of cards) {
+      try {
+        await cardService.decommissionGameCard(creator, card.id);
+        decommissioned += 1;
+      } catch (err: any) {
+        failed.push({
+          cardId: card.id,
+          rfidUid: card.rfidUid,
+          error: err?.message ?? "Unknown error",
+        });
+      }
+    }
+
+    return { id: party.id, decommissioned, failed };
+  }
+
   private async findAccessible(creator: CreatorContext, partyId: string) {
     const party = await Party.findOne({
       where: { id: partyId, tenantId: creator.tenantId },
@@ -591,11 +699,20 @@ class PartyService {
     return party;
   }
 
-  private toDetail(party: Party, cards: Card[]) {
+  private toDetail(
+    party: Party,
+    cards: Card[],
+    bookingStatus: string | null = null,
+  ) {
     return {
       id: party.id,
       locationId: party.locationId,
       bookingId: party.bookingId,
+      // NEW - lets the frontend tell "this event is actually over"
+      // (the booking is completed/cancelled) apart from "this party
+      // record was voided" - different concepts, see getParty's
+      // comment. null when there's no linked booking at all.
+      bookingStatus,
       packageId: party.packageId,
       customerPackageId: party.customerPackageId,
       label: party.label,

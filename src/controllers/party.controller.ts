@@ -105,3 +105,25 @@ export async function voidPartyHandler(
     success: true,
   });
 }
+
+export async function decommissionAllPartyCardsHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const result = await partyService.decommissionAllCards(
+    creator,
+    req.params.id,
+  );
+  res.status(StatusCodes.OK).json({
+    message:
+      result.failed.length > 0
+        ? `${result.decommissioned} card(s) decommissioned, ${result.failed.length} failed - see details`
+        : result.decommissioned > 0
+          ? `${result.decommissioned} card(s) decommissioned`
+          : "No cards left to decommission for this party",
+    data: result,
+    success: true,
+  });
+}
