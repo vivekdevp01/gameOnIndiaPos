@@ -273,6 +273,37 @@ class PartyService {
       offset: (page - 1) * pageSize,
     });
 
+    // NEW - one grouped count query for this whole page of parties,
+    // rather than a per-row lookup, to answer "is there anything LEFT
+    // to decommission here" without fetching every card's full row.
+    // A card still counts as "not yet decommissioned" as long as its
+    // cardType hasn't been reset back to "customer" -
+    // decommissionGameCard (card.service.ts) is what flips that, and
+    // decommissionAllCards (below) is what loops it per card - once
+    // every one of a party's cards has gone through that, this count
+    // drops to zero and the frontend can stop offering the button
+    // (same party staff don't need to repeat, and no misleading
+    // "0 decommissioned" toast if they tried anyway).
+    const partyIds = rows.map((p: any) => p.id);
+    const undecommissionedCounts =
+      partyIds.length > 0
+        ? await Card.findAll({
+            where: {
+              partyId: { [Op.in]: partyIds },
+              cardType: { [Op.ne]: "customer" },
+            },
+            attributes: [
+              "partyId",
+              [sequelize.fn("COUNT", sequelize.col("id")), "count"],
+            ],
+            group: ["partyId"],
+            raw: true,
+          })
+        : [];
+    const undecommissionedByParty = new Map<string, number>(
+      undecommissionedCounts.map((r: any) => [r.partyId, Number(r.count)]),
+    );
+
     return {
       parties: rows.map((p: any) => ({
         id: p.id,
@@ -289,6 +320,13 @@ class PartyService {
         // only ever flips to "voided" for a mistaken entry - two
         // different concepts, see getParty's comment).
         bookingStatus: p.Booking?.status ?? null,
+        // NEW - true only while at least one of this party's cards is
+        // still a live Game Card (not yet reset to "customer"). Once
+        // decommissionAllCards has gone through every card, this goes
+        // false and the frontend hides the "Decommission All Cards"
+        // button instead of leaving it there to be clicked again on
+        // an already-empty party.
+        hasCardsToDecommission: (undecommissionedByParty.get(p.id) ?? 0) > 0,
         branchName: p.Location?.name ?? null,
         createdByName: p.creator?.name ?? null,
         createdAt: p.createdAt,
@@ -736,6 +774,13 @@ class PartyService {
       gameEntitlements: party.gameEntitlements,
       status: party.status,
       createdAt: party.createdAt,
+      // NEW - same flag as listParties' row mapping (see that
+      // comment): true only while at least one of these cards is
+      // still a live Game Card, not yet reset back to "customer" by
+      // decommissionAllCards. Derived here from the actual cards just
+      // fetched, rather than a second query, since every caller of
+      // toDetail already has them in hand.
+      hasCardsToDecommission: cards.some((c) => c.cardType !== "customer"),
       cards: cards.map((c) => ({
         id: c.id,
         rfidUid: c.rfidUid,
