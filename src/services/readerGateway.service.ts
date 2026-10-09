@@ -6215,11 +6215,11 @@ class ReaderGatewayService {
       return wrap(
         {
           balanceCheckDevice: 0,
-          scTmpId: "1",
-          scTmpTxtId10: "Swipe your Card to Play",
-          scTmpTxtId11: `Price:${device.price}`,
-          scTmpTxtId12: `VIP:${device.vipPrice}`,
-          scTmpTxtId13: "",
+          scTmpId: "0",
+          scTmpTxtId00: "Swipe your Card to Play",
+          scTmpTxtId01: `Price:${device.price}`,
+          scTmpTxtId02: `VIP:${device.vipPrice}`,
+          scTmpTxtId03: "",
           ledLightColor: "0,0,0",
         },
         device,
