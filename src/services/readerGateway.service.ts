@@ -1386,7 +1386,7 @@ class ReaderGatewayService {
         {
           balanceCheckDevice: 0,
           scTmpId: "0",
-          scTmpTxtId00: "Tap Card",
+          scTmpTxtId00: "Tap Your",
           scTmpTxtId01: "Card to Play",
           scTmpTxtId02: `Price:${device.price}`,
           scTmpTxtId03: `VIP:${device.vipPrice}`,
