@@ -6178,7 +6178,7 @@ class ReaderGatewayService {
           scTmpId: "5",
           scTmpTxtId50: "Check your",
           scTmpTxtId51: "balance here",
-          ledLightColor: "0,255,0",
+          ledLightColor: "0,0,0",
         },
         device,
       );
@@ -6192,7 +6192,7 @@ class ReaderGatewayService {
           scTmpTxtId00: "Insert Tickets",
           scTmpTxtId01: "to Save",
           scTmpTxtId02: "",
-          ledLightColor: "0,255,0",
+          ledLightColor: "0,0,0",
         },
         device,
       );
@@ -6205,7 +6205,7 @@ class ReaderGatewayService {
           scTmpId: "0",
           scTmpTxtId00: "Swipe your",
           scTmpTxtId01: "Card to Play",
-          ledLightColor: "0,255,0",
+          ledLightColor: "0,0,0",
         },
         device,
       );
@@ -6233,7 +6233,8 @@ class ReaderGatewayService {
         scTmpTxtId00: "Swipe your",
         scTmpTxtId01: "Card to Play",
         scTmpTxtId02: `Price: ${device.price}`,
-        ledLightColor: "0,255,0",
+        scTmpTxtId03: "",
+        ledLightColor: "0,0,0",
       },
       device,
     );
