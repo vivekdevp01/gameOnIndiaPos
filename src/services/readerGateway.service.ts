@@ -1585,27 +1585,6 @@ class ReaderGatewayService {
       const totalPoints = (
         parseFloat(card.mainBalance) + parseFloat(card.bonusBalance)
       ).toFixed(2);
-
-      // return wrap(
-      //   {
-      //     deviceId: device.deviceId,
-      //     requestId: body.requestId,
-      //     cardNo: card.rfidUid,
-      //     name,
-      //     scTmpId: "6",
-      //     scTmpTxtId60: "Main Points",
-      //     scTmpTxtId61: `${card.mainBalance}`,
-      //     scTmpTxtId62: "Bonus Points",
-      //     scTmpTxtId63: `${card.bonusBalance}`,
-      //     scTmpTxtId64: "Total Points",
-      //     scTmpTxtId65: totalPoints,
-      //     scTmpTxtId66: "Total Tickets",
-      //     scTmpTxtId67: `${card.ticketBalance ?? 0}`,
-      //     ledLightColor: "0,255,0",
-      //     displayTime: 5,
-      //   },
-      //   device,
-      // );
       return wrap(
         {
           deviceId: device.deviceId,
@@ -1613,14 +1592,14 @@ class ReaderGatewayService {
           cardNo: card.rfidUid,
           name,
           scTmpId: "6",
-          scTmpTxtId60: "Total Tickets",
-          scTmpTxtId61: `${card.ticketBalance ?? 0}`,
-          scTmpTxtId62: "Main Points",
-          scTmpTxtId63: `${card.mainBalance}`,
-          scTmpTxtId64: "Bonus Points",
-          scTmpTxtId65: `${card.bonusBalance}`,
-          scTmpTxtId66: "Total Points",
-          scTmpTxtId67: totalPoints,
+          scTmpTxtId60: "Main Points",
+          scTmpTxtId61: `${card.mainBalance}`,
+          scTmpTxtId62: "Bonus Points",
+          scTmpTxtId63: `${card.bonusBalance}`,
+          scTmpTxtId64: "Total Points",
+          scTmpTxtId65: totalPoints,
+          scTmpTxtId66: "Total Tickets",
+          scTmpTxtId67: `${card.ticketBalance ?? 0}`,
           ledLightColor: "0,255,0",
           displayTime: 5,
         },
