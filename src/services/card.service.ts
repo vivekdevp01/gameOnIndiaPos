@@ -23638,6 +23638,7 @@ import {
   IssueCardDTO,
   RegisterCustomerWithCardDTO,
   ReissueCardDTO,
+  MergeCardsDTO,
 } from "../dto/card.dto";
 import cardGameEntitlementRepository from "../repositories/cardGameEntitlement.repository";
 import {
@@ -23701,6 +23702,243 @@ class CardService {
       throw new NotFoundError("No card registered for this RFID yet");
     }
     return this.enrichWithCustomerAndLocation(tenantId, card);
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // NEW - "Find a customer" (F2 / TapLookupModal) was tap-only: the
+  // only way in was the RFID of the card physically in hand. That's
+  // fine for a recharge, but makes no sense for the one case where a
+  // customer genuinely CAN'T tap - a LOST card, which is exactly when
+  // a reissue is needed. This is the search path behind that: name,
+  // phone, or a partial RFID, same shape as lookupByRfid's single
+  // result (toSummary + customerName/customerPhone/isVip/
+  // locationId/locationName), just returned as a short LIST so the
+  // frontend can show every matching card as its own row - which also
+  // naturally covers "this customer has 4 cards, which one?" without
+  // any extra logic: each card is its own row, so the cashier picks
+  // the right one directly rather than being asked to disambiguate
+  // first.
+  //
+  // Deliberately prefix-matched (LIKE 'query%'), not substring
+  // (LIKE '%query%'): customers' own /customers/search endpoint uses
+  // a leading wildcard, which can't use an index at all - a full
+  // table scan on every keystroke. This is meant to be hit live,
+  // search-as-you-type, from the POS till, so it's built to actually
+  // use the composite (tenant_id, name) / (tenant_id, phone) indexes
+  // already on the customers table (see the create-customers
+  // migration) - a plain prefix match is also just how a cashier
+  // naturally searches anyway (first few letters of a name, first
+  // few digits of a phone number).
+  async searchCardsForPos(creator: CreatorContext, rawQuery: string) {
+    const q = (rawQuery ?? "").trim();
+    if (q.length < 2) return [];
+
+    const cardWhere: any = {
+      tenantId: creator.tenantId,
+      cardType: "customer",
+    };
+    if (creator.role !== "tenant_super_admin") {
+      cardWhere.issuedLocationId = { [Op.in]: creator.locationIds };
+    }
+    cardWhere[Op.or as any] = [
+      { rfidUid: { [Op.like]: `${q}%` } },
+      { "$Customer.name$": { [Op.like]: `${q}%` } },
+      { "$Customer.phone$": { [Op.like]: `${q}%` } },
+    ];
+
+    const cards = await Card.findAll({
+      where: cardWhere,
+      include: [
+        { model: Customer, required: false },
+        { model: Location, required: false },
+      ],
+      order: [["lastPunchAt", "DESC"]],
+      limit: 8,
+      subQuery: false,
+    });
+
+    return cards.map((card: any) => ({
+      ...this.toSummary(card),
+      customerName: card.Customer?.name ?? null,
+      customerPhone: card.Customer?.phone ?? null,
+      isVip: card.Customer?.isVip ?? false,
+      locationId: card.issuedLocationId,
+      locationName: card.Location?.name ?? null,
+    }));
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // NEW - Card Merge. One customer ends up with several cards over
+  // time (a reissue that didn't clean up the old one, a duplicate
+  // registration, a legacy migration alongside a newer card) and the
+  // business wants them combined into ONE card: every balance
+  // (main/bonus/tickets/play-time) added onto a single surviving
+  // card, and every other card reset so it disappears from the app
+  // as an active card - same "detach + zero + unassigned" meaning
+  // resetCard() above already uses, just applied to several cards at
+  // once and WITHOUT resetCard's "customer relocated" side effect of
+  // soft-deleting the customer record (the customer isn't going
+  // anywhere here - only their duplicate cards are).
+  //
+  // Deliberately its own method rather than looping resetCard() +
+  // rechargeCard(): it needs all source cards locked and zeroed AND
+  // the target credited as ONE atomic transaction (a crash halfway
+  // through must not leave balance sitting on neither card), and it
+  // needs a single merge_credit WalletTransaction recording the
+  // combined total, not one recharge-shaped entry per source card
+  // (which would also wrongly count as revenue).
+  async mergeCards(creator: CreatorContext, data: MergeCardsDTO) {
+    const { targetCardId, sourceCardIds } = data;
+
+    if (sourceCardIds.includes(targetCardId)) {
+      throw new BadRequestError(
+        "The surviving card can't also be one of the cards being merged away",
+      );
+    }
+    // De-dupe defensively - the frontend shouldn't send the same card
+    // twice, but this must still behave correctly (not double-count
+    // a balance) if it somehow does.
+    const uniqueSourceIds = [...new Set(sourceCardIds)];
+
+    return sequelize.transaction(async (transaction) => {
+      const target = await cardRepository.findByIdForUpdate(
+        creator.tenantId,
+        targetCardId,
+        transaction,
+      );
+      if (!target) throw new NotFoundError("Surviving card not found");
+      if (target.cardType !== "customer") {
+        throw new BadRequestError("Only customer cards can be merged");
+      }
+      if (target.status !== "active") {
+        throw new BadRequestError(
+          "The surviving card must be active to receive the merged balance",
+        );
+      }
+      if (!target.customerId) {
+        throw new BadRequestError("The surviving card has no customer on it");
+      }
+      await this.assertLocationAllowed(creator, target.issuedLocationId);
+
+      let addMain = 0;
+      let addBonus = 0;
+      let addTickets = 0;
+      let addTimePlay = 0;
+      const mergedCardIds: string[] = [];
+      const mergedRfids: string[] = [];
+
+      for (const sourceId of uniqueSourceIds) {
+        const source = await cardRepository.findByIdForUpdate(
+          creator.tenantId,
+          sourceId,
+          transaction,
+        );
+        if (!source) throw new NotFoundError(`Card ${sourceId} not found`);
+        if (source.cardType !== "customer") {
+          throw new BadRequestError("Only customer cards can be merged");
+        }
+        if (source.customerId !== target.customerId) {
+          throw new BadRequestError(
+            "All cards being merged away must belong to the same customer as the surviving card",
+          );
+        }
+        if (source.status === "unassigned") {
+          throw new BadRequestError(
+            `Card ${source.rfidUid} is already unassigned - nothing to merge`,
+          );
+        }
+
+        addMain += parseFloat(source.mainBalance);
+        addBonus += parseFloat(source.bonusBalance);
+        addTickets += source.ticketBalance;
+        addTimePlay += parseFloat(source.timePlayBalance);
+        mergedCardIds.push(source.id);
+        mergedRfids.push(source.rfidUid);
+
+        // Same shape resetCard() already uses to retire a card -
+        // detach from the customer, zero every balance, mark
+        // unassigned - just without resetCard's extra step of
+        // soft-deleting the customer record, since the customer here
+        // is staying, not leaving.
+        await source.update(
+          {
+            customerId: null,
+            mainBalance: "0.00",
+            bonusBalance: "0.00",
+            ticketBalance: 0,
+            timePlayBalance: "0.00",
+            status: "unassigned",
+            assignedAt: null,
+            previousCardId: null,
+          } as any,
+          { transaction },
+        );
+      }
+
+      const newMain = (parseFloat(target.mainBalance) + addMain).toFixed(2);
+      const newBonus = (parseFloat(target.bonusBalance) + addBonus).toFixed(2);
+      const newTickets = target.ticketBalance + addTickets;
+      const newTimePlay = (
+        parseFloat(target.timePlayBalance) + addTimePlay
+      ).toFixed(2);
+
+      await target.update(
+        {
+          mainBalance: newMain,
+          bonusBalance: newBonus,
+          ticketBalance: newTickets,
+          timePlayBalance: newTimePlay,
+        } as any,
+        { transaction },
+      );
+
+      // Only write the audit transaction if something actually moved -
+      // merging in an already-zero-balance card still retires it, but
+      // doesn't need an empty "credited ₹0" row cluttering the card's
+      // history.
+      if (addMain > 0 || addBonus > 0 || addTickets > 0) {
+        await walletTransactionRepository.createWithinTransaction(
+          creator.tenantId,
+          {
+            cardId: target.id,
+            locationId: target.issuedLocationId,
+            cashierId: creator.userId,
+            type: "merge_credit" as const,
+            amountMain: addMain.toFixed(2),
+            amountBonus: addBonus.toFixed(2),
+            amountTickets: addTickets,
+            discountPct: "0.00",
+            finalAmount: "0.00",
+            paymentMode: null,
+            packageId: null,
+            referenceId: uuidv4(),
+            receiptNumber: null,
+            balanceAfterMain: newMain,
+            balanceAfterBonus: newBonus,
+            balanceAfterTickets: newTickets,
+            // NOTE - WalletTransaction has no generic free-text
+            // "remarks" column (only reversalRemarks/
+            // paymentModeEditReason, both specific to those actions),
+            // so data.remarks isn't persisted here. If per-merge notes
+            // ever matter for audit, that needs its own migration -
+            // flagging rather than silently writing to a field that
+            // doesn't exist and would just be dropped.
+          } as any,
+          transaction,
+        );
+      }
+
+      return {
+        targetCardId: target.id,
+        mergedCardIds,
+        newBalances: {
+          mainBalance: newMain,
+          bonusBalance: newBonus,
+          ticketBalance: newTickets,
+          timePlayBalance: newTimePlay,
+        },
+      };
+    });
   }
 
   async issueCard(creator: CreatorContext, data: IssueCardDTO) {
@@ -24516,6 +24754,7 @@ class CardService {
       "refund",
       "reissue_fee",
       "migration_credit",
+      "merge_credit", // NEW - card-merge balance credit, same bucket as migration_credit
       "adjustment",
     ]);
 
