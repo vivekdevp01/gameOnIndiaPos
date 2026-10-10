@@ -280,6 +280,288 @@
 
 // export default deviceRouter;
 
+// // src/routes/v1/device.route.ts
+// import express from "express";
+// import multer from "multer";
+// import {
+//   listDevicesHandler,
+//   listUnlistedDevicesHandler,
+//   createDeviceHandler,
+//   updateDeviceHandler,
+//   deleteDeviceHandler,
+//   updateDeviceThemeHandler,
+// } from "../../controllers/device.controller";
+// import { authenticate } from "../../middlewares/authenticate.middleware";
+// import { authorize } from "../../middlewares/authorize.middleware";
+
+// const deviceRouter = express.Router();
+// deviceRouter.use(authenticate);
+
+// const upload = multer({ storage: multer.memoryStorage() });
+
+// /**
+//  * @openapi
+//  * /devices/unlisted:
+//  *   get:
+//  *     summary: Devices seen calling the reader-gateway that aren't registered yet
+//  *     description: A reader with an unrecognized deviceId gets parked here (keyed by macAddress, when known) instead of erroring outright - ready to be claimed via POST /devices once you know its deviceId and give it a name/price.
+//  *     tags: [Devices]
+//  *     security:
+//  *       - bearerAuth: []
+//  *     responses:
+//  *       200:
+//  *         description: List of unregistered devices seen so far
+//  */
+// // IMPORTANT: registered before "/" and any "/:id"-style routes -
+// // Express matches routes in order, and "/:id" would otherwise never
+// // let "/unlisted" through as a literal path.
+// deviceRouter.get("/unlisted", listUnlistedDevicesHandler);
+
+// /**
+//  * @openapi
+//  * /devices:
+//  *   get:
+//  *     summary: List every registered device - branch-scoped for admins/cashiers, tenant-wide for super admin
+//  *     tags: [Devices]
+//  *     security:
+//  *       - bearerAuth: []
+//  *     responses:
+//  *       200:
+//  *         description: List of registered devices
+//  */
+// deviceRouter.get("/", listDevicesHandler);
+
+// /**
+//  * @openapi
+//  * /devices:
+//  *   post:
+//  *     summary: Register a new device - tenant_super_admin or location_admin only
+//  *     description: For reader-protocol devices, deviceId must match the vendor's device identifier exactly (the value the physical reader sends as "deviceId" in every request) - this is how the reader-gateway looks the device up, separately from macAddress.
+//  *     tags: [Devices]
+//  *     security:
+//  *       - bearerAuth: []
+//  *     requestBody:
+//  *       required: true
+//  *       content:
+//  *         application/json:
+//  *           schema:
+//  *             type: object
+//  *             required: [name, macAddress, locationId, price, deviceId]
+//  *             properties:
+//  *               name:
+//  *                 type: string
+//  *                 example: Card Reader - Front Counter
+//  *               macAddress:
+//  *                 type: string
+//  *                 example: "02-05-EF-51-18-74"
+//  *               locationId:
+//  *                 type: string
+//  *                 format: uuid
+//  *               price:
+//  *                 type: number
+//  *                 example: 2.5
+//  *               deviceId:
+//  *                 type: string
+//  *                 example: ABCDEF
+//  *               machineNo:
+//  *                 type: string
+//  *                 example: "50"
+//  *               secretKey:
+//  *                 type: string
+//  *                 example: "9f8e7d6c5b4a3210"
+//  *               balanceCheckDevice:
+//  *                 type: integer
+//  *                 enum: [0, 1, 2, 3]
+//  *                 description: "0=normal pay-to-play, 1=balance-check-only kiosk, 2=ticket-deposit machine (Only Save Ticket), 3=choose-option"
+//  *                 example: 0
+//  *               ticketType:
+//  *                 type: integer
+//  *                 enum: [0, 1, 2]
+//  *                 description: "0=E-ticket, 1=Physical ticket, 2=Gift"
+//  *                 example: 1
+//  *               dbpInterval:
+//  *                 type: integer
+//  *                 description: Seconds between the reader's own GET_BPARAM polls
+//  *                 example: 60
+//  *               numberOfPulses:
+//  *                 type: integer
+//  *                 example: 1
+//  *     responses:
+//  *       201:
+//  *         description: Device registered
+//  *       400:
+//  *         description: You can only add devices to your own branch, or this deviceId is already registered
+//  *       403:
+//  *         description: Not authorized (cashiers cannot add devices)
+//  */
+// deviceRouter.post(
+//   "/",
+//   authorize("tenant_super_admin", "location_admin"),
+//   createDeviceHandler,
+// );
+
+// /**
+//  * @openapi
+//  * /devices/{id}:
+//  *   patch:
+//  *     summary: Update a device's price, status, or reader-protocol config
+//  *     description: The reader-gateway protocol is pull-based - the physical reader polls GET_BPARAM/DEV_INFO on its own. There is no push/sync step; whatever you change here takes effect on the reader's next poll automatically.
+//  *     tags: [Devices]
+//  *     security:
+//  *       - bearerAuth: []
+//  *     parameters:
+//  *       - in: path
+//  *         name: id
+//  *         required: true
+//  *         schema:
+//  *           type: string
+//  *           format: uuid
+//  *     requestBody:
+//  *       required: true
+//  *       content:
+//  *         application/json:
+//  *           schema:
+//  *             type: object
+//  *             properties:
+//  *               name:
+//  *                 type: string
+//  *               price:
+//  *                 type: number
+//  *               status:
+//  *                 type: string
+//  *                 enum: [active, inactive]
+//  *               machineNo:
+//  *                 type: string
+//  *               secretKey:
+//  *                 type: string
+//  *               balanceCheckDevice:
+//  *                 type: integer
+//  *                 enum: [0, 1, 2, 3]
+//  *               ticketType:
+//  *                 type: integer
+//  *                 enum: [0, 1, 2]
+//  *                 description: "0=E-ticket, 1=Physical ticket, 2=Gift"
+//  *               dbpInterval:
+//  *                 type: integer
+//  *               numberOfPulses:
+//  *                 type: integer
+//  *     responses:
+//  *       200:
+//  *         description: Device updated - takes effect on the reader's next GET_BPARAM/DEV_INFO poll
+//  *       403:
+//  *         description: Not authorized (cashiers cannot update devices)
+//  *       404:
+//  *         description: Device not found
+//  */
+// deviceRouter.patch(
+//   "/:id",
+//   authorize("tenant_super_admin", "location_admin"),
+//   updateDeviceHandler,
+// );
+
+// /**
+//  * @openapi
+//  * /devices/{id}:
+//  *   delete:
+//  *     summary: Permanently remove a device - tenant_super_admin or location_admin only
+//  *     description: Only succeeds for a device with NO play/ticket history (device_ticket_events, card_game_entitlements, soft_play_sessions all block it, to protect existing reports). For a device that's ever been used, disable it instead - PATCH /devices/{id} with status "inactive" - which stops it accepting plays/ticket-outs without losing its history. Once deleted, the deviceId is free again - that physical reader's next poll (e.g. DEV_INFO) is treated exactly like a brand-new, never-registered reader and it reappears under GET /devices/unlisted on its own.
+//  *     tags: [Devices]
+//  *     security:
+//  *       - bearerAuth: []
+//  *     parameters:
+//  *       - in: path
+//  *         name: id
+//  *         required: true
+//  *         schema:
+//  *           type: string
+//  *           format: uuid
+//  *     responses:
+//  *       200:
+//  *         description: Device deleted - its deviceId is free again and the reader will reappear as unlisted on its next poll
+//  *       400:
+//  *         description: This device has play/ticket history and can't be deleted - disable it instead
+//  *       403:
+//  *         description: Not authorized (cashiers cannot delete devices)
+//  *       404:
+//  *         description: Device not found
+//  */
+// deviceRouter.delete(
+//   "/:id",
+//   authorize("tenant_super_admin", "location_admin"),
+//   deleteDeviceHandler,
+// );
+
+// /**
+//  * @openapi
+//  * /devices/{id}/theme:
+//  *   patch:
+//  *     summary: Upload/update a device's logo, background, idle-ad images and sound/ad settings
+//  *     description: Feeds directly into getDeviceTheme (§3.7) and DownloadImg (§3.8) - the reader picks up whatever's set here on its next getDeviceTheme poll. All fields optional; send only what you're changing.
+//  *     tags: [Devices]
+//  *     security:
+//  *       - bearerAuth: []
+//  *     parameters:
+//  *       - in: path
+//  *         name: id
+//  *         required: true
+//  *         schema:
+//  *           type: string
+//  *           format: uuid
+//  *     requestBody:
+//  *       required: true
+//  *       content:
+//  *         multipart/form-data:
+//  *           schema:
+//  *             type: object
+//  *             properties:
+//  *               logo:
+//  *                 type: string
+//  *                 format: binary
+//  *                 description: Recommended 200x200px, under 65KB
+//  *               background:
+//  *                 type: string
+//  *                 format: binary
+//  *                 description: Must be 480x800px, under 100KB
+//  *               ads:
+//  *                 type: array
+//  *                 items:
+//  *                   type: string
+//  *                   format: binary
+//  *                 description: Up to 3 idle-ad images, each 480x800px, under 100KB
+//  *               frontColor:
+//  *                 type: string
+//  *                 example: "#FFFFFF"
+//  *               idleAdState:
+//  *                 type: integer
+//  *                 enum: [0, 1]
+//  *               idleAdInterval:
+//  *                 type: integer
+//  *                 example: 3
+//  *               soundCoin:
+//  *                 type: integer
+//  *                 enum: [0, 1]
+//  *               soundTicket:
+//  *                 type: integer
+//  *                 enum: [0, 1]
+//  *     responses:
+//  *       200:
+//  *         description: Theme updated
+//  *       404:
+//  *         description: Device not found
+//  */
+// deviceRouter.patch(
+//   "/:id/theme",
+//   authorize("tenant_super_admin", "location_admin"),
+//   upload.fields([
+//     { name: "logo", maxCount: 1 },
+//     { name: "background", maxCount: 1 },
+//     { name: "ads", maxCount: 3 },
+//   ]),
+//   updateDeviceThemeHandler,
+// );
+
+// export default deviceRouter;
+
 // // // // src/routes/v1/device.route.ts
 // // // import express from "express";
 // // // import {
@@ -1839,7 +2121,15 @@ deviceRouter.patch(
  */
 deviceRouter.get(
   "/:id/stock",
-  authorize("tenant_super_admin", "location_admin"),
+  // FIXED - this was tenant_super_admin/location_admin only, so a
+  // cashier's GET request here always 403'd. The frontend's per-card
+  // DeviceStockBadges on the Devices page treated that error exactly
+  // like genuinely-empty stock, so every device showed "No
+  // ticket/gift stock loaded" to a cashier regardless of the truth.
+  // Cashiers only ever READ this (loading stock and the low-stock
+  // alert list below both stay admin-only, unchanged), so giving them
+  // real-count visibility here carries no extra risk.
+  authorize("tenant_super_admin", "location_admin", "cashier"),
   getDeviceStockHandler,
 );
 
