@@ -199,7 +199,7 @@
 //         {
 //           balanceCheckDevice: 3,
 //           scTmpId: "0",
-//           scTmpTxtId00: "Swipe your",
+//           scTmpTxtId00: "Tap Your",
 //           scTmpTxtId01: "Card to Play",
 //           ledLightColor: "0,0,0",
 //         },
@@ -212,7 +212,7 @@
 //         {
 //           balanceCheckDevice: 0,
 //           scTmpId: "0",
-//           scTmpTxtId00: "Tap Card",
+//           scTmpTxtId00: "Tap Your",
 //           scTmpTxtId01: "Card to Play",
 //           scTmpTxtId02: `Price:${device.price}`,
 //           scTmpTxtId03: `VIP:${device.vipPrice}`,
@@ -404,6 +404,13 @@
 //     }
 
 //     if (device.balanceCheckDevice === 1) {
+//       // Template 6 only has 4 label/value slots, so TimePlay Balance
+//       // isn't shown on this one screen - it's still tracked and
+//       // visible everywhere else. "Points" wording used here (not
+//       // "Balance") since these are points, not currency.
+//       const totalPoints = (
+//         parseFloat(card.mainBalance) + parseFloat(card.bonusBalance)
+//       ).toFixed(2);
 //       return wrap(
 //         {
 //           deviceId: device.deviceId,
@@ -411,13 +418,13 @@
 //           cardNo: card.rfidUid,
 //           name,
 //           scTmpId: "6",
-//           scTmpTxtId60: "Cash Balance",
+//           scTmpTxtId60: "Main Points",
 //           scTmpTxtId61: `${card.mainBalance}`,
-//           scTmpTxtId62: "BonusBalance",
+//           scTmpTxtId62: "Bonus Points",
 //           scTmpTxtId63: `${card.bonusBalance}`,
-//           scTmpTxtId64: "TimePlay Balance",
-//           scTmpTxtId65: `${card.timePlayBalance ?? 0}`,
-//           scTmpTxtId66: "Ticket Balance",
+//           scTmpTxtId64: "Total Points",
+//           scTmpTxtId65: totalPoints,
+//           scTmpTxtId66: "Total Tickets",
 //           scTmpTxtId67: `${card.ticketBalance ?? 0}`,
 //           ledLightColor: "0,255,0",
 //           displayTime: 5,
@@ -462,8 +469,8 @@
 //         scTmpTxtId20: "Have fun",
 //         scTmpTxtId21: "Playing",
 //         scTmpTxtId22: isVip
-//           ? `VIP Card Balance: ${balanceAfterThisPlay}`
-//           : `Card Balance: ${balanceAfterThisPlay}`,
+//           ? `VIP Card Points: ${balanceAfterThisPlay}`
+//           : `Card Points: ${balanceAfterThisPlay}`,
 //         ledLightColor: "0,255,0",
 //         displayTime: 3,
 //       },
@@ -1190,6 +1197,10 @@ import { signResponseResult } from "../utils/helpers/sign.helper";
 import cardGameEntitlementRepository from "../repositories/cardGameEntitlement.repository";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import s3Client, { S3_BUCKET } from "../config/s3.config";
+// NEW (Phase 3, per-device ticket/gift stock) - winTickets() below
+// calls this to auto-deduct the device's own loaded stock whenever a
+// customer wins tickets/a gift from it.
+import deviceStockService from "./devicestock.service";
 
 const DEFAULT_DEVICE_CONFIG = {
   scErrorTxtId0: "OUT OF",
@@ -1917,6 +1928,55 @@ class ReaderGatewayService {
       // here. Any OTHER error is logged above but deliberately does
       // NOT stop the rest of this function - the device still needs
       // its normal response below regardless.
+    }
+
+    // NEW (Phase 3) - auto-deduct this device's own loaded ticket/
+    // gift stock, if any is being tracked for it. Deliberately its
+    // OWN try/catch, completely separate from the DeviceTicketEvent
+    // one above - a problem here (a bad DB connection, an unexpected
+    // data shape, anything) must NEVER stop or alter the response
+    // sent back to the physical reader. The reader doesn't know or
+    // care that this feature exists; it should behave identically
+    // whether this call succeeds, no-ops ("not_tracked" - the normal
+    // case for most devices), or fails outright.
+    try {
+      const deductionResult = await deviceStockService.deductForWin(
+        device.tenantId,
+        device.id,
+        (body.ticketType as 0 | 1 | 2) ?? 1,
+        body.ticketsWon,
+        String(body.requestId),
+      );
+      if (deductionResult.reason === "ambiguous_multiple_items") {
+        // Genuinely ambiguous, not a bug - see deviceStock.service.ts's
+        // own comment on deductForWin. Logged so a manager can
+        // reconcile this device's stock manually rather than it
+        // silently drifting out of sync.
+        logger.warn(
+          "[ReaderGateway] WIN_TICKETS: device has more than one matching stock item loaded - could not auto-deduct, needs manual reconciliation",
+          { deviceId: device.deviceId, requestId: body.requestId },
+        );
+      } else if (deductionResult.clamped) {
+        // The device reported winning more than its tracked stock
+        // actually had - deduction was floored at 0 rather than going
+        // negative. Logged as a discrepancy to reconcile, not hidden.
+        logger.warn(
+          "[ReaderGateway] WIN_TICKETS: device stock ran out mid-deduction (clamped at 0) - reported win exceeded tracked stock",
+          { deviceId: device.deviceId, requestId: body.requestId },
+        );
+      }
+    } catch (err: any) {
+      logger.error(
+        "[ReaderGateway] WIN_TICKETS: device stock auto-deduct failed",
+        {
+          deviceId: device.deviceId,
+          requestId: body.requestId,
+          errorName: err?.name,
+          errorMessage: err?.message,
+        },
+      );
+      // Deliberately swallowed - see comment above. The reader's
+      // response below must go out regardless of this failing.
     }
 
     // UNCHANGED below this point - the E-ticket (cardNo present)
