@@ -1,4 +1,6 @@
 // // export default new CardService();
+
+// // export default new CardService();
 // import { Transaction, Op } from "sequelize";
 // import { v4 as uuidv4 } from "uuid";
 // import cardRepository from "../repositories/card.repository";
@@ -3620,6 +3622,13 @@
 //           totalETicketsWon: 0,
 //           totalPhysicalTicketsWon: 0,
 //           totalGiftsWon: 0,
+//           // NEW - keep the empty-case shape consistent with the
+//           // ticket/gift-event-count and average fields added to the
+//           // main return path below.
+//           totalTicketWinEvents: 0,
+//           totalGiftWinEvents: 0,
+//           avgTicketsPerWin: 0,
+//           avgGiftsPerWin: 0,
 //         },
 //         games: [],
 //         pagination: {
@@ -3653,17 +3662,32 @@
 //         totalPlays: number;
 //         totalRevenue: number;
 //         cardIds: Set<string>;
+//         // FIXED - this used to be the SUM of e-tickets + physical
+//         // tickets + gifts, which silently blended two different kinds
+//         // of reward into one "tickets won" number (a gift is not a
+//         // ticket). It is now ONLY e-tickets + physical tickets.
+//         // Gifts are reported purely through giftsWon below and are
+//         // never added in here.
 //         totalTicketsWon: number;
+//         // FIXED - this used to count every ticket_event row
+//         // regardless of type (ticket OR gift), which made
+//         // avgTicketsPerEvent (totalTicketsWon / ticketWinEvents) an
+//         // average across mixed event types. Now counts ONLY
+//         // ticketType 0/1 events, so it pairs correctly with
+//         // totalTicketsWon above.
 //         ticketWinEvents: number;
+//         // NEW - the gift-only counterpart to ticketWinEvents, so
+//         // gifts get their own average instead of being folded into
+//         // the ticket average.
+//         giftWinEvents: number;
 //         // NEW - per-device, per-ticketType breakdown (Ver23 vendor
 //         // doc adds ticketType=2 "Gift" alongside the existing 0=
-//         // E-ticket/1=Physical). Tracked separately from
-//         // totalTicketsWon (which stays the sum of all three) so this
-//         // report can answer "how many PHYSICAL tickets did THIS
-//         // machine dispense" and "how many GIFTS did THIS machine give
-//         // out" on their own - the actual numbers needed to restock
-//         // ticket paper / prize inventory per machine, which a single
-//         // mixed total could never show.
+//         // E-ticket/1=Physical). Tracked separately so this report can
+//         // answer "how many PHYSICAL tickets did THIS machine
+//         // dispense" and "how many GIFTS did THIS machine give out" on
+//         // their own - the actual numbers needed to restock ticket
+//         // paper / prize inventory per machine, which a single mixed
+//         // total could never show.
 //         eTicketsWon: number;
 //         physicalTicketsWon: number;
 //         giftsWon: number;
@@ -3677,6 +3701,7 @@
 //           cardIds: new Set(),
 //           totalTicketsWon: 0,
 //           ticketWinEvents: 0,
+//           giftWinEvents: 0,
 //           eTicketsWon: 0,
 //           physicalTicketsWon: 0,
 //           giftsWon: 0,
@@ -3702,13 +3727,23 @@
 //       // events) is the actual useful number, and it can legitimately
 //       // be anything (5, 25, 100...) depending on how that machine's
 //       // games pay out.
-//       g.totalTicketsWon += t.ticketsWon ?? 0;
-//       g.ticketWinEvents += 1;
+//       // FIXED - gifts (ticketType 2) are tracked ONLY in giftsWon /
+//       // giftWinEvents below, never added into totalTicketsWon /
+//       // ticketWinEvents. Some games pay no gifts at all, some pay no
+//       // tickets at all - keeping the two totals separate lets both
+//       // cases show correctly instead of one masking the other.
+//       if (t.ticketType === 0 || t.ticketType === 1) {
+//         g.totalTicketsWon += t.ticketsWon ?? 0;
+//         g.ticketWinEvents += 1;
+//       } else if (t.ticketType === 2) {
+//         g.giftWinEvents += 1;
+//       }
 //       // NEW - the same count, split out by ticketType. An event's
 //       // ticketType is always exactly one of 0/1/2 (DeviceTicketEvent's
 //       // own TINYINT column, defaultValue 1), so exactly one of these
 //       // three increments per event - eTicketsWon +
-//       // physicalTicketsWon + giftsWon always equals totalTicketsWon.
+//       // physicalTicketsWon always equals totalTicketsWon, and
+//       // giftsWon is tracked fully separately.
 //       if (t.ticketType === 0) g.eTicketsWon += t.ticketsWon ?? 0;
 //       else if (t.ticketType === 1) g.physicalTicketsWon += t.ticketsWon ?? 0;
 //       else if (t.ticketType === 2) g.giftsWon += t.ticketsWon ?? 0;
@@ -3724,8 +3759,14 @@
 //           totalPlays: g.totalPlays,
 //           totalRevenue: Number(g.totalRevenue.toFixed(2)),
 //           uniqueCards: g.cardIds.size,
+//           // FIXED - totalTicketsWon is now ticket-only (e+physical);
+//           // gifts never get folded in here. ticketWinEvents is now
+//           // the matching ticket-only event count.
 //           totalTicketsWon: g.totalTicketsWon,
 //           ticketWinEvents: g.ticketWinEvents,
+//           // NEW - the gift-only event count, so the frontend can show
+//           // a gift average without mixing it with the ticket average.
+//           giftWinEvents: g.giftWinEvents,
 //           // NEW - per-device breakdown by ticketType, for inventory:
 //           // exactly how many physical tickets and how many gifts THIS
 //           // machine has dispensed, separate from e-tickets (which
@@ -3739,10 +3780,18 @@
 //           // others", which neither totalTicketsWon nor ticketWinEvents
 //           // alone can show (a busy machine naturally has a bigger
 //           // total without being more generous per win). 0 events is
-//           // 0, not a divide-by-zero NaN.
+//           // 0, not a divide-by-zero NaN. FIXED - this is now a pure
+//           // ticket-only average (gifts no longer blend into it).
 //           avgTicketsPerEvent:
 //             g.ticketWinEvents > 0
 //               ? Number((g.totalTicketsWon / g.ticketWinEvents).toFixed(2))
+//               : 0,
+//           // NEW - the gift-only counterpart. Some games pay no gifts
+//           // at all, which correctly shows as 0 here rather than being
+//           // invisible inside a blended average.
+//           avgGiftsPerEvent:
+//             g.giftWinEvents > 0
+//               ? Number((g.giftsWon / g.giftWinEvents).toFixed(2))
 //               : 0,
 //         };
 //       })
@@ -3765,6 +3814,9 @@
 //           allGames.reduce((sum, g) => sum + g.totalRevenue, 0).toFixed(2),
 //         ),
 //         totalDevices: allGames.length,
+//         // FIXED - tenant-wide totalTicketsWon is now ticket-only
+//         // (e+physical). Gifts are reported purely via totalGiftsWon
+//         // below and are never summed in here anymore.
 //         totalTicketsWon: allGames.reduce(
 //           (sum, g) => sum + g.totalTicketsWon,
 //           0,
@@ -3778,15 +3830,40 @@
 //           0,
 //         ),
 //         totalGiftsWon: allGames.reduce((sum, g) => sum + g.giftsWon, 0),
-//         // NEW - tenant-wide "ticket win events" count, so the
-//         // frontend can show an overall average (total ÷ events)
-//         // alongside each individual device's own average, for
-//         // comparing "is THIS machine's average higher/lower than
-//         // the branch's typical machine."
+//         // FIXED - tenant-wide "ticket win events" count is now
+//         // ticket-only (type 0/1), matching totalTicketsWon above.
 //         totalTicketWinEvents: allGames.reduce(
 //           (sum, g) => sum + g.ticketWinEvents,
 //           0,
 //         ),
+//         // NEW - the gift-only counterpart, so the frontend can show
+//         // an overall gift average without mixing it with the ticket
+//         // average.
+//         totalGiftWinEvents: allGames.reduce(
+//           (sum, g) => sum + g.giftWinEvents,
+//           0,
+//         ),
+//         // NEW - tenant-wide ticket-only average (total tickets ÷
+//         // ticket events), computed from the ticket-only figures above
+//         // rather than any blended total.
+//         avgTicketsPerWin: (() => {
+//           const events = allGames.reduce(
+//             (sum, g) => sum + g.ticketWinEvents,
+//             0,
+//           );
+//           const tickets = allGames.reduce(
+//             (sum, g) => sum + g.totalTicketsWon,
+//             0,
+//           );
+//           return events > 0 ? Number((tickets / events).toFixed(2)) : 0;
+//         })(),
+//         // NEW - the gift-only counterpart average, kept fully
+//         // separate from avgTicketsPerWin above.
+//         avgGiftsPerWin: (() => {
+//           const events = allGames.reduce((sum, g) => sum + g.giftWinEvents, 0);
+//           const gifts = allGames.reduce((sum, g) => sum + g.giftsWon, 0);
+//           return events > 0 ? Number((gifts / events).toFixed(2)) : 0;
+//         })(),
 //       },
 //       games,
 //       pagination: { total, page, pageSize, totalPages },
@@ -3831,17 +3908,50 @@
 
 //     const txs = await WalletTransaction.findAll({ where });
 
-//     if (txs.length === 0) {
+//     // NEW - the per-device aggregate above (playCount/totalSpent/
+//     // lastPlayedAt) stays exactly as it was - the user explicitly
+//     // wants to KEEP it. This is an ADDITIONAL query, for the new
+//     // detailed play-by-play history: every individual e-ticket win
+//     // credited to THIS card (type "ticket_credit", which always
+//     // carries a deviceId per the readerGateway crediting path - see
+//     // that file's WIN_TICKETS handler), so each play row below can
+//     // show "this specific play won N e-tickets" when one happened.
+//     // Physical tickets/gifts are NEVER attributable to a card - the
+//     // device only sends a cardNo for E-ticket wins (ticketType=0);
+//     // physical/gift wins (ticketType=1/2) arrive with no cardNo at
+//     // all per the vendor's own protocol doc, so they can only ever
+//     // show up in the tenant/branch-wide Game Report, never here.
+//     const creditWhere: any = {
+//       tenantId: creator.tenantId,
+//       cardId,
+//       type: "ticket_credit",
+//       deviceId: { [Op.ne]: null },
+//     };
+//     if (where.createdAt) creditWhere.createdAt = where.createdAt;
+//     if (where.locationId) creditWhere.locationId = where.locationId;
+//     const ticketCredits = await WalletTransaction.findAll({
+//       where: creditWhere,
+//     });
+
+//     if (txs.length === 0 && ticketCredits.length === 0) {
 //       return {
 //         cardId,
 //         rfidUid: card.rfidUid,
 //         totalPlays: 0,
 //         uniqueGames: 0,
 //         games: [],
+//         // NEW - empty-case shape for the new detailed history, kept
+//         // consistent with the populated path below.
+//         playHistory: [],
 //       };
 //     }
 
-//     const deviceIds = [...new Set(txs.map((t) => t.deviceId))] as string[];
+//     const deviceIds = [
+//       ...new Set([
+//         ...txs.map((t) => t.deviceId),
+//         ...ticketCredits.map((t) => t.deviceId),
+//       ]),
+//     ] as string[];
 //     // FIXED - every other device lookup in this file scopes by
 //     // tenantId; this one didn't. Not exploitable today (deviceIds
 //     // comes from already tenant-filtered rows above), but it's the
@@ -3887,15 +3997,113 @@
 //       })
 //       .sort((a, b) => b.playCount - a.playCount);
 
+//     // NEW - detailed, timestamped history of every individual play by
+//     // this card: "5 tap kiye to kaunsa tap kitne baje hua" - every
+//     // single play, with its own exact time, device and amount, plus
+//     // the e-ticket win on that specific play if one happened. Each
+//     // "deduct" transaction is one play; if an e-ticket win was
+//     // credited on the SAME device within a few seconds (the win is
+//     // logged as a separate WalletTransaction row right after the
+//     // deduct, by the same WIN_TICKETS call), that win's ticket count
+//     // is attached to the play row it belongs to instead of appearing
+//     // as a disconnected second line. Any ticket_credit rows that can't
+//     // be matched to a play this way (e.g. the matching deduct fell
+//     // outside the requested date range) are still included as their
+//     // own rows, so no e-ticket win is ever silently dropped from the
+//     // history.
+//     const creditsByDevice = new Map<string, typeof ticketCredits>();
+//     for (const c of ticketCredits) {
+//       const list = creditsByDevice.get(c.deviceId as string) ?? [];
+//       list.push(c);
+//       creditsByDevice.set(c.deviceId as string, list);
+//     }
+//     const usedCreditIds = new Set<string>();
+//     const playHistory: Array<{
+//       playedAt: Date;
+//       deviceId: string;
+//       deviceName: string;
+//       machineNo: string | null;
+//       amountSpent: number;
+//       eTicketsWon: number;
+//     }> = [];
+//     for (const t of txs) {
+//       const deviceId = t.deviceId as string;
+//       const device = deviceMap.get(deviceId);
+//       // A win is credited by the SAME WIN_TICKETS call that follows
+//       // this play's deduction, so it lands within a few seconds of
+//       // it - matching the closest not-yet-used credit on the same
+//       // device within a short window is far more reliable than
+//       // assuming array order, since the two queries are independent.
+//       const candidates = (creditsByDevice.get(deviceId) ?? []).filter(
+//         (c) => !usedCreditIds.has(c.id),
+//       );
+//       let eTicketsWon = 0;
+//       if (candidates.length > 0) {
+//         const playTime = new Date(t.createdAt).getTime();
+//         let best: (typeof candidates)[number] | null = null;
+//         let bestDiff = Infinity;
+//         for (const c of candidates) {
+//           const diff = Math.abs(new Date(c.createdAt).getTime() - playTime);
+//           // 30s is comfortably wider than a single WIN_TICKETS call's
+//           // round trip after the deduct, while still being far too
+//           // narrow to accidentally match a different play.
+//           if (diff <= 30000 && diff < bestDiff) {
+//             best = c;
+//             bestDiff = diff;
+//           }
+//         }
+//         if (best) {
+//           eTicketsWon = best.amountTickets ?? 0;
+//           usedCreditIds.add(best.id);
+//         }
+//       }
+//       playHistory.push({
+//         playedAt: t.createdAt,
+//         deviceId,
+//         deviceName: device?.name ?? "Unknown device",
+//         machineNo: device?.machineNo ?? null,
+//         amountSpent: Number(parseFloat(t.finalAmount || "0").toFixed(2)),
+//         eTicketsWon,
+//       });
+//     }
+//     // Any ticket_credit rows that didn't match a play (deduct fell
+//     // outside the filtered date range, etc.) still get their own row
+//     // rather than being dropped.
+//     for (const c of ticketCredits) {
+//       if (usedCreditIds.has(c.id)) continue;
+//       const deviceId = c.deviceId as string;
+//       const device = deviceMap.get(deviceId);
+//       playHistory.push({
+//         playedAt: c.createdAt,
+//         deviceId,
+//         deviceName: device?.name ?? "Unknown device",
+//         machineNo: device?.machineNo ?? null,
+//         amountSpent: 0,
+//         eTicketsWon: c.amountTickets ?? 0,
+//       });
+//     }
+//     playHistory.sort(
+//       (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime(),
+//     );
+
 //     return {
 //       cardId,
 //       rfidUid: card.rfidUid,
 //       totalPlays: games.reduce((sum, g) => sum + g.playCount, 0),
 //       uniqueGames: games.length,
 //       games,
+//       // NEW - the full detailed play-by-play history, newest first.
+//       // Physical ticket/gift wins are never included here - the
+//       // hardware never sends a cardNo for those (ticketType=1/2), so
+//       // there is no way to ever know which customer won them. Only
+//       // E-ticket wins (ticketType=0) can be tied to a card, which is
+//       // exactly what eTicketsWon on each row reflects.
+//       playHistory,
 //     };
 //   }
 // }
+
+// export default new CardService();
 
 // export default new CardService();
 
@@ -7774,7 +7982,19 @@ class CardService {
   async getCardGameSummary(
     creator: CreatorContext,
     cardId: string,
-    filters: { startDate?: string; endDate?: string } = {},
+    filters: {
+      startDate?: string;
+      endDate?: string;
+      // NEW - playHistory below has no date-range scoping of its own
+      // when startDate/endDate are both omitted ("All Time") - a card
+      // that's been played thousands of times would otherwise return
+      // every single play in one response. This caps how many of the
+      // newest rows are actually returned; playHistoryTotal (added to
+      // the response below) tells the frontend the real total so it
+      // can offer "load more" instead of silently truncating with no
+      // indication anything was cut.
+      playHistoryLimit?: number;
+    } = {},
   ) {
     const card = await cardRepository.findByIdForTenant(
       creator.tenantId,
@@ -7842,6 +8062,7 @@ class CardService {
         // NEW - empty-case shape for the new detailed history, kept
         // consistent with the populated path below.
         playHistory: [],
+        playHistoryTotal: 0,
       };
     }
 
@@ -7985,19 +8206,39 @@ class CardService {
       (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime(),
     );
 
+    // NEW - cap the response to the most recent N plays (default 100,
+    // capped at 500 even if a caller asks for more, same ceiling
+    // pattern as getGameReport's own pageSize clamp above). The full
+    // (pre-cap) count is returned separately as playHistoryTotal, so
+    // the frontend can show "showing latest 100 of 1,452 plays" and a
+    // "load more" control instead of either dumping everything at
+    // once or silently hiding how much was cut.
+    const playHistoryTotal = playHistory.length;
+    const playHistoryLimit = Math.min(
+      filters.playHistoryLimit && filters.playHistoryLimit > 0
+        ? Math.floor(filters.playHistoryLimit)
+        : 100,
+      500,
+    );
+    const limitedPlayHistory = playHistory.slice(0, playHistoryLimit);
+
     return {
       cardId,
       rfidUid: card.rfidUid,
       totalPlays: games.reduce((sum, g) => sum + g.playCount, 0),
       uniqueGames: games.length,
       games,
-      // NEW - the full detailed play-by-play history, newest first.
-      // Physical ticket/gift wins are never included here - the
-      // hardware never sends a cardNo for those (ticketType=1/2), so
-      // there is no way to ever know which customer won them. Only
-      // E-ticket wins (ticketType=0) can be tied to a card, which is
-      // exactly what eTicketsWon on each row reflects.
-      playHistory,
+      // NEW - the detailed play-by-play history, newest first, capped
+      // at playHistoryLimit (see above). Physical ticket/gift wins
+      // are never included here - the hardware never sends a cardNo
+      // for those (ticketType=1/2), so there is no way to ever know
+      // which customer won them. Only E-ticket wins (ticketType=0)
+      // can be tied to a card, which is exactly what eTicketsWon on
+      // each row reflects.
+      playHistory: limitedPlayHistory,
+      // NEW - the real total before capping, so the frontend knows
+      // whether there's more to load.
+      playHistoryTotal,
     };
   }
 }
