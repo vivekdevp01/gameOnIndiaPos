@@ -5,6 +5,7 @@ import locationRouter from "./location.router";
 import authRouter from "./auth.router";
 import userRouter from "./user.router";
 import customerRouter from "./customer.router";
+import cardCategoryRouter from "./cardCategory.router";
 import cardRouter from "./card.router";
 import deviceRouter from "./device.router";
 import expenseRouter from "./expense.router";
@@ -64,6 +65,10 @@ v1Router.use("/users", userRouter);
 v1Router.use("/packages", packageRouter);
 v1Router.use("/customers", customerRouter);
 v1Router.use("/cards", cardRouter);
+// NEW - Card Categories (Bronze/Silver/Gold/VIP, or a single
+// "Standard" category) with their own real stock, replacing
+// inventory_items.is_card_stock for card issuance.
+v1Router.use("/card-categories", cardCategoryRouter);
 v1Router.use("/devices", deviceRouter);
 v1Router.use("/expenses", expenseRouter);
 v1Router.use("/coupons", couponRouter);
