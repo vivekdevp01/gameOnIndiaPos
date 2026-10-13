@@ -4429,7 +4429,7 @@
 // Category resolution priority (used by cardService at card-creation
 // time, not exposed as its own endpoint): Package.defaultCategoryId
 // -> amount-range match -> manual. See resolveCategoryId() below.
-import { Op, Transaction } from "sequelize";
+import { Op, Transaction, fn, col, where as sequelizeWhere } from "sequelize";
 import CardCategory from "../db/models/cardCategory";
 import CardCategoryStock from "../db/models/cardCategoryStock";
 import Card from "../db/models/card";
@@ -4913,12 +4913,20 @@ class CardCategoryService {
     if (!category) return null;
     if (category.locationId === targetLocationId) return categoryId;
 
+    // FIXED - Op.iLike is PostgreSQL-only; this app runs on MySQL
+    // (confirmed by the ER_PARSE_ERROR this caused - "ILIKE" isn't
+    // valid MySQL syntax at all, so EVERY card creation/reissue/
+    // registration request hit this and failed with a raw SQL error,
+    // not just the cross-branch case this was meant to fix). A
+    // dialect-agnostic case-insensitive compare - LOWER() on both
+    // sides - works identically on MySQL and Postgres, so this isn't
+    // tied to whichever database ends up running this in future either.
     const equivalent = await CardCategory.findOne({
       where: {
-        tenantId,
-        locationId: targetLocationId,
-        isActive: true,
-        name: { [Op.iLike]: category.name },
+        [Op.and]: [
+          { tenantId, locationId: targetLocationId, isActive: true },
+          sequelizeWhere(fn("LOWER", col("name")), category.name.toLowerCase()),
+        ],
       },
     });
     return equivalent?.id ?? null;
