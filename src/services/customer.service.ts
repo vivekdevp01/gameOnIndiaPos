@@ -458,19 +458,15 @@ class CustomerService {
     pageSize = 20,
     filters: CustomerFilters = {},
   ) {
-    const where: any =
-      creator.role === "tenant_super_admin"
-        ? {}
-        : { locationId: creator.locationIds };
-
-    // A super admin can narrow to one branch. Anyone else is already
-    // locked to their own branch(es) above - if they somehow pass a
-    // locationId outside that set, it's simply ignored, never widened.
-    if (
-      filters.locationId &&
-      (creator.role === "tenant_super_admin" ||
-        creator.locationIds.includes(filters.locationId))
-    ) {
+    // CHANGED (multi-branch) - the admin customer LIST is now
+    // tenant-wide for every role, same as searchCustomers() above -
+    // a cashier/location_admin browsing this page sees every branch's
+    // customers, not just their own, matching what search already
+    // gave them. Any role can narrow to one specific branch (or back
+    // to "all") via filters.locationId - it's no longer restricted to
+    // tenant_super_admin or to the caller's own locationIds.
+    const where: any = {};
+    if (filters.locationId) {
       where.locationId = filters.locationId;
     }
 
