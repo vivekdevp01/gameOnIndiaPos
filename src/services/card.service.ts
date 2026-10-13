@@ -13858,7 +13858,36 @@ class CardService {
       // category here at all - reissue was simply stuck until that
       // exact category got restocked, even when other categories had
       // plenty of stock sitting right there.
-      const pickedCategoryId = data.categoryId ?? oldCard.categoryId;
+      // FIXED (multi-branch Card Categories) - oldCard.categoryId was
+      // assigned at wherever the card was LAST issued, which may not be
+      // THIS branch (data.locationId). Categories are per-location now,
+      // so that id's stock (and its whole fallback chain) may only
+      // exist at the card's old branch - resolving it through the
+      // current branch here, via name match, is what actually lets a
+      // same-named category with real local stock be found instead of
+      // a guaranteed CardStockExhaustedError. See
+      // resolveCrossBranchCategoryId's own comment for the full story.
+      // A cashier's manual override (data.categoryId, from the
+      // shortage picker) is always already correct for THIS branch and
+      // is never passed through this translation. If there's no
+      // same-named equivalent at this branch either, this falls back to
+      // resolveExplicitCategoryId's own single-active-category auto-pick
+      // (the common case for a store that hasn't split into Bronze/
+      // Silver/Gold etc. yet) before finally giving up on tracking a
+      // category at all - same graceful no-op resetCard/releaseStock
+      // already treat a null categoryId as.
+      const pickedCategoryId =
+        data.categoryId ??
+        (await cardCategoryService.resolveCrossBranchCategoryId(
+          creator.tenantId,
+          data.locationId,
+          oldCard.categoryId,
+        )) ??
+        (await this.resolveExplicitCategoryId(
+          creator.tenantId,
+          data.locationId,
+          null,
+        ));
       let newCardCategoryId: string | null = pickedCategoryId;
       let categorySubstituted = false;
       const requestedCategoryId: string | null = pickedCategoryId;
@@ -14794,6 +14823,17 @@ class CardService {
           // shortage picker) explicitly overrides it via data.categoryId.
           // Only when the card has no categoryId at all does this fall
           // back to the normal resolution chain.
+          //
+          // FIXED (multi-branch Card Categories) - "carried over as-is"
+          // used to mean literally the old categoryId, which may belong
+          // to a DIFFERENT branch than data.locationId (this card could
+          // have last been issued/returned at another branch entirely).
+          // resolveCrossBranchCategoryId translates it to the
+          // same-named category at THIS branch when one exists, instead
+          // of handing resolveAndReserveStock a foreign id that's
+          // guaranteed to have no stock here - see that method's own
+          // comment for the full "40 VIP, 6 Standard, still says out of
+          // stock" story this was causing.
           const stock = await cardCategoryService.resolveAndReserveStock(
             creator.tenantId,
             data.locationId,
@@ -14801,7 +14841,11 @@ class CardService {
             {
               explicitCategoryId:
                 data.categoryId ??
-                existingCard.categoryId ??
+                (await cardCategoryService.resolveCrossBranchCategoryId(
+                  creator.tenantId,
+                  data.locationId,
+                  existingCard.categoryId,
+                )) ??
                 (await this.resolveExplicitCategoryId(
                   creator.tenantId,
                   data.locationId,
@@ -15235,6 +15279,12 @@ class CardService {
           // it draws from card_category_stock. The card's own
           // previously-assigned category (if any) carries over as the
           // explicit pick.
+          //
+          // FIXED (multi-branch Card Categories) - same cross-branch
+          // translation as registerCustomerWithCard above - see
+          // resolveCrossBranchCategoryId's comment for why a raw
+          // existingCard.categoryId carryover could never find stock at
+          // a branch other than the one the card was last issued at.
           const stock = await cardCategoryService.resolveAndReserveStock(
             creator.tenantId,
             data.locationId,
@@ -15242,7 +15292,11 @@ class CardService {
             {
               explicitCategoryId:
                 data.categoryId ??
-                existingCard.categoryId ??
+                (await cardCategoryService.resolveCrossBranchCategoryId(
+                  creator.tenantId,
+                  data.locationId,
+                  existingCard.categoryId,
+                )) ??
                 (await this.resolveExplicitCategoryId(
                   creator.tenantId,
                   data.locationId,
