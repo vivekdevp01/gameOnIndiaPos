@@ -1,3 +1,80 @@
+// // import { z } from "zod";
+
+// // export const resetCardSchema = z.object({
+// //   reason: z.enum(
+// //     [
+// //       "customer_relocated",
+// //       "card_abandoned",
+// //       "customer_lost_card_permanently",
+// //       "other",
+// //     ],
+// //     {
+// //       message: "reason is required",
+// //     },
+// //   ),
+// //   remarks: z.string().optional(),
+// //   forceZeroBalance: z.boolean().optional(),
+// // });
+// // export type ResetCardDTO = z.infer<typeof resetCardSchema>;
+
+// // export const reverseTransactionSchema = z.object({
+// //   reason: z.enum(
+// //     [
+// //       "wrong_package",
+// //       "cashier_error",
+// //       "customer_changed_mind",
+// //       "duplicate_charge",
+// //       "other",
+// //     ],
+// //     {
+// //       message: "reason is required",
+// //     },
+// //   ),
+// //   remarks: z.string().optional(),
+// // });
+// // export type ReverseTransactionDTO = z.infer<typeof reverseTransactionSchema>;
+
+// // // NEW - deliberately a separate schema from resetCardSchema even
+// // // though the shape overlaps. This backs recycleLostCard, not
+// // // resetCard: a different action for a different situation (the
+// // // customer already has a working replacement card and stays
+// // // untouched - only the old, now-dead card gets wiped for reuse).
+// // // Keeping it as its own schema means there's no reason field here at
+// // // all - the service hardcodes "card_recycled_after_reissue" for this
+// // // specific action, so there's nothing to accidentally set wrong.
+// // export const recycleLostCardSchema = z.object({
+// //   remarks: z.string().optional(),
+// //   forceZeroBalance: z.boolean().optional(),
+// // });
+// // export type RecycleLostCardDTO = z.infer<typeof recycleLostCardSchema>;
+
+// // // NEW - backs archiveCard, the soft-delete action for a card that's
+// // // already been recycled and is sitting unassigned with no further
+// // // use. Just needs a reason on record for why it was archived.
+// // export const archiveCardSchema = z.object({
+// //   reason: z.string().min(1, "A reason is required"),
+// // });
+// // // Add to src/dto/cardReset.dto.ts (or wherever makes sense alongside
+// // // your other card-related DTOs).
+// // // import { z } from "zod";
+
+// // // Deliberately excludes MIXED (split payments) from what you can
+// // // correct TO - editing a single mistaken tender (Cash -> UPI) is a
+// // // simple, safe fix. Editing INTO a split payment would need real
+// // // split amounts entered, which is a different, bigger action than
+// // // "fix a typo" - not something to fold into this endpoint.
+// // export const editPaymentModeSchema = z.object({
+// //   newPaymentMode: z.enum(["CASH", "CARD", "UPI"], {
+// //     message: "newPaymentMode must be CASH, CARD, or UPI",
+// //   }),
+// //   reason: z
+// //     .string()
+// //     .min(1, "A reason is required when correcting a payment mode")
+// //     .max(500),
+// // });
+// // export type EditPaymentModeDTO = z.infer<typeof editPaymentModeSchema>;
+// // export type ArchiveCardDTO = z.infer<typeof archiveCardSchema>;
+
 // import { z } from "zod";
 
 // export const resetCardSchema = z.object({
@@ -14,6 +91,12 @@
 //   ),
 //   remarks: z.string().optional(),
 //   forceZeroBalance: z.boolean().optional(),
+//   // NEW (multi-branch) - which branch the cashier is actually standing
+//   // at while resetting this card, so getCardResetHistory can show the
+//   // right branch's own manager this reset, not just the card's home
+//   // branch. Required so every new reset records it; old rows (from
+//   // before this field existed) simply have no location on record.
+//   locationId: z.string().uuid({ message: "locationId is required" }),
 // });
 // export type ResetCardDTO = z.infer<typeof resetCardSchema>;
 
@@ -74,7 +157,6 @@
 // });
 // export type EditPaymentModeDTO = z.infer<typeof editPaymentModeSchema>;
 // export type ArchiveCardDTO = z.infer<typeof archiveCardSchema>;
-
 import { z } from "zod";
 
 export const resetCardSchema = z.object({

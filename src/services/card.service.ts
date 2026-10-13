@@ -13847,15 +13847,27 @@ class CardService {
       // forced into one now - newCategoryId just stays null and no
       // stock is touched, same as releaseStockWithinTransaction's own
       // null-categoryId no-op.
-      let newCardCategoryId: string | null = oldCard.categoryId;
+      //
+      // CHANGED (multi-branch / Card Categories) - data.categoryId
+      // lets the cashier manually override this after a
+      // CardStockExhaustedError (the old card's category AND every
+      // configured fallback are at 0 stock at THIS branch - stock is
+      // per-location, so a reissue at a different branch than usual,
+      // or simply before that branch has been stocked, hits this
+      // easily). Previously there was no way to pick a different
+      // category here at all - reissue was simply stuck until that
+      // exact category got restocked, even when other categories had
+      // plenty of stock sitting right there.
+      const pickedCategoryId = data.categoryId ?? oldCard.categoryId;
+      let newCardCategoryId: string | null = pickedCategoryId;
       let categorySubstituted = false;
-      const requestedCategoryId: string | null = oldCard.categoryId;
-      if (oldCard.categoryId) {
+      const requestedCategoryId: string | null = pickedCategoryId;
+      if (pickedCategoryId) {
         const stock = await cardCategoryService.resolveAndReserveStock(
           creator.tenantId,
           data.locationId,
           transaction,
-          { explicitCategoryId: oldCard.categoryId },
+          { explicitCategoryId: pickedCategoryId },
         );
         newCardCategoryId = stock.categoryId;
         categorySubstituted = stock.substituted;
