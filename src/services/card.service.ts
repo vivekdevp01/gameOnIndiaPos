@@ -13,6 +13,14 @@
 // import couponService from "./coupon.service";
 // import couponRedemptionRepository from "../repositories/couponRedemption.repository";
 // import locationReceiptSettingsService from "./locationReceiptSettings.service";
+// // NEW (Card Categories, final phase) - every place a physical card
+// // actually leaves or returns to the pool (issueCard, registerCustomer-
+// // WithCard, migrateLegacyCustomer, reissueCard crediting out; resetCard,
+// // recycleLostCard, mergeCards crediting back in) now goes through this
+// // instead of reserveCardStockWithinTransaction's old generic
+// // inventory_items.is_card_stock pool - see that method's own comment
+// // below for why it's kept but no longer called.
+// import cardCategoryService from "./cardCategory.service";
 // import Tenant from "../db/models/tenant";
 // import {
 //   IssueCardDTO,
@@ -46,7 +54,6 @@
 // import Card from "../db/models/card";
 // import WalletTransaction from "../db/models/walletTransaction";
 // import InventoryItem from "../db/models/inventoryItem";
-// import InventoryMovement from "../db/models/inventoryMovement";
 // import Customer from "../db/models/customer";
 // import Location from "../db/models/location";
 // import CardResetLog from "../db/models/cardResetingLog";
@@ -253,6 +260,18 @@
 //           } as any,
 //           { transaction },
 //         );
+
+//         // NEW (Card Categories, final phase) - this source card is now
+//         // sitting unassigned, physically back in hand and unused (its
+//         // balance moved to target, not spent) - exactly the same
+//         // "returning to the pool" case resetCard/recycleLostCard credit
+//         // back, so its own category's stock goes back up by 1 too.
+//         await cardCategoryService.releaseStockWithinTransaction(
+//           creator.tenantId,
+//           source.issuedLocationId,
+//           source.categoryId,
+//           transaction,
+//         );
 //       }
 
 //       const newMain = (parseFloat(target.mainBalance) + addMain).toFixed(2);
@@ -342,13 +361,34 @@
 //       );
 //     }
 
-//     const card = await sequelize.transaction(async (transaction) => {
+//     const result = await sequelize.transaction(async (transaction) => {
+//       // NEW (Card Categories, final phase) - this is still a REAL
+//       // physical card leaving the pool (an extra/replacement card for
+//       // an existing customer), so it draws from card_category_stock
+//       // exactly like registerCustomerWithCard/migrateLegacyCustomer do
+//       // below. No packageId on this DTO, so resolution is explicit pick
+//       // -> single-active-category auto-pick -> amount-range match.
+//       const stock = await cardCategoryService.resolveAndReserveStock(
+//         creator.tenantId,
+//         data.locationId,
+//         transaction,
+//         {
+//           explicitCategoryId: await this.resolveExplicitCategoryId(
+//             creator.tenantId,
+//             data.locationId,
+//             data.categoryId,
+//           ),
+//           amount: data.initialMainAmount ?? null,
+//         },
+//       );
+
 //       const created = await cardRepository.createForTenant(
 //         creator.tenantId,
 //         {
 //           customerId: data.customerId,
 //           issuedLocationId: data.locationId,
 //           rfidUid: data.rfidUid,
+//           categoryId: stock.categoryId, // NEW
 //           expireDate: data.expireDate ?? this.defaultExpireDate(),
 //           mainBalance: String(data.initialMainAmount ?? 0),
 //           bonusBalance: String(data.initialBonusAmount ?? 0),
@@ -367,10 +407,17 @@
 //         transaction,
 //       );
 
-//       return created;
+//       return { card: created, stock };
 //     });
 
-//     return this.toSummary(card);
+//     return {
+//       ...this.toSummary(result.card),
+//       // NEW - lets the frontend show "Bronze issued instead of Gold"
+//       // when the requested/auto-picked category was out of stock and a
+//       // configured fallback covered it instead.
+//       categorySubstituted: result.stock.substituted,
+//       requestedCategoryId: result.stock.requestedCategoryId,
+//     };
 //   }
 
 //   async reissueCard(creator: CreatorContext, data: ReissueCardDTO) {
@@ -422,6 +469,34 @@
 //       const carryOverTickets = oldCard.ticketBalance;
 //       const carryOverTimePlay = oldCard.timePlayBalance;
 
+//       // NEW (Card Categories, final phase) - a reissue hands out a
+//       // brand-new physical card too, so it draws from
+//       // card_category_stock exactly like a fresh issue does. UNLIKE a
+//       // fresh issue, the category itself is never re-resolved from an
+//       // amount here - a card's category is fixed once at creation and
+//       // a reissue is the SAME card continuing under new plastic, not a
+//       // new sale (see cardCategory.service.ts's own comment on this).
+//       // So the old card's categoryId is carried over as an explicit
+//       // pick; resolveAndReserveStock still walks its fallbackPriority
+//       // if that exact category is out of stock. A pre-migration card
+//       // with no categoryId at all has nothing to carry over and isn't
+//       // forced into one now - newCategoryId just stays null and no
+//       // stock is touched, same as releaseStockWithinTransaction's own
+//       // null-categoryId no-op.
+//       let newCardCategoryId: string | null = oldCard.categoryId;
+//       let categorySubstituted = false;
+//       const requestedCategoryId: string | null = oldCard.categoryId;
+//       if (oldCard.categoryId) {
+//         const stock = await cardCategoryService.resolveAndReserveStock(
+//           creator.tenantId,
+//           data.locationId,
+//           transaction,
+//           { explicitCategoryId: oldCard.categoryId },
+//         );
+//         newCardCategoryId = stock.categoryId;
+//         categorySubstituted = stock.substituted;
+//       }
+
 //       await cardRepository.updateForTenant(
 //         creator.tenantId,
 //         oldCard.id,
@@ -459,6 +534,7 @@
 //             ticketBalance: carryOverTickets,
 //             timePlayBalance: carryOverTimePlay,
 //             expireDate: oldCard.expireDate,
+//             categoryId: newCardCategoryId, // NEW
 //             status: "active",
 //             assignedAt: new Date(),
 //             previousCardId: oldCard.id,
@@ -482,6 +558,7 @@
 //             ticketBalance: carryOverTickets,
 //             timePlayBalance: carryOverTimePlay,
 //             expireDate: oldCard.expireDate,
+//             categoryId: newCardCategoryId, // NEW
 //             status: "active",
 //             assignedAt: new Date(),
 //             previousCardId: oldCard.id,
@@ -553,7 +630,12 @@
 //         { transaction },
 //       );
 
-//       return { newCard, receiptNumber };
+//       return {
+//         newCard,
+//         receiptNumber,
+//         categorySubstituted,
+//         requestedCategoryId,
+//       };
 //     });
 
 //     const enriched = await this.enrichWithCustomerAndLocation(
@@ -563,6 +645,10 @@
 //     return {
 //       ...enriched,
 //       receiptNumber: result.receiptNumber,
+//       // NEW - same "Bronze issued instead of Gold" banner support as
+//       // issueCard/registerCustomerWithCard.
+//       categorySubstituted: result.categorySubstituted,
+//       requestedCategoryId: result.requestedCategoryId,
 //       feeCharged: feeAmount,
 //     };
 //   }
@@ -1202,38 +1288,54 @@
 //       pagination: { total, page, pageSize, totalPages },
 //     };
 //   }
-//   private async reserveCardStockWithinTransaction(
+//   // REMOVED (Card Categories, final phase) - the old
+//   // reserveCardStockWithinTransaction() private method used to live
+//   // here. It drew from the OLD single generic pool
+//   // (inventory_items.is_card_stock) every card creation used to use,
+//   // regardless of card type. As of this phase, card creation/reissue
+//   // no longer calls it at all - see resolveExplicitCategoryId +
+//   // cardCategoryService.resolveAndReserveStock below, used instead at
+//   // every call site this used to guard (registerCustomerWithCard x2,
+//   // migrateLegacyCustomer x2) plus two it never covered (issueCard,
+//   // reissueCard).
+//   //
+//   // It was first left in place (commented as "kept for rollback"), but
+//   // with nothing calling it anymore, TypeScript's noUnusedLocals
+//   // correctly flags an unused private method as a compile error
+//   // (TS6133) - which is exactly what crashed the server on start. So
+//   // it's now actually deleted, along with the now-unused
+//   // InventoryMovement import (it was only ever used inside this one
+//   // method). The is_card_stock COLUMN itself is still untouched in the
+//   // database (nothing drops it) - only this dead code path is gone.
+//   // getCardStockStatus() below still reads that same column directly
+//   // via InventoryItem (kept, still imported, still used there) for any
+//   // old dashboard that points at it.
+
+//   // NEW (Card Categories, final phase) - decides what explicitCategoryId
+//   // to hand cardCategoryService.resolveAndReserveStock at every card-
+//   // creation site in this file. An explicit pick (the cashier's manual
+//   // dropdown, or the shortage fallback picker) always wins. Failing
+//   // that, a single-card-type store - just the auto-created "Standard"
+//   // category, no Bronze/Silver/Gold split, no recharge range configured
+//   // on it - must see ZERO extra steps, so when exactly one active
+//   // category exists at this branch it's picked automatically. Anything
+//   // else (0, or 2+ categories with no single obvious pick) falls
+//   // through as null, and resolveAndReserveStock's own Package ->
+//   // amount-range resolution takes over - if THAT genuinely can't
+//   // determine one either, it throws and the cashier has to pick
+//   // manually. That's the one case this helper deliberately does not
+//   // paper over.
+//   private async resolveExplicitCategoryId(
 //     tenantId: string,
 //     locationId: string,
-//     operatorId: string,
-//     transaction: Transaction,
-//   ) {
-//     const cardStockItem = await InventoryItem.findOne({
-//       where: { tenantId, locationId, isCardStock: true },
-//       transaction,
-//       lock: Transaction.LOCK.UPDATE,
-//     });
-//     if (!cardStockItem) return;
-
-//     if (cardStockItem.stockQty <= 0) {
-//       throw new ConflictError(
-//         `No physical cards left in stock at this branch (${cardStockItem.name}). Restock inventory before registering a new customer.`,
-//       );
-//     }
-
-//     const resultingQty = cardStockItem.stockQty - 1;
-//     await cardStockItem.update({ stockQty: resultingQty }, { transaction });
-//     await InventoryMovement.create(
-//       {
-//         tenantId,
-//         itemId: cardStockItem.id,
-//         changeQty: -1,
-//         reason: "card_issued",
-//         resultingQty,
-//         operatorId,
-//       },
-//       { transaction },
+//     explicitCategoryId?: string | null,
+//   ): Promise<string | null> {
+//     if (explicitCategoryId) return explicitCategoryId;
+//     const available = await cardCategoryService.listAvailableForLocation(
+//       tenantId,
+//       locationId,
 //     );
+//     return available.length === 1 ? available[0].categoryId : null;
 //   }
 
 //   private async evaluateVipStatusWithinTransaction(
@@ -1306,11 +1408,32 @@
 
 //       const result = await sequelize.transaction(
 //         async (transaction: Transaction) => {
-//           await this.reserveCardStockWithinTransaction(
+//           // NEW (Card Categories, final phase) - replaces the old
+//           // generic reserveCardStockWithinTransaction pool. This
+//           // existingCard was already assigned a category the last time
+//           // it was issued (or is a fresh "Standard" row if it's never
+//           // been through this phase's migration) - that known category
+//           // is carried over as the explicit pick rather than being
+//           // re-resolved from today's amount, UNLESS the cashier (or a
+//           // shortage picker) explicitly overrides it via data.categoryId.
+//           // Only when the card has no categoryId at all does this fall
+//           // back to the normal resolution chain.
+//           const stock = await cardCategoryService.resolveAndReserveStock(
 //             creator.tenantId,
 //             data.locationId,
-//             creator.userId,
 //             transaction,
+//             {
+//               explicitCategoryId:
+//                 data.categoryId ??
+//                 existingCard.categoryId ??
+//                 (await this.resolveExplicitCategoryId(
+//                   creator.tenantId,
+//                   data.locationId,
+//                   null,
+//                 )),
+//               packageId: data.packageId ?? null,
+//               amount: initialMain,
+//             },
 //           );
 
 //           const customer = await customerRepository.createForTenant(
@@ -1336,6 +1459,7 @@
 //               mainBalance: initialMain.toFixed(2),
 //               bonusBalance: initialBonus.toFixed(2),
 //               expireDate: data.expireDate ?? this.defaultExpireDate(),
+//               categoryId: stock.categoryId, // NEW
 //               status: "active",
 //               assignedAt: new Date(),
 //             } as any,
@@ -1444,7 +1568,7 @@
 //             }
 //           }
 
-//           return { customer, receiptNumber };
+//           return { customer, receiptNumber, stock };
 //         },
 //       );
 
@@ -1460,6 +1584,10 @@
 //         },
 //         card: this.toSummary(refreshedCard!),
 //         receiptNumber: result.receiptNumber,
+//         // NEW - same "Bronze issued instead of Gold" banner support as
+//         // issueCard/reissueCard.
+//         categorySubstituted: result.stock.substituted,
+//         requestedCategoryId: result.stock.requestedCategoryId,
 //       };
 //     }
 
@@ -1475,11 +1603,23 @@
 
 //     const result = await sequelize.transaction(
 //       async (transaction: Transaction) => {
-//         await this.reserveCardStockWithinTransaction(
+//         // NEW (Card Categories, final phase) - a brand-new card, so
+//         // the full resolution chain applies: explicit pick ->
+//         // single-active-category auto-pick -> Package.defaultCategoryId
+//         // -> amount-range match -> manual pick required.
+//         const stock = await cardCategoryService.resolveAndReserveStock(
 //           creator.tenantId,
 //           data.locationId,
-//           creator.userId,
 //           transaction,
+//           {
+//             explicitCategoryId: await this.resolveExplicitCategoryId(
+//               creator.tenantId,
+//               data.locationId,
+//               data.categoryId,
+//             ),
+//             packageId: data.packageId ?? null,
+//             amount: initialMain,
+//           },
 //         );
 
 //         const customer = await customerRepository.createForTenant(
@@ -1502,6 +1642,7 @@
 //             customerId: customer.id,
 //             issuedLocationId: data.locationId,
 //             rfidUid: data.rfidUid,
+//             categoryId: stock.categoryId, // NEW
 //             expireDate: data.expireDate ?? this.defaultExpireDate(),
 //             mainBalance: initialMain.toFixed(2),
 //             bonusBalance: initialBonus.toFixed(2),
@@ -1611,7 +1752,7 @@
 //           }
 //         }
 
-//         return { customer, card, receiptNumber };
+//         return { customer, card, receiptNumber, stock };
 //       },
 //     );
 
@@ -1623,6 +1764,10 @@
 //       },
 //       card: this.toSummary(result.card),
 //       receiptNumber: result.receiptNumber,
+//       // NEW - same "Bronze issued instead of Gold" banner support as
+//       // issueCard/reissueCard.
+//       categorySubstituted: result.stock.substituted,
+//       requestedCategoryId: result.stock.requestedCategoryId,
 //     };
 //   }
 
@@ -1708,11 +1853,27 @@
 
 //       const result = await sequelize.transaction(
 //         async (transaction: Transaction) => {
-//           await this.reserveCardStockWithinTransaction(
+//           // NEW (Card Categories, final phase) - same treatment as
+//           // registerCustomerWithCard's existingCard branch: a migrated
+//           // customer still gets handed a REAL physical card today, so
+//           // it draws from card_category_stock. The card's own
+//           // previously-assigned category (if any) carries over as the
+//           // explicit pick.
+//           const stock = await cardCategoryService.resolveAndReserveStock(
 //             creator.tenantId,
 //             data.locationId,
-//             creator.userId,
 //             transaction,
+//             {
+//               explicitCategoryId:
+//                 data.categoryId ??
+//                 existingCard.categoryId ??
+//                 (await this.resolveExplicitCategoryId(
+//                   creator.tenantId,
+//                   data.locationId,
+//                   null,
+//                 )),
+//               amount: mainBalance,
+//             },
 //           );
 
 //           const customer = await customerRepository.createForTenant(
@@ -1739,6 +1900,7 @@
 //               bonusBalance: bonusBalance.toFixed(2),
 //               ticketBalance,
 //               expireDate: this.defaultExpireDate(),
+//               categoryId: stock.categoryId, // NEW
 //               status: "active",
 //               assignedAt: new Date(),
 //             } as any,
@@ -1766,7 +1928,7 @@
 //             transaction,
 //           );
 
-//           return { customer, receiptNumber };
+//           return { customer, receiptNumber, stock };
 //         },
 //       );
 
@@ -1783,6 +1945,8 @@
 //         card: this.toSummary(refreshedCard!),
 //         receiptNumber: result.receiptNumber,
 //         migrated: true,
+//         categorySubstituted: result.stock.substituted,
+//         requestedCategoryId: result.stock.requestedCategoryId,
 //       };
 //     }
 
@@ -1798,11 +1962,24 @@
 
 //     const result = await sequelize.transaction(
 //       async (transaction: Transaction) => {
-//         await this.reserveCardStockWithinTransaction(
+//         // NEW (Card Categories, final phase) - a brand-new card, same
+//         // full resolution chain as registerCustomerWithCard's own
+//         // brand-new branch. No packageId on this DTO (a legacy
+//         // migration isn't tied to a package sale), so it's explicit
+//         // pick -> single-active-category auto-pick -> amount-range
+//         // match against the migrated balance.
+//         const stock = await cardCategoryService.resolveAndReserveStock(
 //           creator.tenantId,
 //           data.locationId,
-//           creator.userId,
 //           transaction,
+//           {
+//             explicitCategoryId: await this.resolveExplicitCategoryId(
+//               creator.tenantId,
+//               data.locationId,
+//               data.categoryId,
+//             ),
+//             amount: mainBalance,
+//           },
 //         );
 
 //         const customer = await customerRepository.createForTenant(
@@ -1825,6 +2002,7 @@
 //             customerId: customer.id,
 //             issuedLocationId: data.locationId,
 //             rfidUid: data.rfidUid,
+//             categoryId: stock.categoryId, // NEW
 //             expireDate: this.defaultExpireDate(),
 //             mainBalance: mainBalance.toFixed(2),
 //             bonusBalance: bonusBalance.toFixed(2),
@@ -1857,7 +2035,7 @@
 //           transaction,
 //         );
 
-//         return { customer, card, receiptNumber };
+//         return { customer, card, receiptNumber, stock };
 //       },
 //     );
 
@@ -1870,6 +2048,8 @@
 //       card: this.toSummary(result.card),
 //       receiptNumber: result.receiptNumber,
 //       migrated: true,
+//       categorySubstituted: result.stock.substituted,
+//       requestedCategoryId: result.stock.requestedCategoryId,
 //     };
 //   }
 
@@ -1927,6 +2107,22 @@
 //           previousCardId: null,
 //         } as any,
 //         { transaction },
+//       );
+
+//       // NEW (Card Categories, final phase) - the physical card is back
+//       // in hand (unassigned, ready to be handed to the next customer),
+//       // so its category's stock count goes back up by 1. categoryId
+//       // itself is deliberately left untouched by the update above -
+//       // it's still physically that category of plastic - so the next
+//       // registerCustomerWithCard/migrateLegacyCustomer reuse of this
+//       // RFID carries it forward automatically. A pre-migration card
+//       // with no categoryId is a no-op here, same as everywhere else
+//       // this helper is called.
+//       await cardCategoryService.releaseStockWithinTransaction(
+//         creator.tenantId,
+//         card.issuedLocationId,
+//         card.categoryId,
+//         transaction,
 //       );
 
 //       return { cardId: card.id, rfidUid: card.rfidUid, status: "unassigned" };
@@ -1996,6 +2192,18 @@
 //           previousCardId: null,
 //         } as any,
 //         { transaction },
+//       );
+
+//       // NEW (Card Categories, final phase) - same reasoning as
+//       // resetCard above: a lost card being recycled is a physical card
+//       // genuinely coming BACK into hand (it was never actually lost,
+//       // or was found after a reissue already replaced it), so its
+//       // category's stock count is credited back by 1 here too.
+//       await cardCategoryService.releaseStockWithinTransaction(
+//         creator.tenantId,
+//         card.issuedLocationId,
+//         card.categoryId,
+//         transaction,
 //       );
 
 //       return { cardId: card.id, rfidUid: card.rfidUid, status: "unassigned" };
@@ -2320,6 +2528,7 @@
 //       expiresAt: card.expiresAt, // NEW
 //       partyLabel: card.partyLabel, // NEW
 //       customerPackageId: card.customerPackageId, // NEW
+//       categoryId: card.categoryId, // NEW (Card Categories, final phase)
 //     };
 //   }
 
@@ -2340,6 +2549,14 @@
 //       locationName: location?.name ?? null,
 //     };
 //   }
+//   // SUPERSEDED (Card Categories, final phase) - reads the OLD generic
+//   // pool, which card creation/reissue no longer draws from (see
+//   // reserveCardStockWithinTransaction's comment above). Left as-is -
+//   // not deleted, not rewired - since it's a read-only status check
+//   // some existing dashboard may still call; the real per-category
+//   // numbers now live behind GET /card-categories and
+//   // GET /card-categories/available (cardCategoryService.listCategories
+//   // / listAvailableForLocation).
 //   async getCardStockStatus(creator: CreatorContext, locationId: string) {
 //     const item = await InventoryItem.findOne({
 //       where: { tenantId: creator.tenantId, locationId, isCardStock: true },
@@ -6544,6 +6761,162 @@ class CardService {
         newMainBalance,
         newBonusBalance,
         newTicketBalance,
+      };
+    });
+  }
+
+  // NEW - reverse ANY of a card's transactions from today, not just
+  // the single most-recent one reverseLastTransaction above is
+  // limited to. Real case this exists for: a customer tapped the
+  // card 3-4 times by mistake and only wants the 2nd tap undone -
+  // reverseLastTransaction can only ever touch the newest entry, so
+  // it can't do that at all. This can target any transaction, but to
+  // keep the running balance correct it also cascades: everything
+  // else that happened on that card AFTER the target, TODAY, gets
+  // reversed too (newest first, walking back down to the target).
+  // Deliberately TODAY-only (IST) - once a day has passed this must
+  // stay exactly as locked as reverseLastTransaction already is; a
+  // closed day is never easier to undo than an open one.
+  async reverseTransactionCascade(
+    creator: CreatorContext,
+    transactionId: string,
+    data: ReverseTransactionDTO,
+  ) {
+    return sequelize.transaction(async (transaction) => {
+      const txn = await walletTransactionRepository.findByIdForTenant(
+        creator.tenantId,
+        transactionId,
+        { transaction },
+      );
+      if (!txn) throw new NotFoundError("Transaction not found");
+      if (txn.isReversed) {
+        throw new BadRequestError("This transaction has already been reversed");
+      }
+      if (txn.type === "reversal") {
+        throw new BadRequestError("A reversal entry can't itself be reversed");
+      }
+
+      const todayStart = istStart(istTodayISO());
+      if (new Date(txn.createdAt) < todayStart) {
+        throw new BadRequestError(
+          "Only today's transactions can be reversed this way - once a day has passed, it's locked.",
+        );
+      }
+
+      const card = await cardRepository.findByIdForUpdate(
+        creator.tenantId,
+        txn.cardId,
+        transaction,
+      );
+      if (!card) throw new NotFoundError("Card not found");
+
+      // Every not-yet-reversed, non-reversal transaction on this card
+      // from today, newest first - the target plus everything that
+      // happened on the card after it is exactly this list up to and
+      // including the target's own position.
+      const cardTxsToday =
+        await walletTransactionRepository.findByCardForTenant(
+          creator.tenantId,
+          txn.cardId,
+        );
+      const todaysChain = cardTxsToday
+        .filter(
+          (t: any) =>
+            new Date(t.createdAt) >= todayStart &&
+            !t.isReversed &&
+            t.type !== "reversal",
+        )
+        .sort(
+          (a: any, b: any) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        );
+
+      const targetIndex = todaysChain.findIndex((t: any) => t.id === txn.id);
+      if (targetIndex === -1) {
+        throw new BadRequestError(
+          "This transaction can't be located in today's activity for this card.",
+        );
+      }
+      // Newest-first, so [0..targetIndex] is "the target and
+      // everything chronologically after it" - exactly what needs
+      // undoing, in the order it needs undoing (most recent first).
+      const toReverse = todaysChain.slice(0, targetIndex + 1);
+
+      let runningMain = parseFloat(card.mainBalance);
+      let runningBonus = parseFloat(card.bonusBalance);
+      let runningTickets = card.ticketBalance;
+      const alsoReversed: string[] = [];
+
+      for (const t of toReverse) {
+        const sign = CardService.CREDIT_TYPES.has(t.type) ? -1 : 1;
+        const deltaMain = sign * parseFloat(t.amountMain);
+        const deltaBonus = sign * parseFloat(t.amountBonus);
+        const deltaTickets = sign * (t.amountTickets ?? 0);
+
+        runningMain = Number((runningMain + deltaMain).toFixed(2));
+        runningBonus = Number((runningBonus + deltaBonus).toFixed(2));
+        runningTickets = runningTickets + deltaTickets;
+
+        if (runningMain < 0 || runningBonus < 0 || runningTickets < 0) {
+          throw new BadRequestError(
+            "Reversing this would push the card below zero - some of that balance has already been spent.",
+          );
+        }
+
+        await walletTransactionRepository.updateForTenant(
+          creator.tenantId,
+          t.id,
+          {
+            isReversed: true,
+            reversedAt: new Date(),
+            reversedBy: creator.userId,
+            reversalReason: data.reason,
+            reversalRemarks: data.remarks ?? null,
+          } as any,
+          { transaction },
+        );
+
+        await walletTransactionRepository.createWithinTransaction(
+          creator.tenantId,
+          {
+            cardId: t.cardId,
+            locationId: t.locationId,
+            cashierId: creator.userId,
+            type: "reversal",
+            amountMain: deltaMain.toFixed(2),
+            amountBonus: deltaBonus.toFixed(2),
+            amountTickets: deltaTickets,
+            discountPct: "0.00",
+            finalAmount: Math.abs(Number(t.finalAmount)).toFixed(2),
+            paymentMode: null,
+            packageId: t.packageId ?? null,
+            referenceId: `reversal-${t.id}`,
+            balanceAfterMain: runningMain.toFixed(2),
+            balanceAfterBonus: runningBonus.toFixed(2),
+            balanceAfterTickets: runningTickets,
+          },
+          transaction,
+        );
+
+        if (t.id !== txn.id) alsoReversed.push(t.id);
+      }
+
+      await card.update(
+        {
+          mainBalance: runningMain.toFixed(2),
+          bonusBalance: runningBonus.toFixed(2),
+          ticketBalance: runningTickets,
+        } as any,
+        { transaction },
+      );
+
+      return {
+        transactionId: txn.id,
+        reversed: true,
+        alsoReversed,
+        newMainBalance: runningMain.toFixed(2),
+        newBonusBalance: runningBonus.toFixed(2),
+        newTicketBalance: runningTickets,
       };
     });
   }
