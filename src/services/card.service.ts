@@ -15533,6 +15533,29 @@ class CardService {
         { transaction },
       );
 
+      // FIXED (multi-branch Card Categories) - the physical card is
+      // back in hand RIGHT NOW at data.locationId (wherever this reset
+      // is actually happening), which is very often NOT card.issued
+      // LocationId (wherever it was first issued or last reissued -
+      // see Amritsar/Jalandhar in the bug report this was written for).
+      // Crediting the stock back to the card's old, distant home branch
+      // is wrong twice over: the branch that actually has the physical
+      // card sitting at its counter sees no increase at all, while a
+      // phantom +1 appears at a branch that has no such card anywhere
+      // near it. resolveCrossBranchCategoryId translates the card's
+      // category to THIS branch's own same-named equivalent (same
+      // helper reissueCard uses on the reservation side) before the
+      // release, and the card record itself is updated to match - its
+      // home branch and category now genuinely follow wherever it
+      // physically sits, exactly like reissueCard already does for a
+      // brand-new card.
+      const releaseCategoryId =
+        await cardCategoryService.resolveCrossBranchCategoryId(
+          creator.tenantId,
+          data.locationId,
+          card.categoryId,
+        );
+
       await card.update(
         {
           customerId: null,
@@ -15543,23 +15566,20 @@ class CardService {
           status: "unassigned",
           assignedAt: null,
           previousCardId: null,
+          issuedLocationId: data.locationId,
+          categoryId: releaseCategoryId,
         } as any,
         { transaction },
       );
 
-      // NEW (Card Categories, final phase) - the physical card is back
-      // in hand (unassigned, ready to be handed to the next customer),
-      // so its category's stock count goes back up by 1. categoryId
-      // itself is deliberately left untouched by the update above -
-      // it's still physically that category of plastic - so the next
-      // registerCustomerWithCard/migrateLegacyCustomer reuse of this
-      // RFID carries it forward automatically. A pre-migration card
-      // with no categoryId is a no-op here, same as everywhere else
-      // this helper is called.
+      // A pre-migration card with no categoryId at all (or one with no
+      // name-equivalent at this branch) resolves to null here, same
+      // graceful no-op releaseStockWithinTransaction already treats a
+      // null categoryId as - nothing to credit back, nothing crashes.
       await cardCategoryService.releaseStockWithinTransaction(
         creator.tenantId,
-        card.issuedLocationId,
-        card.categoryId,
+        data.locationId,
+        releaseCategoryId,
         transaction,
       );
 
