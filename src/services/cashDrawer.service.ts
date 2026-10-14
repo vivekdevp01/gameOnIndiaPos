@@ -1,4 +1,5 @@
 // // export default new CashDrawerService();
+
 // import { Op, Transaction } from "sequelize";
 // import sequelize from "../db/models/sequelize";
 // import CashDrawerBalance from "../db/models/cashDrawerBalance";
@@ -8,6 +9,13 @@
 // import CashDrawerDay from "../db/models/cashDrawerDay";
 // import User from "../db/models/user";
 // import PaymentSplit from "../db/models/paymentSplit";
+// // NEW - read-only lookup only (never written to from this file). Used
+// // solely to attach the originating expense's receiptUrl onto
+// // expense-sourced ledger rows in listLedger()/getDailySummary() below,
+// // so the Cash Drawer page/PDF can show a "view bill" link. Does NOT
+// // touch applyCashMovement/reverseMovementsForSource or any other
+// // cash-movement write path.
+// import Expense from "../db/models/expense";
 // import { istTodayISO } from "../utils/date.util";
 // import { BadRequestError, ForbiddenError } from "../utils/errors/app.error";
 
@@ -915,8 +923,38 @@
 //       offset: (page - 1) * pageSize,
 //     });
 
+//     // NEW - every expense-sourced ledger row already carries the
+//     // originating expense's id in sourceId (sourceType "expense") -
+//     // this batch-fetches just that expense's receiptUrl so the ledger
+//     // table/PDF can show a "view bill" link. Purely a read-side
+//     // enrichment on the way out; does not change what's stored in the
+//     // ledger or how a row got created.
+//     const expenseIds = [
+//       ...new Set(
+//         rows
+//           .filter((r) => r.sourceType === "expense" && r.sourceId)
+//           .map((r) => r.sourceId as string),
+//       ),
+//     ];
+//     const receiptByExpenseId = new Map<string, string | null>();
+//     if (expenseIds.length) {
+//       const expenses = await Expense.findAll({
+//         where: { id: expenseIds },
+//         attributes: ["id", "receiptUrl"],
+//       });
+//       for (const exp of expenses)
+//         receiptByExpenseId.set(exp.id, exp.receiptUrl);
+//     }
+//     const entries = rows.map((r) => ({
+//       ...r.toJSON(),
+//       receiptUrl:
+//         r.sourceType === "expense"
+//           ? (receiptByExpenseId.get(r.sourceId ?? "") ?? null)
+//           : null,
+//     }));
+
 //     return {
-//       entries: rows,
+//       entries,
 //       pagination: {
 //         page,
 //         pageSize,
@@ -970,15 +1008,42 @@
 //       closingPetty = petty ? Number(petty.currentBalance) : null;
 //     }
 
-//     const expenseEntries = entries
-//       .filter((e) => e.movementType === "expense")
-//       .map((e) => ({
-//         time: e.createdAt,
-//         account: e.account as Account,
-//         amount: Math.abs(parseFloat(e.amount)),
-//         note: e.note || "Expense",
-//         performedByName: (e as any).performer?.name ?? "—",
-//       }));
+//     const expenseLedgerRows = entries.filter(
+//       (e) => e.movementType === "expense",
+//     );
+
+//     // NEW - same receiptUrl lookup as listLedger() above, scoped to
+//     // just today's expense-sourced rows, so the "Today's Expenses"
+//     // table in the Cash Drawer PDF/email can carry a "view bill" link
+//     // too. Read-only; no movement/balance logic touched.
+//     const todayExpenseIds = [
+//       ...new Set(
+//         expenseLedgerRows
+//           .filter((e) => e.sourceType === "expense" && e.sourceId)
+//           .map((e) => e.sourceId as string),
+//       ),
+//     ];
+//     const todayReceiptByExpenseId = new Map<string, string | null>();
+//     if (todayExpenseIds.length) {
+//       const todayExpenses = await Expense.findAll({
+//         where: { id: todayExpenseIds },
+//         attributes: ["id", "receiptUrl"],
+//       });
+//       for (const exp of todayExpenses)
+//         todayReceiptByExpenseId.set(exp.id, exp.receiptUrl);
+//     }
+
+//     const expenseEntries = expenseLedgerRows.map((e) => ({
+//       time: e.createdAt,
+//       account: e.account as Account,
+//       amount: Math.abs(parseFloat(e.amount)),
+//       note: e.note || "Expense",
+//       performedByName: (e as any).performer?.name ?? "—",
+//       receiptUrl:
+//         e.sourceType === "expense"
+//           ? (todayReceiptByExpenseId.get(e.sourceId ?? "") ?? null)
+//           : null,
+//     }));
 
 //     // NEW (Phase E) - "Cash Sales" used to be one lump number, with no
 //     // way to tell a manager (or a super admin reading the PDF/email)
@@ -1143,6 +1208,8 @@
 //     };
 //   }
 // }
+
+// export default new CashDrawerService();
 
 // export default new CashDrawerService();
 
@@ -2035,6 +2102,13 @@ class CashDrawerService {
       endDate?: string;
       page?: number;
       pageSize?: number;
+      // NEW - purely a read-side filter on top of the existing ledger
+      // query. "gst"/"non_gst" only ever matches sourceType==="expense"
+      // rows whose Expense is tagged that way; "no_bill" matches
+      // expense rows with no receipt photo at all (checks receiptUrl,
+      // not billType - same "don't miscount an untagged-but-real
+      // receipt as no bill" rule as expenseReport.service.ts).
+      billType?: "gst" | "non_gst" | "no_bill";
     },
   ) {
     const where: any = { tenantId: creator.tenantId };
@@ -2047,6 +2121,41 @@ class CashDrawerService {
 
     if (filters.account) where.account = filters.account;
     if (filters.movementType) where.movementType = filters.movementType;
+
+    // NEW - billType lives on the Expense row, not the ledger row
+    // itself (sourceId is how a ledger row points back at its
+    // Expense), so this is resolved as a separate, read-only lookup:
+    // find which Expense rows qualify, then restrict the ledger query
+    // to entries sourced from those expenses. Every other movement
+    // type (cash sales, transfers, etc.) is correctly excluded
+    // entirely whenever this filter is active - that's intended, since
+    // those have no bill concept.
+    if (
+      filters.billType === "gst" ||
+      filters.billType === "non_gst" ||
+      filters.billType === "no_bill"
+    ) {
+      const expenseWhere: any = { tenantId: creator.tenantId };
+      if (filters.billType === "no_bill") {
+        expenseWhere.receiptUrl = null;
+      } else {
+        expenseWhere.billType = filters.billType;
+      }
+      const matchingExpenses = await Expense.findAll({
+        where: expenseWhere,
+        attributes: ["id"],
+      });
+      const matchingIds = matchingExpenses.map((e) => e.id);
+      where.sourceType = "expense";
+      if (matchingIds.length === 0) {
+        // No expense qualifies at all - force a guaranteed-empty
+        // result the same safe way the rest of this codebase does,
+        // rather than relying on how the DB driver handles `IN ()`.
+        where.id = null;
+      } else {
+        where.sourceId = { [Op.in]: matchingIds };
+      }
+    }
 
     const todayIso = istTodayISO();
     const defaultStart = `${todayIso.slice(0, 7)}-01`;
@@ -2083,19 +2192,30 @@ class CashDrawerService {
       ),
     ];
     const receiptByExpenseId = new Map<string, string | null>();
+    // NEW - same batched lookup, now also carries billType so the
+    // ledger table/PDF can show and filter by it; the existing
+    // receiptUrl path above is untouched.
+    const billTypeByExpenseId = new Map<string, "gst" | "non_gst" | null>();
     if (expenseIds.length) {
       const expenses = await Expense.findAll({
         where: { id: expenseIds },
-        attributes: ["id", "receiptUrl"],
+        attributes: ["id", "receiptUrl", "billType"],
       });
-      for (const exp of expenses)
+      for (const exp of expenses) {
         receiptByExpenseId.set(exp.id, exp.receiptUrl);
+        billTypeByExpenseId.set(exp.id, exp.billType);
+      }
     }
     const entries = rows.map((r) => ({
       ...r.toJSON(),
       receiptUrl:
         r.sourceType === "expense"
           ? (receiptByExpenseId.get(r.sourceId ?? "") ?? null)
+          : null,
+      // NEW
+      billType:
+        r.sourceType === "expense"
+          ? (billTypeByExpenseId.get(r.sourceId ?? "") ?? null)
           : null,
     }));
 
@@ -2170,13 +2290,22 @@ class CashDrawerService {
       ),
     ];
     const todayReceiptByExpenseId = new Map<string, string | null>();
+    // NEW - same extension as listLedger() above, so the "Today's
+    // Expenses" table in the Cash Drawer PDF/email can also show a
+    // GST/Non-GST tag, not just the bill link.
+    const todayBillTypeByExpenseId = new Map<
+      string,
+      "gst" | "non_gst" | null
+    >();
     if (todayExpenseIds.length) {
       const todayExpenses = await Expense.findAll({
         where: { id: todayExpenseIds },
-        attributes: ["id", "receiptUrl"],
+        attributes: ["id", "receiptUrl", "billType"],
       });
-      for (const exp of todayExpenses)
+      for (const exp of todayExpenses) {
         todayReceiptByExpenseId.set(exp.id, exp.receiptUrl);
+        todayBillTypeByExpenseId.set(exp.id, exp.billType);
+      }
     }
 
     const expenseEntries = expenseLedgerRows.map((e) => ({
@@ -2188,6 +2317,11 @@ class CashDrawerService {
       receiptUrl:
         e.sourceType === "expense"
           ? (todayReceiptByExpenseId.get(e.sourceId ?? "") ?? null)
+          : null,
+      // NEW
+      billType:
+        e.sourceType === "expense"
+          ? (todayBillTypeByExpenseId.get(e.sourceId ?? "") ?? null)
           : null,
     }));
 
