@@ -10,13 +10,23 @@
 // }
 
 // class LocationReceiptSettingsService {
+//   // FIXED - this is a READ-and-write guard shared by get() and
+//   // update() above, but only get() (reading settings) is reachable by
+//   // a cashier now - the router still keeps PATCH update() restricted
+//   // to tenant_super_admin/location_admin (see
+//   // locationReceiptSettings.router.ts), so a cashier can never reach
+//   // update() regardless of what this function allows. Before this fix
+//   // a cashier was blocked here even for get() (only
+//   // tenant_super_admin or a matching location_admin passed), which is
+//   // exactly why CashierPOS.jsx's branchSettings read kept 403'ing even
+//   // after the router itself started authorizing "cashier" - this
+//   // inner check is a second, separate gate that has to agree with it.
+//   // Scoped the same way assertGenerateAccess just below already scopes
+//   // a cashier's receipt-number generation: any role is fine as long as
+//   // the locationId is one of their own.
 //   private assertSettingsAccess(creator: CreatorContext, locationId: string) {
 //     if (creator.role === "tenant_super_admin") return;
-//     if (
-//       creator.role === "location_admin" &&
-//       creator.locationIds.includes(locationId)
-//     )
-//       return;
+//     if (creator.locationIds.includes(locationId)) return;
 //     throw new ForbiddenError("You don't have access to this branch's settings");
 //   }
 
@@ -137,20 +147,16 @@ interface CreatorContext {
 }
 
 class LocationReceiptSettingsService {
-  // FIXED - this is a READ-and-write guard shared by get() and
-  // update() above, but only get() (reading settings) is reachable by
-  // a cashier now - the router still keeps PATCH update() restricted
-  // to tenant_super_admin/location_admin (see
-  // locationReceiptSettings.router.ts), so a cashier can never reach
-  // update() regardless of what this function allows. Before this fix
-  // a cashier was blocked here even for get() (only
-  // tenant_super_admin or a matching location_admin passed), which is
-  // exactly why CashierPOS.jsx's branchSettings read kept 403'ing even
-  // after the router itself started authorizing "cashier" - this
-  // inner check is a second, separate gate that has to agree with it.
-  // Scoped the same way assertGenerateAccess just below already scopes
-  // a cashier's receipt-number generation: any role is fine as long as
-  // the locationId is one of their own.
+  // FIXED - this used to only let tenant_super_admin or location_admin
+  // through, so a cashier hit this same "You don't have access to
+  // this branch's settings" 403 even on a plain GET, even though the
+  // ROUTER already authorizes cashier for GET (see
+  // locationReceiptSettings.router.ts's FIXED comment on that route).
+  // Both layers have to agree, and this one didn't. Now any role is
+  // allowed through as long as it's their own branch (or
+  // tenant_super_admin, any branch) - the router is still what keeps
+  // PATCH/upload/clear admin-only, since cashier is never authorized
+  // to reach those routes in the first place.
   private assertSettingsAccess(creator: CreatorContext, locationId: string) {
     if (creator.role === "tenant_super_admin") return;
     if (creator.locationIds.includes(locationId)) return;
@@ -202,6 +208,34 @@ class LocationReceiptSettingsService {
     }
 
     await location.update(updates);
+    return this.toSummary(location);
+  }
+
+  // NEW (soft-play chime per branch) - lets a store manager (their own
+  // branch only) or super admin (any branch) set/replace or clear the
+  // custom "timer's up" alert sound the soft-play display plays for
+  // THIS branch. Same access rule as everything else here.
+  async setSoftPlayChime(
+    creator: CreatorContext,
+    locationId: string,
+    url: string,
+  ) {
+    this.assertSettingsAccess(creator, locationId);
+    const location = await Location.findOne({
+      where: { id: locationId, tenantId: creator.tenantId },
+    });
+    if (!location) throw new NotFoundError("Branch not found");
+    await location.update({ softPlayChimeUrl: url });
+    return this.toSummary(location);
+  }
+
+  async clearSoftPlayChime(creator: CreatorContext, locationId: string) {
+    this.assertSettingsAccess(creator, locationId);
+    const location = await Location.findOne({
+      where: { id: locationId, tenantId: creator.tenantId },
+    });
+    if (!location) throw new NotFoundError("Branch not found");
+    await location.update({ softPlayChimeUrl: null });
     return this.toSummary(location);
   }
 
@@ -257,6 +291,7 @@ class LocationReceiptSettingsService {
       receiptTermsText: location.receiptTermsText,
       paperWidthMm: location.paperWidthMm,
       branchCode: location.branchCode,
+      softPlayChimeUrl: location.softPlayChimeUrl,
     };
   }
 }
