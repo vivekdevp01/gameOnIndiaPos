@@ -1,4 +1,129 @@
+// import sequelize from "../db/models/sequelize";
+// import Location from "../db/models/location";
+// import { NotFoundError, ForbiddenError } from "../utils/errors/app.error";
+// import { UpdateLocationReceiptSettingsDTO } from "../dto/locationReceiptSettings.dto";
 
+// interface CreatorContext {
+//   tenantId: string;
+//   role: string;
+//   locationIds: string[];
+// }
+
+// class LocationReceiptSettingsService {
+//   private assertSettingsAccess(creator: CreatorContext, locationId: string) {
+//     if (creator.role === "tenant_super_admin") return;
+//     if (
+//       creator.role === "location_admin" &&
+//       creator.locationIds.includes(locationId)
+//     )
+//       return;
+//     throw new ForbiddenError("You don't have access to this branch's settings");
+//   }
+
+//   private assertGenerateAccess(creator: CreatorContext, locationId: string) {
+//     if (creator.role === "tenant_super_admin") return;
+//     if (creator.locationIds.includes(locationId)) return;
+//     throw new ForbiddenError(
+//       "You don't have access to generate bills for this branch",
+//     );
+//   }
+
+//   async get(creator: CreatorContext, locationId: string) {
+//     this.assertSettingsAccess(creator, locationId);
+//     const location = await Location.findOne({
+//       where: { id: locationId, tenantId: creator.tenantId },
+//     });
+//     if (!location) throw new NotFoundError("Branch not found");
+//     return this.toSummary(location);
+//   }
+
+//   async update(
+//     creator: CreatorContext,
+//     locationId: string,
+//     data: UpdateLocationReceiptSettingsDTO,
+//   ) {
+//     this.assertSettingsAccess(creator, locationId);
+//     const location = await Location.findOne({
+//       where: { id: locationId, tenantId: creator.tenantId },
+//     });
+//     if (!location) throw new NotFoundError("Branch not found");
+
+//     const updates: any = {};
+//     if (data.phone !== undefined) updates.phone = data.phone;
+//     if (data.gstin !== undefined) updates.gstin = data.gstin;
+//     if (data.receiptFooterText !== undefined)
+//       updates.receiptFooterText = data.receiptFooterText;
+//     if (data.receiptTermsText !== undefined)
+//       updates.receiptTermsText = data.receiptTermsText;
+//     if (data.paperWidthMm !== undefined)
+//       updates.paperWidthMm = data.paperWidthMm;
+//     if (
+//       data.branchCode !== undefined &&
+//       creator.role === "tenant_super_admin"
+//     ) {
+//       updates.branchCode = data.branchCode;
+//     }
+
+//     await location.update(updates);
+//     return this.toSummary(location);
+//   }
+
+//   // Public entry point - used by the standalone POST endpoint (e.g. a
+//   // manual reprint with no larger transaction already in flight).
+//   async generateReceiptNumber(
+//     creator: CreatorContext,
+//     locationId: string,
+//   ): Promise<string> {
+//     this.assertGenerateAccess(creator, locationId);
+//     return sequelize.transaction((t) =>
+//       this.generateReceiptNumberWithinTransaction(
+//         creator.tenantId,
+//         locationId,
+//         t,
+//       ),
+//     );
+//   }
+
+//   // NEW - transaction-aware core, callable from WITHIN an already-open
+//   // transaction (e.g. card.service.ts's recharge()). Sharing the
+//   // caller's transaction rather than opening a second, nested one is
+//   // what makes the bill number and the money movement genuinely
+//   // atomic - a rollback undoes both together, so the sequence never
+//   // gets a gap from a failed recharge.
+//   async generateReceiptNumberWithinTransaction(
+//     tenantId: string,
+//     locationId: string,
+//     transaction: any,
+//   ): Promise<string> {
+//     const location = await Location.findOne({
+//       where: { id: locationId, tenantId },
+//       lock: transaction.LOCK.UPDATE,
+//       transaction,
+//     });
+//     if (!location) throw new NotFoundError("Branch not found");
+
+//     const nextNumber = location.lastReceiptNumber + 1;
+//     await location.update({ lastReceiptNumber: nextNumber }, { transaction });
+
+//     const prefix = location.branchCode || "BR";
+//     return `${prefix}${nextNumber}`;
+//   }
+
+//   private toSummary(location: Location) {
+//     return {
+//       id: location.id,
+//       name: location.name,
+//       address: location.address,
+//       phone: location.phone,
+//       gstin: location.gstin,
+//       receiptFooterText: location.receiptFooterText,
+//       receiptTermsText: location.receiptTermsText,
+//       paperWidthMm: location.paperWidthMm,
+//       branchCode: location.branchCode,
+//     };
+//   }
+// }
+// export default new LocationReceiptSettingsService();
 
 import sequelize from "../db/models/sequelize";
 import Location from "../db/models/location";
@@ -12,13 +137,23 @@ interface CreatorContext {
 }
 
 class LocationReceiptSettingsService {
+  // FIXED - this is a READ-and-write guard shared by get() and
+  // update() above, but only get() (reading settings) is reachable by
+  // a cashier now - the router still keeps PATCH update() restricted
+  // to tenant_super_admin/location_admin (see
+  // locationReceiptSettings.router.ts), so a cashier can never reach
+  // update() regardless of what this function allows. Before this fix
+  // a cashier was blocked here even for get() (only
+  // tenant_super_admin or a matching location_admin passed), which is
+  // exactly why CashierPOS.jsx's branchSettings read kept 403'ing even
+  // after the router itself started authorizing "cashier" - this
+  // inner check is a second, separate gate that has to agree with it.
+  // Scoped the same way assertGenerateAccess just below already scopes
+  // a cashier's receipt-number generation: any role is fine as long as
+  // the locationId is one of their own.
   private assertSettingsAccess(creator: CreatorContext, locationId: string) {
     if (creator.role === "tenant_super_admin") return;
-    if (
-      creator.role === "location_admin" &&
-      creator.locationIds.includes(locationId)
-    )
-      return;
+    if (creator.locationIds.includes(locationId)) return;
     throw new ForbiddenError("You don't have access to this branch's settings");
   }
 
