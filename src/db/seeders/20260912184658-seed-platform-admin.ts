@@ -27,13 +27,13 @@ export default {
     });
     if (existing) return; // already seeded, don't duplicate on re-run
 
-    const passwordHash = bcrypt.hashSync("platform123", 10);
+    const passwordHash = bcrypt.hashSync("Vi@1ve@2k", 10);
 
     await User.create({
       tenantId: null,
       roleId: platformAdminRole.id,
       name: "Platform Admin",
-      username: "platform@gameon.io",
+      username: "vivek.pundir33@gmail.com",
       passwordHash,
     });
   },

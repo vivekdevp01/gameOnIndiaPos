@@ -18,7 +18,7 @@ export default {
       name: "GameOn",
       slug: "gameon",
       plan: "enterprise",
-      billingEmail: "accounts@gameonplay.in",
+      billingEmail: "support@gameonplay.in",
     });
 
     const roles = await Role.bulkCreate([
@@ -30,19 +30,19 @@ export default {
 
     const tenantSuperAdmin = roles.find((r) => r.name === "tenant_super_admin")!;
 
-    const passwordHash = bcrypt.hashSync("ChangeMe123!", 10);
+    const passwordHash = bcrypt.hashSync("Alok@13031984", 10);
 
     await User.create({
       tenantId: tenant.id,
       roleId: tenantSuperAdmin.id,
       name: "GameOn Owner",
-      username: "owner@gameon",
+      username: "alok.pundir1303@gmail.com",
       passwordHash,
     });
   },
 
   async down() {
-    await User.destroy({ where: { username: "owner@gameon" } });
+    await User.destroy({ where: { username: "alok.pundir1303@gmail.com" } });
     await Role.destroy({ where: {} });
     await Tenant.destroy({ where: { slug: "gameon" } });
   },
