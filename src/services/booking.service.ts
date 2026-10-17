@@ -1754,6 +1754,24 @@ class BookingService {
     });
     if (!booking) throw new NotFoundError("Booking not found");
     await this.assertLocationAllowed(creator, booking.locationId);
+
+    // NEW - the same auto-expiry listBookings does for a whole list,
+    // applied here too for a SINGLE booking fetched directly by id
+    // (BookingDetailModal, or any of confirmBooking/updateBooking/
+    // completeBooking/cancelBooking/recordPayment below, which all
+    // start by calling this). Without this, a booking opened straight
+    // by id (a deep link, or clicking it before any list ever
+    // reloaded it) could still show stale as "requested" even past
+    // its event date - and worse, confirmBooking would have let staff
+    // "confirm" a request for a date that's already gone. Flipping it
+    // here first means every path into a single booking sees the
+    // same corrected status as the list does, and confirmBooking's
+    // own `status !== "requested"` check now correctly rejects it
+    // with "already cancelled" instead of allowing a stale confirm.
+    if (booking.status === "requested" && booking.eventDate < istTodayISO()) {
+      await booking.update({ status: "cancelled" });
+    }
+
     return booking;
   }
 
