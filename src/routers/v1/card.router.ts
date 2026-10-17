@@ -1600,7 +1600,7 @@ cardRouter.post(
 );
 cardRouter.get(
   "/party-labels/recent",
-  authorize("tenant_super_admin", "location_admin"),
+  authorize("tenant_super_admin", "location_admin","cashier"),
   getRecentPartyLabelsHandler,
 );
 // NEW - cashier can now see the Game Report too (one of the three
