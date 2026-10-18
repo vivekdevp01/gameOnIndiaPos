@@ -1361,8 +1361,6 @@
 
 // export default new DashboardService();
 
-// export default new DashboardService();
-
 import { Op, col } from "sequelize";
 import WalletTransaction from "../db/models/walletTransaction";
 import Card from "../db/models/card";
@@ -2718,6 +2716,15 @@ class DashboardService {
       }),
     ]);
 
+    // NEW - same "next few scheduled bookings" widget the admin/store
+    // manager dashboards already show, scoped to just this one branch
+    // (the till only cares about parties booked at its own location).
+    // Reuses the existing getUpcomingBookings() helper, no new query
+    // logic needed.
+    const upcomingBookings = await this.getUpcomingBookings(creator.tenantId, [
+      locationId,
+    ]);
+
     return {
       shift: {
         total: Number(total.toFixed(2)),
@@ -2731,6 +2738,7 @@ class DashboardService {
       devices: { online: deviceActive, total: deviceTotal },
       flagged: [],
       upcomingBirthdays,
+      upcomingBookings,
     };
   }
 }
