@@ -1,3 +1,101 @@
+// import express from "express";
+// import {
+//   paymentRedirectHandler,
+//   razorpayWebhookHandler,
+//   initiateRechargeHandler,
+//   getRechargeStatusHandler,
+//   getRefundPreviewHandler,
+//   initiateRefundHandler,
+//   getOnlinePaymentsReportHandler,
+//   mockCheckoutPageHandler,
+//   mockCheckoutConfirmHandler,
+// } from "../../controllers/payment.controller";
+// import { authenticate } from "../../middlewares/authenticate.middleware";
+// import { authenticateCustomer } from "../../middlewares/authenticateCustomer.middleware";
+// import { authorize } from "../../middlewares/authorize.middleware";
+// import { validateRequestBody, validateQueryParams } from "../../validators";
+// import {
+//   initiateRechargeSchema,
+//   initiateRefundSchema,
+//   paymentsReportQuerySchema,
+// } from "../../dto/payment.dto";
+
+// const paymentRouter = express.Router();
+
+// // ════════════════════════════════════════════════════════════════
+// // GATEWAY WEBHOOK - server-to-server, NO auth middleware on purpose.
+// // The HMAC signature check inside razorpayWebhookHandler IS the
+// // authentication for this route - a JWT makes no sense here,
+// // Razorpay's servers don't have one. Must stay mounted exactly as
+// // "/razorpay/webhook" so it matches the raw-body path configured in
+// // server.ts (express.raw() is applied to this exact URL, before the
+// // app-wide express.json()).
+// // ════════════════════════════════════════════════════════════════
+// paymentRouter.post("/razorpay/webhook", razorpayWebhookHandler);
+
+// // Public - this is what the customer's WebView is redirected to after
+// // checkout, before they're necessarily back in an authenticated app
+// // context.
+// paymentRouter.get("/razorpay/redirect", paymentRedirectHandler);
+
+// // ════════════════════════════════════════════════════════════════
+// // CUSTOMER-FACING - requires a real signed-in customer session
+// // ════════════════════════════════════════════════════════════════
+// paymentRouter.post(
+//   "/recharge",
+//   authenticateCustomer,
+//   validateRequestBody(initiateRechargeSchema),
+//   initiateRechargeHandler,
+// );
+
+// paymentRouter.get(
+//   "/orders/:merchantOrderId/status",
+//   authenticateCustomer,
+//   getRechargeStatusHandler,
+// );
+
+// // ════════════════════════════════════════════════════════════════
+// // STAFF-FACING - refunds and the per-branch report
+// // ════════════════════════════════════════════════════════════════
+// // NEW - the "before you type an amount" preview. Same role gate as
+// // the refund itself - read-only, but still shows this order's
+// // customer name + current wallet balance, which no lesser role needs
+// // visibility into.
+// paymentRouter.get(
+//   "/orders/:paymentOrderId/refund-preview",
+//   authenticate,
+//   authorize("tenant_super_admin"),
+//   getRefundPreviewHandler,
+// );
+
+// paymentRouter.post(
+//   "/refund",
+//   authenticate,
+//   authorize("tenant_super_admin"),
+//   validateRequestBody(initiateRefundSchema),
+//   initiateRefundHandler,
+// );
+
+// paymentRouter.get(
+//   "/report",
+//   authenticate,
+//   authorize("tenant_super_admin", "location_admin"),
+//   validateQueryParams(paymentsReportQuerySchema),
+//   getOnlinePaymentsReportHandler,
+// );
+
+// // ════════════════════════════════════════════════════════════════
+// // Mock payment mode - public, same reasoning as the real redirect
+// // page above. Both handlers refuse to do anything at all unless
+// // PAYMENT_MOCK_MODE=true, so these are inert dead routes on any
+// // deployment (including production) where that env var isn't
+// // explicitly set.
+// // ════════════════════════════════════════════════════════════════
+// paymentRouter.get("/mock-checkout", mockCheckoutPageHandler);
+// paymentRouter.get("/mock-checkout/confirm", mockCheckoutConfirmHandler);
+
+// export default paymentRouter;
+
 // // import express from "express";
 // // import {
 // //   paymentRedirectHandler,
@@ -198,21 +296,26 @@ paymentRouter.get(
 // ════════════════════════════════════════════════════════════════
 // STAFF-FACING - refunds and the per-branch report
 // ════════════════════════════════════════════════════════════════
-// NEW - the "before you type an amount" preview. Same role gate as
-// the refund itself - read-only, but still shows this order's
-// customer name + current wallet balance, which no lesser role needs
-// visibility into.
+// FIXED - refunds (and the preview right before one) are now
+// tenant_super_admin-only. These two used to also allow
+// location_admin ("store manager" in the UI), which meant hiding
+// the Refund button on the frontend alone did nothing - a store
+// manager could still fire POST /refund directly (devtools, curl,
+// a saved request) and it would have gone through. The report
+// itself (GET /report below) still allows location_admin, since
+// seeing the report was never the problem - only being able to
+// actually issue a refund was.
 paymentRouter.get(
   "/orders/:paymentOrderId/refund-preview",
   authenticate,
-  authorize("tenant_super_admin", "location_admin"),
+  authorize("tenant_super_admin"),
   getRefundPreviewHandler,
 );
 
 paymentRouter.post(
   "/refund",
   authenticate,
-  authorize("tenant_super_admin", "location_admin"),
+  authorize("tenant_super_admin"),
   validateRequestBody(initiateRefundSchema),
   initiateRefundHandler,
 );
