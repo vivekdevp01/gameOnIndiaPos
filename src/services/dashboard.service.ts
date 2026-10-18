@@ -1756,6 +1756,15 @@ class DashboardService {
   }
 
   // Next few scheduled bookings, soonest first.
+  // FIXED - this only filtered by eventDate >= today, so a booking
+  // earlier TODAY (e.g. an 11:30am party, checked at 2:40pm) stayed
+  // in "upcoming" for the rest of the day even though it had already
+  // happened. Genuinely "upcoming" means the event's full date+time
+  // hasn't passed yet, not just that its calendar date is today or
+  // later - so this now pulls a slightly wider pool from the DB
+  // (today's date onward, same as before) and filters it down to
+  // only events whose eventDate+startTime instant is still in the
+  // future, before applying the real limit.
   private async getUpcomingBookings(
     tenantId: string,
     locationIds: string[] | undefined,
@@ -1774,16 +1783,32 @@ class DashboardService {
         ["eventDate", "ASC"],
         ["startTime", "ASC"],
       ],
-      limit,
+      // Fetch a wider pool than the final limit - today's already-past
+      // bookings get filtered out below, so the DB limit alone could
+      // otherwise hand back a page that's mostly (or entirely) stale
+      // by the time it's filtered.
+      limit: limit + 10,
     });
 
-    const locIds = [...new Set(bookings.map((b: any) => b.locationId))];
+    const now = new Date();
+    const stillUpcoming = bookings.filter((b: any) => {
+      if (!b.eventDate) return true;
+      const time = b.startTime
+        ? String(b.startTime).length <= 5
+          ? `${b.startTime}:00`
+          : b.startTime
+        : "23:59:59";
+      const eventInstant = new Date(`${b.eventDate}T${time}+05:30`);
+      return Number.isNaN(eventInstant.getTime()) || eventInstant >= now;
+    });
+
+    const locIds = [...new Set(stillUpcoming.map((b: any) => b.locationId))];
     const locs = locIds.length
       ? await Location.findAll({ where: { id: locIds } })
       : [];
     const locMap = new Map(locs.map((l) => [l.id, l.name]));
 
-    return bookings.map((b: any) => ({
+    return stillUpcoming.slice(0, limit).map((b: any) => ({
       id: b.id,
       guestName: b.Customer?.name ?? b.guestName ?? "Guest",
       guestPhone: b.Customer?.phone ?? b.guestPhone ?? null,
@@ -2721,9 +2746,10 @@ class DashboardService {
     // (the till only cares about parties booked at its own location).
     // Reuses the existing getUpcomingBookings() helper, no new query
     // logic needed.
-    const upcomingBookings = await this.getUpcomingBookings(creator.tenantId, [
-      locationId,
-    ]);
+    const upcomingBookings = await this.getUpcomingBookings(
+      creator.tenantId,
+      [locationId],
+    );
 
     return {
       shift: {
