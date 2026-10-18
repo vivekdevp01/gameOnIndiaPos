@@ -12221,6 +12221,14 @@ class CardService {
       ...this.toSummary(card),
       customerName: customer?.name ?? null,
       customerPhone: customer?.phone ?? null,
+      // NEW - the till's "Edit customer" modal only ever showed
+      // name/phone to edit because DOB never made it into this
+      // response at all (updateCustomer has always accepted it -
+      // updateCustomerSchema is createCustomerSchema.partial() - this
+      // was purely a missing field on the READ side). customer?.dob
+      // is a DATEONLY string already shaped "YYYY-MM-DD", exactly
+      // what an <input type="date"> wants.
+      customerDob: customer?.dob ?? null,
       isVip: customer?.isVip ?? false,
       locationId: card.issuedLocationId,
       locationName: location?.name ?? null,
