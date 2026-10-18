@@ -140,6 +140,14 @@
 //     "coupons.view",
 //     "cash_shifts.open",
 //     "cash_shifts.close",
+//     // NEW - a cashier can now see Reports (restricted to just Game
+//     // Report / Customer Game Report / Peak Hours - see Reports.jsx's
+//     // own cashierAllowed filtering, which is what actually narrows
+//     // it down; this permission just governs whether the nav link and
+//     // route are reachable at all) and Bookings (view-only - see
+//     // Bookings.jsx for the edit-action lockout for this role).
+//     "reports.view",
+//     "bookings.view",
 //   ],
 // };
 
@@ -240,11 +248,6 @@ export const ROLES = [
   { key: "cashier", label: "Cashier" },
 ];
 
-// Sensible starting point per role - matches the same role gates
-// already enforced route-by-route elsewhere in the app (e.g. branches/
-// invoices/branding staying super-admin-only). This is what a tenant
-// sees before ever customizing anything, and what "Reset to Default"
-// restores.
 export const BASE_PERMISSIONS: Record<EditableRole, string[]> = {
   location_admin: [
     "customers.view",
@@ -285,6 +288,7 @@ export const BASE_PERMISSIONS: Record<EditableRole, string[]> = {
   cashier: [
     "customers.view",
     "customers.create",
+    "customers.edit",
     "devices.view",
     "packages.view",
     "redemption.redeem",
@@ -293,12 +297,6 @@ export const BASE_PERMISSIONS: Record<EditableRole, string[]> = {
     "coupons.view",
     "cash_shifts.open",
     "cash_shifts.close",
-    // NEW - a cashier can now see Reports (restricted to just Game
-    // Report / Customer Game Report / Peak Hours - see Reports.jsx's
-    // own cashierAllowed filtering, which is what actually narrows
-    // it down; this permission just governs whether the nav link and
-    // route are reachable at all) and Bookings (view-only - see
-    // Bookings.jsx for the edit-action lockout for this role).
     "reports.view",
     "bookings.view",
   ],
