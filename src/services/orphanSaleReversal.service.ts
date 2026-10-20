@@ -31,6 +31,12 @@ import {
   NotFoundError,
 } from "../utils/errors/app.error";
 
+// Marks reversals made through this route, so a later check can add up
+// how much of a reset's wiped balance has already been "used" to
+// reverse sales (stops one wiped balance being used twice).
+const REVERSED_AFTER_RESET_TAG =
+  "[Reversed after card reset - card balance untouched]";
+
 interface CreatorContext {
   tenantId: string;
   userId: string;
@@ -87,12 +93,49 @@ class OrphanSaleReversalService {
       order: [["createdAt", "ASC"]],
     });
 
+    // Only sales the reset's wiped balance genuinely covers can be
+    // reversed here. If the customer had already spent that balance
+    // before the reset, the normal safety rule ("some of that balance
+    // has already been spent") still applies - not bypassed.
+    const wipedMain = parseFloat((reset as any).mainBalanceAtReset ?? "0");
+    const wipedBonus = parseFloat((reset as any).bonusBalanceAtReset ?? "0");
+    const alreadyUsed = await WalletTransaction.findAll({
+      where: {
+        tenantId: creator.tenantId,
+        cardId: reset.cardId,
+        isReversed: true,
+        reversalRemarks: { [Op.like]: `${REVERSED_AFTER_RESET_TAG}%` },
+        createdAt: { [Op.gte]: todayStart, [Op.lte]: resetAt },
+      },
+    });
+    let runMain = alreadyUsed.reduce((n, r) => n + parseFloat(r.amountMain), 0);
+    let runBonus = alreadyUsed.reduce(
+      (n, r) => n + parseFloat(r.amountBonus),
+      0,
+    );
+    const covered: typeof rows = [];
+    let skippedSpent = 0;
+    for (const r of rows) {
+      const m = parseFloat(r.amountMain);
+      const b = parseFloat(r.amountBonus);
+      if (
+        runMain + m <= wipedMain + 0.005 &&
+        runBonus + b <= wipedBonus + 0.005
+      ) {
+        covered.push(r);
+        runMain += m;
+        runBonus += b;
+      } else {
+        skippedSpent += 1;
+      }
+    }
+
     const prev = await Customer.findOne({
       where: { id: (reset as any).previousCustomerId },
       paranoid: false,
     });
     const cashierIds = [
-      ...new Set(rows.map((r) => r.cashierId).filter(Boolean)),
+      ...new Set(covered.map((r) => r.cashierId).filter(Boolean)),
     ] as string[];
     const cashiers = cashierIds.length
       ? await User.findAll({
@@ -109,7 +152,8 @@ class OrphanSaleReversalService {
         previousCustomerName: (prev as any)?.name ?? null,
         previousCustomerPhone: (prev as any)?.phone ?? null,
       },
-      sales: rows.map((r) => ({
+      skippedSpent,
+      sales: covered.map((r) => ({
         id: r.id,
         at: r.createdAt,
         amount: Number(r.finalAmount),
@@ -163,11 +207,52 @@ class OrphanSaleReversalService {
           cardId: txn.cardId,
           createdAt: { [Op.gte]: txn.createdAt },
         },
+        order: [["createdAt", "ASC"]],
         transaction,
       });
       if (!resetAfter) {
         throw new BadRequestError(
           "This card hasn't been reset since this sale - use the normal Reverse instead.",
+        );
+      }
+
+      // The reset must have wiped at least this sale's worth of balance
+      // (and not already have been "used up" by other sales reversed
+      // this way). Otherwise the customer spent it first, and the normal
+      // rule stands - this route must not become a way around it.
+      const wipedMain = parseFloat(
+        (resetAfter as any).mainBalanceAtReset ?? "0",
+      );
+      const wipedBonus = parseFloat(
+        (resetAfter as any).bonusBalanceAtReset ?? "0",
+      );
+      const alreadyUsed = await WalletTransaction.findAll({
+        where: {
+          tenantId: creator.tenantId,
+          cardId: txn.cardId,
+          isReversed: true,
+          reversalRemarks: { [Op.like]: `${REVERSED_AFTER_RESET_TAG}%` },
+          createdAt: {
+            [Op.gte]: istStart(istTodayISO()),
+            [Op.lte]: new Date((resetAfter as any).createdAt),
+          },
+        },
+        transaction,
+      });
+      const usedMain = alreadyUsed.reduce(
+        (n, r) => n + parseFloat(r.amountMain),
+        0,
+      );
+      const usedBonus = alreadyUsed.reduce(
+        (n, r) => n + parseFloat(r.amountBonus),
+        0,
+      );
+      if (
+        usedMain + parseFloat(txn.amountMain) > wipedMain + 0.005 ||
+        usedBonus + parseFloat(txn.amountBonus) > wipedBonus + 0.005
+      ) {
+        throw new BadRequestError(
+          "The card's balance at reset doesn't cover this sale - some of it was already spent before the reset, so it can't be reversed this way.",
         );
       }
 
@@ -193,7 +278,7 @@ class OrphanSaleReversalService {
         reversedBy: creator.userId,
         reversalReason: data.reason,
         reversalRemarks:
-          `[Reversed after card reset - card balance untouched] ${data.remarks ?? ""}`.trim(),
+          `${REVERSED_AFTER_RESET_TAG} ${data.remarks ?? ""}`.trim(),
       } as any);
       await txn.save({ transaction });
 
