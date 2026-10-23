@@ -50,6 +50,7 @@ import auditLogRouter from "./auditLog.router";
 import eodWhatsappSettingsRouter from "./eodWhatsappSettings.router";
 import cashDrawerWhatsappSettingsRouter from "./cashDrawerWhatsappSettings.router";
 import partyRouter from "./party.router";
+import legacyMigrationRouter from "./legacyMigration.router";
 import testDataPurgeRouter from "./testDataPurge.router";
 // import filesRouter from "./files.router";
 // import customerProfileRouter from "./customerProfile.router";
@@ -66,6 +67,7 @@ v1Router.use("/users", userRouter);
 v1Router.use("/packages", packageRouter);
 v1Router.use("/customers", customerRouter);
 v1Router.use("/cards", cardRouter);
+v1Router.use("/legacy-migration", legacyMigrationRouter);
 v1Router.use("/data-purge", testDataPurgeRouter);
 // NEW - Card Categories (Bronze/Silver/Gold/VIP, or a single
 // "Standard" category) with their own real stock, replacing
