@@ -67,6 +67,18 @@ const run = (
   t: Transaction,
 ) => sequelize.query(sql, { replacements, transaction: t });
 
+// Some tables only exist in some deployments (legacy migration, soft play,
+// party cards ...). A table that is not there simply has no rows for this
+// customer, so it is skipped instead of failing the whole purge.
+const loadTables = async (t?: Transaction): Promise<Set<string>> => {
+  const rows = await select(
+    `SELECT table_name AS t FROM information_schema.tables WHERE table_schema = DATABASE()`,
+    {},
+    t,
+  );
+  return new Set(rows.map((r) => String(r.t).toLowerCase()));
+};
+
 const last4 = (p?: string | null) => {
   const d = String(p ?? "").replace(/\D/g, "");
   return d ? d.slice(-4) : null;
@@ -89,6 +101,22 @@ async function collect(
   );
   const customer = customers[0];
   if (!customer) throw new NotFoundError("Customer not found");
+  const tables = await loadTables(t);
+  const has = (name: string) => tables.has(name);
+  // the core tables must exist; if not, this is not a deployment this tool fits
+  for (const core of [
+    "cards",
+    "wallet_transactions",
+    "payment_splits",
+    "cash_drawer_ledger",
+    "cash_drawer_balances",
+    "cash_drawer_days",
+  ]) {
+    if (!has(core))
+      throw new BadRequestError(
+        `Table "${core}" is missing - this tool cannot run here.`,
+      );
+  }
 
   const cards = await select(
     `SELECT * FROM cards WHERE customer_id = :customerId AND tenant_id = :tenantId${lock ? " FOR UPDATE" : ""}`,
@@ -120,83 +148,105 @@ async function collect(
     { tenantId: ctx.tenantId, txIds },
     t,
   );
-  const couponRedemptions = await select(
-    `SELECT * FROM coupon_redemptions WHERE customer_id = :customerId OR card_id IN (:ids)`,
-    { customerId, ids },
-    t,
-  );
-  const entitlements = await select(
-    `SELECT * FROM card_game_entitlements WHERE card_id IN (:ids)`,
-    { ids },
-    t,
-  );
-  const softPlay = await select(
-    `SELECT * FROM soft_play_sessions WHERE card_id IN (:ids)`,
-    { ids },
-    t,
-  );
-  const redemptions = await select(
-    `SELECT * FROM redemptions WHERE card_id IN (:ids)`,
-    { ids },
-    t,
-  );
-  const redemptionItems = redemptions.length
+  const couponRedemptions = has("coupon_redemptions")
     ? await select(
-        `SELECT * FROM redemption_items WHERE redemption_id IN (:rids)`,
-        { rids: redemptions.map((r) => String(r.id)) },
+        `SELECT * FROM coupon_redemptions WHERE customer_id = :customerId OR card_id IN (:ids)`,
+        { customerId, ids },
         t,
       )
     : [];
-  const offlineLogs = await select(
-    `SELECT * FROM offline_sync_logs WHERE card_id IN (:ids)`,
-    { ids },
-    t,
-  );
-  const claims = await select(
-    `SELECT * FROM legacy_migration_claims
-      WHERE tenant_id = :tenantId AND (customer_id = :customerId OR card_id IN (:ids))`,
-    { tenantId: ctx.tenantId, customerId, ids },
-    t,
-  );
+  const entitlements = has("card_game_entitlements")
+    ? await select(
+        `SELECT * FROM card_game_entitlements WHERE card_id IN (:ids)`,
+        { ids },
+        t,
+      )
+    : [];
+  const softPlay = has("soft_play_sessions")
+    ? await select(
+        `SELECT * FROM soft_play_sessions WHERE card_id IN (:ids)`,
+        { ids },
+        t,
+      )
+    : [];
+  const redemptions = has("redemptions")
+    ? await select(
+        `SELECT * FROM redemptions WHERE card_id IN (:ids)`,
+        { ids },
+        t,
+      )
+    : [];
+  const redemptionItems =
+    redemptions.length && has("redemption_items")
+      ? await select(
+          `SELECT * FROM redemption_items WHERE redemption_id IN (:rids)`,
+          { rids: redemptions.map((r) => String(r.id)) },
+          t,
+        )
+      : [];
+  const offlineLogs = has("offline_sync_logs")
+    ? await select(
+        `SELECT * FROM offline_sync_logs WHERE card_id IN (:ids)`,
+        { ids },
+        t,
+      )
+    : [];
+  // only exists where the secure legacy migration is installed
+  const claims = has("legacy_migration_claims")
+    ? await select(
+        `SELECT * FROM legacy_migration_claims
+          WHERE tenant_id = :tenantId AND (customer_id = :customerId OR card_id IN (:ids))`,
+        { tenantId: ctx.tenantId, customerId, ids },
+        t,
+      )
+    : [];
 
   // Real operational data this tool does NOT handle -> refuse.
   const blockers: { label: string; count: number }[] = [];
   const probe = async (
     label: string,
+    table: string,
     sql: string,
     rep: Record<string, unknown>,
   ) => {
+    if (!has(table)) return;
     const n = num((await select(sql, rep, t))[0]?.n);
     if (n > 0) blockers.push({ label, count: n });
   };
   await probe(
     "Bookings",
+    "bookings",
     `SELECT COUNT(*) AS n FROM bookings WHERE customer_id = :customerId`,
     { customerId },
   );
   await probe(
     "Packages bought",
+    "customer_packages",
     `SELECT COUNT(*) AS n FROM customer_packages WHERE customer_id = :customerId OR card_id IN (:ids)`,
     { customerId, ids },
   );
   await probe(
     "Direct (counter) sales",
+    "direct_sales",
     `SELECT COUNT(*) AS n FROM direct_sales WHERE customer_id = :customerId`,
     { customerId },
   );
   await probe(
     "Online payments",
+    "payment_orders",
     `SELECT COUNT(*) AS n FROM payment_orders WHERE customer_id = :customerId OR card_id IN (:ids)`,
     { customerId, ids },
   );
   await probe(
     "Reissued cards",
+    "card_reissues",
     `SELECT COUNT(*) AS n FROM card_reissues
       WHERE customer_id = :customerId OR old_card_id IN (:ids) OR new_card_id IN (:ids)`,
     { customerId, ids },
   );
   await probe(
     "Party card assignments",
+    "party_card_assignments",
     `SELECT COUNT(*) AS n FROM party_card_assignments WHERE card_id IN (:ids)`,
     { ids },
   );
@@ -221,6 +271,7 @@ async function collect(
     offlineLogs,
     claims,
     blockers,
+    tables,
   };
 }
 
@@ -680,45 +731,58 @@ class TestDataPurgeService {
             { txIds },
             t,
           );
-          await run(
-            `DELETE FROM coupon_redemptions WHERE customer_id = :customerId OR card_id IN (:cardIds)`,
-            { customerId, cardIds },
-            t,
-          );
-          await run(
-            `DELETE FROM legacy_migration_claims
-            WHERE tenant_id = :tenantId AND (customer_id = :customerId OR card_id IN (:cardIds))`,
-            { tenantId: ctx.tenantId, customerId, cardIds },
-            t,
-          );
-          if (data.redemptions.length) {
-            const rids = data.redemptions.map((r) => String(r.id));
+          const has = (name: string) => data.tables.has(name);
+          if (has("coupon_redemptions")) {
             await run(
-              `DELETE FROM redemption_items WHERE redemption_id IN (:rids)`,
-              { rids },
+              `DELETE FROM coupon_redemptions WHERE customer_id = :customerId OR card_id IN (:cardIds)`,
+              { customerId, cardIds },
               t,
             );
+          }
+          if (has("legacy_migration_claims")) {
+            await run(
+              `DELETE FROM legacy_migration_claims
+              WHERE tenant_id = :tenantId AND (customer_id = :customerId OR card_id IN (:cardIds))`,
+              { tenantId: ctx.tenantId, customerId, cardIds },
+              t,
+            );
+          }
+          if (data.redemptions.length && has("redemptions")) {
+            const rids = data.redemptions.map((r) => String(r.id));
+            if (has("redemption_items")) {
+              await run(
+                `DELETE FROM redemption_items WHERE redemption_id IN (:rids)`,
+                { rids },
+                t,
+              );
+            }
             await run(
               `DELETE FROM redemptions WHERE id IN (:rids)`,
               { rids },
               t,
             );
           }
-          await run(
-            `DELETE FROM card_game_entitlements WHERE card_id IN (:cardIds)`,
-            { cardIds },
-            t,
-          );
-          await run(
-            `DELETE FROM soft_play_sessions WHERE card_id IN (:cardIds)`,
-            { cardIds },
-            t,
-          );
-          await run(
-            `DELETE FROM offline_sync_logs WHERE card_id IN (:cardIds)`,
-            { cardIds },
-            t,
-          );
+          if (has("card_game_entitlements")) {
+            await run(
+              `DELETE FROM card_game_entitlements WHERE card_id IN (:cardIds)`,
+              { cardIds },
+              t,
+            );
+          }
+          if (has("soft_play_sessions")) {
+            await run(
+              `DELETE FROM soft_play_sessions WHERE card_id IN (:cardIds)`,
+              { cardIds },
+              t,
+            );
+          }
+          if (has("offline_sync_logs")) {
+            await run(
+              `DELETE FROM offline_sync_logs WHERE card_id IN (:cardIds)`,
+              { cardIds },
+              t,
+            );
+          }
           await run(
             `DELETE FROM wallet_transactions WHERE tenant_id = :tenantId AND card_id IN (:cardIds)`,
             { tenantId: ctx.tenantId, cardIds },
