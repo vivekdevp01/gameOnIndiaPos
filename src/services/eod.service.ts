@@ -17,6 +17,12 @@
 // import DirectSale from "../db/models/directSale";
 // import DirectSaleItem from "../db/models/directSaleItem";
 // import { BadRequestError } from "../utils/errors/app.error";
+// // NEW (Phase 5) - device-wise ticket/gift stock, for the EOD low-stock
+// // alert section below. Deliberately queried inline in computeForRange()
+// // rather than importing deviceStock.service.ts, to keep this file's
+// // existing self-contained query pattern and avoid pulling in that
+// // service's own dependencies.
+// import DeviceStock from "../db/models/deviceStock";
 
 // interface CreatorContext {
 //   tenantId: string;
@@ -1540,6 +1546,39 @@
 //       movements: [...movementMap.values()],
 //     };
 
+//     // ---------- G. Device ticket/gift stock alerts (Phase 5) ----------
+//     // NEW - a LIVE snapshot of which devices are currently at/below
+//     // their reorderLevel for ticket paper / gift stock - NOT scoped to
+//     // [start, end] like everything else in this report. "Low stock
+//     // right now" is a current-state fact (how much paper is left in
+//     // the machine today), not something that happened "during" the
+//     // EOD window - scoping it to the date range would make yesterday's
+//     // EOD show today's stock level, or hide a shortage that started
+//     // mid-range. locationScope (branch access) still applies, same as
+//     // every other section.
+//     const stockWhere: any = { tenantId };
+//     if (locationScope) stockWhere.locationId = { [Op.in]: locationScope };
+//     const allDeviceStock = await DeviceStock.findAll({
+//       where: stockWhere,
+//       include: [
+//         { model: Device, attributes: ["id", "name"] },
+//         { association: "item", attributes: ["id", "name", "category", "unit"] },
+//       ],
+//     });
+//     const deviceStockAlerts = (allDeviceStock as any[])
+//       .filter((row) => row.quantity <= row.reorderLevel)
+//       .map((row) => ({
+//         deviceId: row.deviceId,
+//         deviceName: row.Device?.name ?? "Unknown device",
+//         itemName: row.item?.name ?? "Unknown item",
+//         category: row.item?.category ?? null,
+//         unit: row.item?.unit ?? "pcs",
+//         quantity: row.quantity,
+//         reorderLevel: row.reorderLevel,
+//         outOfStock: row.quantity <= 0,
+//       }))
+//       .sort((a, b) => a.quantity - b.quantity);
+
 //     return {
 //       range: { start, end },
 //       financial,
@@ -1558,6 +1597,9 @@
 //       staffBreakdown,
 //       staffTotals, // NEW
 //       inventory,
+//       // NEW (Phase 5) - live low-stock alert list, see the comment
+//       // above where it's computed.
+//       deviceStockAlerts,
 //     };
 //   }
 // }
@@ -1582,6 +1624,7 @@ import Coupon from "../db/models/coupon";
 import { istStart, istEnd, istDateLabel } from "../utils/date.util";
 import DirectSale from "../db/models/directSale";
 import DirectSaleItem from "../db/models/directSaleItem";
+import PaymentSplit from "../db/models/paymentSplit";
 import { BadRequestError } from "../utils/errors/app.error";
 // NEW (Phase 5) - device-wise ticket/gift stock, for the EOD low-stock
 // alert section below. Deliberately queried inline in computeForRange()
@@ -2415,6 +2458,147 @@ class EodService {
       }
     }
     directSaleLines.push(...lineMap.values());
+
+    // NEW - split ("MIXED") payments, broken down by the real tender.
+    // byMode above still shows one "MIXED" row exactly as before (totals
+    // are untouched); this is an ADDITIONAL breakdown read from the
+    // payment_splits table, which was already being written on every
+    // split sale but never surfaced in the EOD report.
+    type SplitAmt = { amount: number; count: number };
+    const emptySplit = (): Record<"CASH" | "UPI" | "CARD", SplitAmt> => ({
+      CASH: { amount: 0, count: 0 },
+      UPI: { amount: 0, count: 0 },
+      CARD: { amount: 0, count: 0 },
+    });
+    const splitCard = emptySplit();
+    const splitDirect = emptySplit();
+    const splitRows: {
+      id: string;
+      source: "card_collection" | "direct_sale";
+      time: Date;
+      cashierName: string | null;
+      total: number;
+      parts: { mode: string; amount: number }[];
+      unallocated: number;
+    }[] = [];
+
+    const mixedWallet = txs.filter(
+      (t) =>
+        t.paymentMode === "MIXED" &&
+        !(t as any).isReversed &&
+        (CARD_COLLECTION_TYPES.includes(t.type) ||
+          DIRECT_SALE_TYPES.includes(t.type)),
+    );
+    const mixedSales = productDirectSales.filter(
+      (s) => s.paymentMode === "MIXED",
+    );
+    const mixedIds = [
+      ...mixedWallet.map((t) => t.id),
+      ...mixedSales.map((s) => s.id),
+    ];
+    const splitsByTxn = new Map<string, { mode: string; amount: number }[]>();
+    if (mixedIds.length > 0) {
+      const splitRowsDb = await PaymentSplit.findAll({
+        where: { tenantId, transactionId: { [Op.in]: mixedIds } },
+      });
+      for (const r of splitRowsDb) {
+        const list = splitsByTxn.get(r.transactionId) ?? [];
+        list.push({ mode: r.paymentMode, amount: Number(r.amount) });
+        splitsByTxn.set(r.transactionId, list);
+      }
+    }
+    const addSplit = (
+      target: Record<"CASH" | "UPI" | "CARD", SplitAmt>,
+      id: string,
+      source: "card_collection" | "direct_sale",
+      time: Date,
+      cashierName: string | null,
+      total: number,
+    ) => {
+      const parts = splitsByTxn.get(id) ?? [];
+      let allocated = 0;
+      for (const p of parts) {
+        const m = p.mode as "CASH" | "UPI" | "CARD";
+        if (!target[m]) continue;
+        target[m].amount += p.amount;
+        target[m].count += 1;
+        allocated += p.amount;
+      }
+      splitRows.push({
+        id,
+        source,
+        time,
+        cashierName,
+        total,
+        parts,
+        unallocated: Number((total - allocated).toFixed(2)),
+      });
+    };
+    for (const t of mixedWallet) {
+      const isCard = CARD_COLLECTION_TYPES.includes(t.type);
+      addSplit(
+        isCard ? splitCard : splitDirect,
+        t.id,
+        isCard ? "card_collection" : "direct_sale",
+        t.createdAt,
+        cashierNameOf(t),
+        Number(t.finalAmount),
+      );
+    }
+    for (const s of mixedSales) {
+      addSplit(
+        splitDirect,
+        s.id,
+        "direct_sale",
+        s.createdAt,
+        null,
+        Number(s.totalAmount),
+      );
+    }
+    splitRows.sort((a, b) => +new Date(b.time) - +new Date(a.time));
+
+    const mergeModeTables = (
+      a: Record<string, ModeBucket>,
+      b: Record<string, ModeBucket>,
+    ): Record<string, ModeBucket> => {
+      const out: Record<string, ModeBucket> = {};
+      for (const tbl of [a, b]) {
+        for (const [m, v] of Object.entries(tbl)) {
+          const o = out[m] ?? emptyBucket();
+          o.grossAmount += v.grossAmount;
+          o.grossCount += v.grossCount;
+          o.reversedAmount += v.reversedAmount;
+          o.reversedCount += v.reversedCount;
+          o.netAmount += v.netAmount;
+          out[m] = o;
+        }
+      }
+      return out;
+    };
+    const buildTrueByMode = (
+      table: Record<string, ModeBucket>,
+      split: Record<"CASH" | "UPI" | "CARD", SplitAmt>,
+    ) => {
+      const direct = (m: string) => table[m]?.netAmount ?? 0;
+      const mixedNet = table.MIXED?.netAmount ?? 0;
+      const splitSum = split.CASH.amount + split.UPI.amount + split.CARD.amount;
+      const other = Object.entries(table)
+        .filter(([m]) => !["CASH", "UPI", "CARD", "MIXED"].includes(m))
+        .reduce((s, [, v]) => s + v.netAmount, 0);
+      return {
+        CASH: r2(direct("CASH") + split.CASH.amount),
+        UPI: r2(direct("UPI") + split.UPI.amount),
+        CARD: r2(direct("CARD") + split.CARD.amount),
+        other: r2(other),
+        unallocated: r2(mixedNet - splitSum),
+        fromSplit: {
+          CASH: r2(split.CASH.amount),
+          UPI: r2(split.UPI.amount),
+          CARD: r2(split.CARD.amount),
+        },
+        total: r2(Object.values(table).reduce((s, v) => s + v.netAmount, 0)),
+      };
+    };
     directSaleLines.sort((a, b) => b.amount - a.amount);
 
     const inventoryTotal = directSaleLines
@@ -2732,6 +2916,65 @@ class EodService {
       couponUsage,
       packageSales: { total: packageSalesTotal, count: packageSalesCount },
       splitTender: { total: splitTenderTotal, count: splitTenderCount },
+      // NEW - what each split payment really was (Cash / UPI / Card),
+      // plus the cash that should physically be in the drawer.
+      splitBreakdown: {
+        cardCollection: splitCard,
+        directSale: splitDirect,
+        combined: {
+          CASH: {
+            amount: r2(splitCard.CASH.amount + splitDirect.CASH.amount),
+            count: splitCard.CASH.count + splitDirect.CASH.count,
+          },
+          UPI: {
+            amount: r2(splitCard.UPI.amount + splitDirect.UPI.amount),
+            count: splitCard.UPI.count + splitDirect.UPI.count,
+          },
+          CARD: {
+            amount: r2(splitCard.CARD.amount + splitDirect.CARD.amount),
+            count: splitCard.CARD.count + splitDirect.CARD.count,
+          },
+        },
+        rows: splitRows,
+      },
+      // NEW - "true" totals: every split payment dealt out into the
+      // mode it was actually paid in, so Cash / UPI / Card here are the
+      // real money by tender (e.g. Cash 20,000 + 600 from a split =
+      // 20,600). Cash + UPI + Card + other + unallocated === total.
+      trueByMode: {
+        cardCollection: buildTrueByMode(cardCollectionByMode, splitCard),
+        directSale: buildTrueByMode(directSaleByMode, splitDirect),
+        combined: buildTrueByMode(
+          mergeModeTables(cardCollectionByMode, directSaleByMode),
+          {
+            CASH: {
+              amount: splitCard.CASH.amount + splitDirect.CASH.amount,
+              count: splitCard.CASH.count + splitDirect.CASH.count,
+            },
+            UPI: {
+              amount: splitCard.UPI.amount + splitDirect.UPI.amount,
+              count: splitCard.UPI.count + splitDirect.UPI.count,
+            },
+            CARD: {
+              amount: splitCard.CARD.amount + splitDirect.CARD.amount,
+              count: splitCard.CARD.count + splitDirect.CARD.count,
+            },
+          },
+        ),
+      },
+      cashInHand: {
+        pureCash: r2(
+          (cardCollectionByMode.CASH?.netAmount ?? 0) +
+            (directSaleByMode.CASH?.netAmount ?? 0),
+        ),
+        cashFromSplit: r2(splitCard.CASH.amount + splitDirect.CASH.amount),
+        total: r2(
+          (cardCollectionByMode.CASH?.netAmount ?? 0) +
+            (directSaleByMode.CASH?.netAmount ?? 0) +
+            splitCard.CASH.amount +
+            splitDirect.CASH.amount,
+        ),
+      },
       // NEW - money collected via booking_payments in this window
       // (party advances/balances) - now actually part of Total
       // Collection, see the comment above where totalCollection is
