@@ -628,7 +628,7 @@ readerGatewayRouter.use(noTransform);
  */
 const dispatchReaderEvent: RequestHandler = async (req, res, next) => {
   // NEW - timing log. Prints how long the SERVER took to answer each reader
-  // call, e.g. "[ReaderGateway] GET_BPARAM device=ABC status=200 processed in 8 ms".
+  // call, e.g. "[ReaderGateway] GET_BPARAM device=ABC ip=1.2.3.4 status=200 processed in 8 ms".
   // Anything over 500 ms is logged as a warning with "(SLOW)". This is the
   // number to show the vendor: it excludes the network time between the
   // reader and Railway.
@@ -639,7 +639,7 @@ const dispatchReaderEvent: RequestHandler = async (req, res, next) => {
       (req.body as any)?.package?.deviceId ??
       (req.query as any)?.deviceId ??
       "-";
-    const line = `[ReaderGateway] ${String(req.query.eventName ?? "-")} device=${who} status=${res.statusCode} processed in ${ms.toFixed(0)} ms`;
+    const line = `[ReaderGateway] ${String(req.query.eventName ?? "-")} device=${who} ip=${req.ip} status=${res.statusCode} processed in ${ms.toFixed(0)} ms`;
     if (ms > 500) console.warn(`${line} (SLOW)`);
     else console.log(line);
   });
