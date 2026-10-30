@@ -6710,6 +6710,15 @@ class EodService {
         finalTotal: Number(p.finalTotal),
         createdByName: p.creator?.name ?? "—",
         status: p.status,
+        // NEW - "open" = the bill can still change, "settled" = locked.
+        // (A voided party is reported as "voided".) Lets the report show
+        // which parties are still estimates.
+        billingStatus:
+          p.status === "voided"
+            ? "voided"
+            : (p as any).settledAt
+              ? "settled"
+              : "open",
         // NEW - no cap was put on how much a manager can discount a
         // party (the earlier agreed rule), but anything over 25%
         // surfaces loudly right here instead of quietly blending in
