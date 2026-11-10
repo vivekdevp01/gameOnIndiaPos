@@ -90,7 +90,14 @@
 //   // parameter (so it shows in the message text), and once as a
 //   // separate "button" component (so the button itself knows what
 //   // code to copy/fill).
-//   async sendOtp(toPhone: string, otpCode: string): Promise<void> {
+//   async sendOtp(
+//     toPhone: string,
+//     otpCode: string,
+//     // NEW (Secure legacy migration) - optional: lets a tenant point the
+//     // migration OTP at its own approved template. Omitted = exactly the
+//     // existing "customer_login_otp" behaviour for every other caller.
+//     templateName?: string | null,
+//   ): Promise<void> {
 //     this.assertConfigured();
 
 //     const payload = {
@@ -98,7 +105,7 @@
 //       to: this.cleanPhoneNumber(toPhone),
 //       type: "template",
 //       template: {
-//         name: "customer_login_otp",
+//         name: templateName || "customer_login_otp",
 //         language: { code: "en" },
 //         components: [
 //           {
@@ -240,6 +247,13 @@ interface TemplateComponent {
 }
 
 class WhatsAppService {
+  // Public check used by the birthday automation so it can refuse to
+  // claim any customer when WhatsApp is not set up (assertConfigured below
+  // is private and throws).
+  isConfigured(): boolean {
+    return !!(WHATSAPP_ACCESS_TOKEN && WHATSAPP_PHONE_NUMBER_ID);
+  }
+
   private assertConfigured() {
     if (!WHATSAPP_ACCESS_TOKEN || !WHATSAPP_PHONE_NUMBER_ID) {
       throw new Error(
@@ -456,6 +470,33 @@ class WhatsAppService {
       "en",
       [data.customerName, data.branchLabel, data.dateLabel, data.timeLabel],
     );
+  }
+
+  // NEW - Birthday wish / party invitation, sent a few days BEFORE a
+  // customer's birthday. Template is a Marketing-category one (Meta bills
+  // and classifies a birthday wish as Marketing - do not submit it as
+  // Utility). Default name "birthday_wish_party_invite", override with the
+  // BIRTHDAY_WISH_TEMPLATE env var if the approved template is named
+  // differently. Three body placeholders, in this order: {{1}} customer
+  // first name, {{2}} branch, {{3}} birthday date (e.g. "15 Nov"). The
+  // approved template's header and footer are fixed text (no variables),
+  // so only the body parameters are sent. No buttons, so the generic
+  // helper is enough.
+  async sendBirthdayWish(
+    toPhone: string,
+    data: {
+      customerName: string;
+      branchLabel: string;
+      dateLabel: string;
+    },
+  ): Promise<void> {
+    const templateName =
+      process.env.BIRTHDAY_WISH_TEMPLATE || "birthday_wish_party_invite";
+    await this.sendTemplateMessage(toPhone, templateName, "en", [
+      data.customerName,
+      data.branchLabel,
+      data.dateLabel,
+    ]);
   }
 }
 

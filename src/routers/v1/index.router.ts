@@ -53,6 +53,7 @@ import partyRouter from "./party.router";
 import legacyMigrationRouter from "./legacyMigration.router";
 import testDataPurgeRouter from "./testDataPurge.router";
 import keycardRouter from "./keycard.router";
+import birthdayWishRouter from "./birthdayWish.router";
 // import filesRouter from "./files.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
@@ -71,6 +72,7 @@ v1Router.use("/cards", cardRouter);
 v1Router.use("/legacy-migration", legacyMigrationRouter);
 v1Router.use("/data-purge", testDataPurgeRouter);
 v1Router.use("/keycards", keycardRouter);
+v1Router.use("/birthday-wishes", birthdayWishRouter);
 // NEW - Card Categories (Bronze/Silver/Gold/VIP, or a single
 // "Standard" category) with their own real stock, replacing
 // inventory_items.is_card_stock for card issuance.
