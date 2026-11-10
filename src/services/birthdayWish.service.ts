@@ -688,6 +688,13 @@ interface YMD {
   d: number;
 }
 
+interface LogQuery {
+  page?: number;
+  pageSize?: number;
+  status?: string | null;
+  allowedLocationIds?: string[] | null;
+}
+
 interface Candidate {
   customerId: string;
   name: string;
@@ -923,7 +930,9 @@ class BirthdayWishService {
       ),
       costNote: `Estimate at about Rs ${EST_COST_PER_MESSAGE_INR} per marketing message, GST extra`,
       whatsappConfigured: whatsappService.isConfigured(),
-      sample: rows.slice(0, 10).map((r) => ({
+      // The whole eligible list (max 500, masked numbers) - the screen pages
+      // through it, so nothing is hidden behind "...and N more".
+      sample: rows.slice(0, MAX_PER_RUN).map((r) => ({
         name: r.name,
         phone: r.phone.replace(/.(?=.{4})/g, "*"),
         branch: r.branchName,
@@ -1185,32 +1194,96 @@ class BirthdayWishService {
 
   // ---- log + opt-out ---------------------------------------------------------
 
-  async listLog(tenantId: string, limit = 50) {
-    const safe = Math.min(Math.max(Math.floor(limit) || 50, 1), 200);
-    const rows = await sequelize.query<any>(
+  // Paged log. `allowedLocationIds` = null for the owner (everything), or the
+  // branch admin's own branches (only their customers' messages).
+  // Passing a plain number keeps the old "last N rows" call working.
+  async listLog(
+    tenantId: string,
+    opts: number | LogQuery = {},
+  ): Promise<{
+    rows: any[];
+    thisYear: Record<string, number>;
+    pagination: {
+      page: number;
+      pageSize: number;
+      total: number;
+      totalPages: number;
+    };
+  }> {
+    const o: LogQuery = typeof opts === "number" ? { pageSize: opts } : opts;
+    const pageSize = Math.min(
+      Math.max(Math.floor(o.pageSize ?? 10) || 10, 1),
+      100,
+    );
+    const page = Math.max(Math.floor(o.page ?? 1) || 1, 1);
+    const allowed = o.allowedLocationIds ?? null;
+    const status =
+      o.status && ["sent", "failed", "skipped", "sending"].includes(o.status)
+        ? o.status
+        : null;
+
+    const empty = {
+      rows: [],
+      thisYear: {},
+      pagination: { page: 1, pageSize, total: 0, totalPages: 1 },
+    };
+    if (allowed && allowed.length === 0) return empty;
+
+    const scope = allowed ? "AND w.location_id IN (:locationIds)" : "";
+    const statusSql = status ? "AND w.status = :status" : "";
+    const replacements = {
+      tenantId,
+      locationIds: allowed ?? [],
+      status,
+      year: nowIST().ymd.y,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    };
+
+    const countRows = await sequelize.query<any>(
+      `SELECT COUNT(*) AS n FROM birthday_wish_log w
+       WHERE w.tenant_id = :tenantId ${scope} ${statusSql}`,
+      { replacements, type: QueryTypes.SELECT },
+    );
+    const total = Number(countRows[0]?.n ?? 0);
+
+    const raw = await sequelize.query<any>(
       `SELECT w.id, w.status, w.attempts, w.trigger_type AS triggerType,
               w.error, w.birthday_date AS birthdayDate, w.sent_at AS sentAt,
-              w.created_at AS createdAt, c.name AS customerName,
-              l.name AS branchName
+              w.created_at AS createdAt, w.phone AS phone,
+              c.name AS customerName, l.name AS branchName
        FROM birthday_wish_log w
        LEFT JOIN customers c ON c.id = w.customer_id
        LEFT JOIN locations l ON l.id = w.location_id
-       WHERE w.tenant_id = :tenantId
-       ORDER BY w.created_at DESC
-       LIMIT ${safe}`,
-      { replacements: { tenantId }, type: QueryTypes.SELECT },
+       WHERE w.tenant_id = :tenantId ${scope} ${statusSql}
+       ORDER BY w.created_at DESC, w.id DESC
+       LIMIT :limit OFFSET :offset`,
+      { replacements, type: QueryTypes.SELECT },
     );
+    const rows = raw.map((r) => ({
+      ...r,
+      phone: r.phone ? String(r.phone).replace(/.(?=.{4})/g, "*") : null,
+    }));
+
     const totals = await sequelize.query<any>(
-      `SELECT status, COUNT(*) AS n FROM birthday_wish_log
-       WHERE tenant_id = :tenantId AND birthday_year = :year GROUP BY status`,
-      {
-        replacements: { tenantId, year: nowIST().ymd.y },
-        type: QueryTypes.SELECT,
-      },
+      `SELECT w.status AS status, COUNT(*) AS n FROM birthday_wish_log w
+       WHERE w.tenant_id = :tenantId AND w.birthday_year = :year ${scope}
+       GROUP BY w.status`,
+      { replacements, type: QueryTypes.SELECT },
     );
     const thisYear: Record<string, number> = {};
     for (const t of totals) thisYear[t.status] = Number(t.n);
-    return { rows, thisYear };
+
+    return {
+      rows,
+      thisYear,
+      pagination: {
+        page,
+        pageSize,
+        total,
+        totalPages: Math.max(Math.ceil(total / pageSize), 1),
+      },
+    };
   }
 
   // ids of every customer currently opted out of marketing messages - the

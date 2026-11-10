@@ -63,13 +63,20 @@ birthdayWishRouter.put(
   setOptOutHandler,
 );
 
+// The message log: owner sees all branches, a branch admin only the customers
+// of their own branch (the controller applies that restriction).
+birthdayWishRouter.get(
+  "/log",
+  authorize("tenant_super_admin", "location_admin"),
+  listLogHandler,
+);
+
 // Everything else costs money / changes automation - owner only.
 birthdayWishRouter.use(authorize("tenant_super_admin"));
 birthdayWishRouter.get("/settings", getSettingsHandler);
 birthdayWishRouter.put("/settings", saveSettingsHandler);
 birthdayWishRouter.get("/preview", previewHandler);
 birthdayWishRouter.post("/send-now", sendNowHandler);
-birthdayWishRouter.get("/log", listLogHandler);
 birthdayWishRouter.post("/test-send", testSendHandler);
 
 export default birthdayWishRouter;

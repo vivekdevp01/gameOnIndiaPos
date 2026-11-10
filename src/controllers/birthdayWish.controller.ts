@@ -220,9 +220,16 @@ export async function listLogHandler(
   res: Response,
   next: NextFunction,
 ) {
-  const { tenantId } = ctx(req);
-  const limit = Number(req.query.limit) || 50;
-  const data = await birthdayWishService.listLog(tenantId, limit);
+  const { tenantId, role, locationIds } = ctx(req);
+  // Owner sees every branch; a branch admin only sees messages that went to
+  // customers of their own branch(es).
+  const allowed = role === "location_admin" ? locationIds : null;
+  const data = await birthdayWishService.listLog(tenantId, {
+    page: Number(req.query.page) || 1,
+    pageSize: Number(req.query.pageSize) || 10,
+    status: typeof req.query.status === "string" ? req.query.status : null,
+    allowedLocationIds: allowed,
+  });
   res
     .status(StatusCodes.OK)
     .json({ message: "Birthday wish log", data, success: true });
