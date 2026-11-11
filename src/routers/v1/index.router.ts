@@ -9,6 +9,7 @@ import cardCategoryRouter from "./cardCategory.router";
 import cardRouter from "./card.router";
 import deviceRouter from "./device.router";
 import expenseRouter from "./expense.router";
+import expenseCategoryRouter from "./expenseCategory.router";
 import couponRouter from "./coupon.router";
 import inventoryRouter from "./inventory.router";
 import prizeRouter from "./prize.router";
@@ -120,6 +121,7 @@ v1Router.use(
   cashDrawerWhatsappSettingsRouter,
 );
 v1Router.use("/eod-whatsapp-settings", eodWhatsappSettingsRouter);
+v1Router.use("/expense-categories", expenseCategoryRouter);
 // v1Router.use("/files", filesRouter);
 // v1Router.use("/customer-profile", customerProfileRouter);
 
