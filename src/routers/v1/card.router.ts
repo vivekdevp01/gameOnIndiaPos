@@ -37,6 +37,12 @@
 // } from "../../controllers/card.controller";
 // // NEW - live per-game tap history (drill-down behind the Game Report)
 // import { getGamePlaysHandler } from "../../controllers/gamePlays.controller";
+// // NEW - fix a sale whose card was RESET before the sale was reversed
+// // (Reset History tab -> "Fix sale"). Card balance is never touched.
+// import {
+//   reverseSaleAfterResetHandler,
+//   listReversibleSalesForResetHandler,
+// } from "../../controllers/orphanSaleReversal.controller";
 // import { validateRequestBody } from "../../validators";
 // import {
 //   issueCardSchema,
@@ -681,6 +687,25 @@
 //   getCardResetHistoryHandler,
 // );
 
+// // NEW - which of today's recharges did this card reset wipe the
+// // balance of? Read-only list that powers the "Fix sale" button.
+// cardRouter.get(
+//   "/reset-history/:resetLogId/reversible-sales",
+//   authorize("tenant_super_admin", "location_admin"),
+//   listReversibleSalesForResetHandler,
+// );
+
+// // NEW - reverse such a sale WITHOUT touching the card (its balance was
+// // already wiped by the reset). The cash-drawer entry is reversed by the
+// // existing wallet-transaction hook, same as a normal reversal. Admin
+// // tier only, today only.
+// cardRouter.post(
+//   "/transactions/:transactionId/reverse-after-reset",
+//   authorize("tenant_super_admin", "location_admin"),
+//   validateRequestBody(reverseTransactionSchema),
+//   reverseSaleAfterResetHandler,
+// );
+
 // cardRouter.get(
 //   "/branch-card-cache",
 //   authorize("tenant_super_admin", "location_admin", "cashier"),
@@ -858,7 +883,6 @@
 // );
 
 // export default cardRouter;
-
 import express from "express";
 import {
   lookupCardByRfidHandler,
@@ -926,6 +950,9 @@ import {
 import { rechargeCardSchema } from "../../dto/wallet.dto";
 import { authenticate } from "../../middlewares/authenticate.middleware";
 import { authorize } from "../../middlewares/authorize.middleware";
+// NEW - Super Admin can switch money / game reversals and card reset on or off per role.
+import { requirePermission } from "../../middlewares/requirePermission.middleware";
+import { requireReversalPermission } from "../../middlewares/requireReversalPermission.middleware";
 import { addTicketsSchema } from "../../dto/ticket.dto";
 
 const cardRouter = express.Router();
@@ -1319,6 +1346,7 @@ cardRouter.post(
 cardRouter.post(
   "/:id/reset",
   authorize("tenant_super_admin", "location_admin"),
+  requirePermission("cards.reset"),
   validateRequestBody(resetCardSchema),
   resetCardHandler,
 );
@@ -1359,6 +1387,7 @@ cardRouter.post(
 cardRouter.post(
   "/:id/recycle",
   authorize("tenant_super_admin", "location_admin"),
+  requirePermission("cards.reset"),
   validateRequestBody(recycleLostCardSchema),
   recycleLostCardHandler,
 );
@@ -1442,6 +1471,7 @@ cardRouter.post(
 cardRouter.post(
   "/transactions/:transactionId/reverse",
   authorize("tenant_super_admin", "location_admin"),
+  requireReversalPermission(),
   validateRequestBody(reverseTransactionSchema),
   reverseTransactionHandler,
 );
@@ -1485,6 +1515,7 @@ cardRouter.post(
 cardRouter.post(
   "/transactions/:transactionId/reverse-today",
   authorize("tenant_super_admin", "location_admin"),
+  requireReversalPermission(),
   validateRequestBody(reverseTransactionSchema),
   reverseTransactionCascadeHandler,
 );
@@ -1563,6 +1594,7 @@ cardRouter.get(
 cardRouter.post(
   "/transactions/:transactionId/reverse-after-reset",
   authorize("tenant_super_admin", "location_admin"),
+  requireReversalPermission(),
   validateRequestBody(reverseTransactionSchema),
   reverseSaleAfterResetHandler,
 );
