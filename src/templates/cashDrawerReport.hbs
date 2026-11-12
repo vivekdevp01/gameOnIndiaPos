@@ -113,6 +113,26 @@
                       <td style="padding:8px 0; font-size:14px; color:#475569;">🧾&nbsp;&nbsp;Expenses paid from Main</td>
                       <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{expensesFromMain}}</td>
                     </tr>
+                    {{#if hasHandover}}
+                    {{#if handoverSent}}
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">&#128666;&nbsp;&nbsp;Cash sent to another branch</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{handoverSent}}</td>
+                    </tr>
+                    {{/if}}
+                    {{#if handoverReceived}}
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">&#128666;&nbsp;&nbsp;Cash received from another branch</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#059669;">+ &#8377;{{handoverReceived}}</td>
+                    </tr>
+                    {{/if}}
+                    {{#if handoverReturned}}
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">&#8617;&nbsp;&nbsp;Cancelled handover returned</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#059669;">+ &#8377;{{handoverReturned}}</td>
+                    </tr>
+                    {{/if}}
+                    {{/if}}
                     <tr>
                       <td style="padding:8px 0 16px; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;Transferred to Petty Cash</td>
                       <td align="right" style="padding:8px 0 16px; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{transferredToPetty}}</td>
@@ -317,6 +337,26 @@
                       <td style="padding:8px 0; font-size:14px; color:#475569;">🧾&nbsp;&nbsp;Expenses paid from Main</td>
                       <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{expensesFromMain}}</td>
                     </tr>
+                    {{#if hasHandover}}
+                    {{#if handoverSent}}
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">&#128666;&nbsp;&nbsp;Cash sent to another branch</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{handoverSent}}</td>
+                    </tr>
+                    {{/if}}
+                    {{#if handoverReceived}}
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">&#128666;&nbsp;&nbsp;Cash received from another branch</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#059669;">+ &#8377;{{handoverReceived}}</td>
+                    </tr>
+                    {{/if}}
+                    {{#if handoverReturned}}
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">&#8617;&nbsp;&nbsp;Cancelled handover returned</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#059669;">+ &#8377;{{handoverReturned}}</td>
+                    </tr>
+                    {{/if}}
+                    {{/if}}
                     <tr>
                       <td style="padding:8px 0 16px; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;Transferred to Petty Cash</td>
                       <td align="right" style="padding:8px 0 16px; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{transferredToPetty}}</td>
