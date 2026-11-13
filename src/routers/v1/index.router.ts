@@ -55,6 +55,8 @@ import legacyMigrationRouter from "./legacyMigration.router";
 import testDataPurgeRouter from "./testDataPurge.router";
 import keycardRouter from "./keycard.router";
 import birthdayWishRouter from "./birthdayWish.router";
+import platformReleaseRouter from "./platformRelease.router";
+import appUpdateRouter from "./appUpdate.router";
 // import filesRouter from "./files.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
@@ -106,6 +108,9 @@ v1Router.use("/uploads", uploadRouter);
 v1Router.use("/soft-play", softPlayRouter);
 v1Router.use("/reports", migrationReportRouter);
 v1Router.use("/reports", expenseReportRouter);
+
+v1Router.use("/updates", appUpdateRouter);
+v1Router.use("/platform/app-releases", platformReleaseRouter);
 v1Router.use("/platform", platformRouter);
 v1Router.use("/app-status", appStatusRouter);
 v1Router.use("/eod", eodRouter);
