@@ -20,7 +20,9 @@
 //   UnauthorizedError,
 // } from "../utils/errors/app.error";
 // import promoSlideService from "./promoSlide.service";
-// import smsService from "./sms.service";
+// // Direct Meta WhatsApp Cloud API - replaces Twilio SMS for customer
+// // OTP delivery.
+// import whatsappService from "./whatsapp.service";
 
 // const OTP_VERIFIED_TOKEN_MINUTES = 10;
 // const CUSTOMER_JWT_SECRET = process.env.CUSTOMER_JWT_SECRET!;
@@ -62,9 +64,20 @@
 //     return new Map(locations.map((l) => [l.id, l]));
 //   }
 
+//   // FIXED - was missing deletedAt: null, unlike every other lookup
+//   // in this file. A soft-deleted customer (resetCard() sets deletedAt
+//   // when a card is reset) still matched here and reported
+//   // "exists: true", making the app show the password screen instead
+//   // of "number not registered". Genuinely works correctly for the
+//   // multi-card-per-number case too: this filters per CUSTOMER
+//   // record, not per phone number - so if a phone has 3 profiles and
+//   // only 1 gets reset, the other 2 (still deletedAt: null) are
+//   // genuinely found here and login proceeds normally. Only when
+//   // EVERY profile under a phone is reset does this correctly report
+//   // "doesn't exist".
 //   async checkPhoneStatus(tenantId: string, phone: string) {
 //     const profiles = await Customer.findAll({
-//       where: { tenantId, phone },
+//       where: { tenantId, phone, deletedAt: null },
 //       attributes: ["id", "passwordHash"],
 //     });
 //     if (profiles.length === 0) {
@@ -74,8 +87,21 @@
 //     return { exists: true, hasPassword };
 //   }
 
+//   // Sends the OTP via WhatsApp. appHash is kept in the signature (so
+//   // the controller/frontend contract doesn't need to change) but is
+//   // genuinely unused now - it was only ever for Android's SMS
+//   // Retriever autofill, which has no WhatsApp equivalent under the
+//   // "Copy code" delivery method approved for the customer_login_otp
+//   // template. The customer copies the code from the WhatsApp message
+//   // manually.
 //   async requestOtp(tenantId: string, phone: string, appHash?: string) {
-//     const exists = await Customer.count({ where: { tenantId, phone } });
+//     // FIXED - same deletedAt bug as checkPhoneStatus(), same fix,
+//     // same multi-card reasoning: counts only NON-deleted profiles, so
+//     // a phone with any remaining active profile can still request an
+//     // OTP even if one of its other cards was reset.
+//     const exists = await Customer.count({
+//       where: { tenantId, phone, deletedAt: null },
+//     });
 //     if (exists === 0) {
 //       throw new NotFoundError(
 //         "No account found for this number. Please visit a GameOn store to get a card.",
@@ -88,7 +114,7 @@
 //       console.log(`[customer-otp] ${phone} → ${code}`);
 //       return { devCode: code };
 //     }
-//     await smsService.sendOtp(phone, code, appHash);
+//     await whatsappService.sendOtp(phone, code);
 //     return { devCode: null };
 //   }
 
@@ -272,6 +298,28 @@
 //     );
 //   }
 
+//   // async getBranches(tenantId: string) {
+//   //   const locations = await Location.findAll({
+//   //     where: {
+//   //       tenantId,
+//   //       [Op.or]: [{ status: "active" }, { marketingStatus: "coming_soon" }],
+//   //     },
+//   //     order: [["name", "ASC"]],
+//   //   });
+//   //   return locations.map((l) => ({
+//   //     id: l.id,
+//   //     name: l.name,
+//   //     city: l.city,
+//   //     address: l.address,
+//   //     phone: l.phone,
+//   //     imageUrl: l.imageUrl,
+//   //     lat: l.latitude ? Number(l.latitude) : null,
+//   //     lng: l.longitude ? Number(l.longitude) : null,
+//   //     status: l.marketingStatus,
+//   //     openingDate: l.openingDate,
+//   //   }));
+//   // }
+
 //   async getBranches(tenantId: string) {
 //     const locations = await Location.findAll({
 //       where: {
@@ -291,9 +339,18 @@
 //       lng: l.longitude ? Number(l.longitude) : null,
 //       status: l.marketingStatus,
 //       openingDate: l.openingDate,
+//       // FIXED - the actual bug behind "OPEN NOW" never updating. This
+//       // customer-facing serializer was built before openingTime/
+//       // closingTime existed on Location, so it genuinely never
+//       // included them - no matter what gets set in the POS admin
+//       // panel, the customer app's useBranches() was always receiving
+//       // undefined for both fields, which the live-status hook
+//       // correctly treats as "no hours configured" and falls back to
+//       // always-open.
+//       openingTime: l.openingTime,
+//       closingTime: l.closingTime,
 //     }));
 //   }
-
 //   async getBranchPackages(tenantId: string, locationId: string) {
 //     const packages = await Package.findAll({
 //       where: { tenantId, locationId, status: "active" },
@@ -348,11 +405,6 @@
 //     return bookingService.getMyBookings({ tenantId, customerId: customer.id });
 //   }
 
-//   // FIXED - now attaches which physical machine a "deduct" (game
-//   // play) actually happened on. The app's Activity/Home screens used
-//   // to hardcode every play as a generic "Game Play" - with 100+
-//   // machines that told the customer nothing. One batch device lookup
-//   // for the whole page of transactions, not a query per row.
 //   async getMyTransactions(
 //     tenantId: string,
 //     phone: string,
@@ -409,7 +461,6 @@
 //         : [];
 //     const locationMap = new Map(locations.map((l) => [l.id, l.name]));
 
-//     // NEW - which physical machine each play happened on.
 //     const deviceIds = [
 //       ...new Set(transactions.map((t) => t.deviceId).filter(Boolean)),
 //     ] as string[];
@@ -434,8 +485,8 @@
 //         paymentMode: t.paymentMode,
 //         receiptNumber: t.receiptNumber,
 //         branchName: locationMap.get(t.locationId) ?? null,
-//         deviceName: device?.name ?? null, // NEW
-//         machineNo: device?.machineNo ?? null, // NEW
+//         deviceName: device?.name ?? null,
+//         machineNo: device?.machineNo ?? null,
 //         source: t.cashierId === null ? "online" : "store",
 //         createdAt: t.createdAt,
 //       };
@@ -480,8 +531,6 @@
 //       where: { tenantId, walletTransactionId: transaction.id },
 //     });
 
-//     // NEW - same device info as getMyTransactions, for the
-//     // receipt/detail screen.
 //     const device = transaction.deviceId
 //       ? await Device.findOne({
 //           where: { id: transaction.deviceId, tenantId },
@@ -502,8 +551,8 @@
 //       receiptNumber: transaction.receiptNumber,
 //       branchName: location?.name ?? null,
 //       cardNumber: card?.rfidUid ?? null,
-//       deviceName: device?.name ?? null, // NEW
-//       machineNo: device?.machineNo ?? null, // NEW
+//       deviceName: device?.name ?? null,
+//       machineNo: device?.machineNo ?? null,
 //       balanceAfterMain: Number(transaction.balanceAfterMain),
 //       balanceAfterBonus: Number(transaction.balanceAfterBonus),
 //       createdAt: transaction.createdAt,
@@ -571,6 +620,7 @@ import promoSlideService from "./promoSlide.service";
 // Direct Meta WhatsApp Cloud API - replaces Twilio SMS for customer
 // OTP delivery.
 import whatsappService from "./whatsapp.service";
+import { pickDisplayCard } from "../utils/customerCard.util";
 
 const OTP_VERIFIED_TOKEN_MINUTES = 10;
 const CUSTOMER_JWT_SECRET = process.env.CUSTOMER_JWT_SECRET!;
@@ -579,9 +629,9 @@ const OTP_DELIVERY_BYPASSED = process.env.OTP_DELIVERY_BYPASSED === "true";
 
 class CustomerAuthService {
   private toProfileSummary(customer: any, location?: Location | null) {
-    const card =
-      customer.Cards?.find((c: any) => c.status === "active") ??
-      customer.Cards?.[0];
+    // Same rule payment.service uses to pick the card a recharge is credited
+    // to, so the card/balance shown here is always the one that gets topped up.
+    const card = pickDisplayCard<Card>(customer.Cards);
     return {
       id: customer.id,
       name: customer.name,
@@ -967,9 +1017,7 @@ class CustomerAuthService {
       throw new NotFoundError("Profile not found");
     }
 
-    const card =
-      (customer as any).Cards?.find((c: any) => c.status === "active") ??
-      (customer as any).Cards?.[0];
+    const card = pickDisplayCard<Card>((customer as any).Cards);
     if (!card) return [];
 
     const chain: { cardId: string; assignedAt: Date | null }[] = [];

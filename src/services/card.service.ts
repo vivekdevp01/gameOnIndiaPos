@@ -61,10 +61,18 @@
 // import sequelize from "../db/models/sequelize";
 // import CardGameEntitlement from "../db/models/cardEntitlement";
 // import Device from "../db/models/device";
+// import LegacyMigrationClaim from "../db/models/legacyMigrationClaim";
 // import DeviceTicketEvent from "../db/models/deviceTicketEvent";
 // import logger from "../config/logger.config";
 // import { istTodayISO, istStart, istEnd } from "../utils/date.util";
 // import PartyCardAssignment from "../db/models/partyCardAssignment";
+// import legacyMigrationService, {
+//   PreparedMigration,
+// } from "./legacyMigration.service";
+// import {
+//   LegacyManualDTO,
+//   LegacyAdditionalDTO,
+// } from "../dto/legacyMigration.dto";
 
 // const locationRepository = new LocationRepository();
 // interface CreatorContext {
@@ -80,6 +88,10 @@
 //     "refund",
 //     "adjustment",
 //     "ticket_credit",
+//     // NEW - a legacy migration / card merge CREDITS the card, so reversing
+//     // it must DEDUCT. Without these two the reversal added the amount again.
+//     "migration_credit",
+//     "merge_credit",
 //   ]);
 
 //   async lookupByRfid(tenantId: string, rfidUid: string) {
@@ -1855,9 +1867,210 @@
 //   // being collected. The whole point of migration_credit as its own
 //   // type is that it must never be counted as revenue anywhere
 //   // getRevenue() or the reports sum "recharge" transactions.
+//   // Public entry. With legacy_migration mode "off" (default) this behaves
+//   // exactly as before. Otherwise the secure gate verifies the signed code,
+//   // OTP and approvals, and supplies the amounts.
 //   async migrateLegacyCustomer(
 //     creator: CreatorContext,
 //     data: MigrateLegacyCustomerDTO,
+//   ) {
+//     const gate = await legacyMigrationService.gate(creator, data);
+
+//     if (gate.kind === "replay") {
+//       // Same request sent twice (double click / retry): return the original.
+//       const card = await cardRepository.findByIdForTenant(
+//         creator.tenantId,
+//         gate.cardId,
+//       );
+//       const customer = await customerRepository.findByIdForTenant(
+//         creator.tenantId,
+//         gate.customerId,
+//       );
+//       if (card && customer) {
+//         return {
+//           customer: {
+//             id: customer.id,
+//             name: customer.name,
+//             phone: customer.phone,
+//           },
+//           card: this.toSummary(card),
+//           receiptNumber: null,
+//           migrated: true,
+//           replayed: true,
+//           categorySubstituted: false,
+//           requestedCategoryId: null,
+//         };
+//       }
+//       throw new ConflictError("This old card was already migrated.");
+//     }
+
+//     const prepared = gate.kind === "prepared" ? gate.prepared : null;
+//     const result = await this.executeLegacyMigration(creator, data, prepared);
+//     if (prepared) {
+//       await prepared.afterCommit({
+//         customerId: result.customer.id,
+//         cardId: result.card.id,
+//         locationId: data.locationId,
+//       });
+//     }
+//     return result;
+//   }
+
+//   // Customer already migrated once and later finds another old card.
+//   // Adds the signed balance to their CURRENT card (same rules as the first
+//   // migration, plus a phone check against the number on file).
+//   async migrateAdditionalLegacy(
+//     creator: CreatorContext,
+//     cardId: string,
+//     dto: LegacyAdditionalDTO,
+//   ) {
+//     const cardInfo = await cardRepository.findByIdForTenant(
+//       creator.tenantId,
+//       cardId,
+//     );
+//     if (!cardInfo || !cardInfo.customerId) {
+//       throw new NotFoundError("Card not found or not linked to a customer");
+//     }
+//     const customer = await customerRepository.findByIdForTenant(
+//       creator.tenantId,
+//       cardInfo.customerId,
+//     );
+//     if (!customer) throw new NotFoundError("Customer not found");
+
+//     const prepared = await legacyMigrationService.prepareAdditional(
+//       creator,
+//       {
+//         id: cardInfo.id,
+//         customerId: cardInfo.customerId,
+//         issuedLocationId: cardInfo.issuedLocationId ?? null,
+//       },
+//       customer.phone,
+//       dto,
+//     );
+//     const locationId = prepared.locationId;
+//     const referenceId = uuidv4();
+
+//     const out = await sequelize.transaction(
+//       async (transaction: Transaction) => {
+//         const card = await cardRepository.findByIdForUpdate(
+//           creator.tenantId,
+//           cardId,
+//           transaction,
+//         );
+//         if (!card || card.status !== "active") {
+//           throw new BadRequestError("This card is not active");
+//         }
+//         const newMain = parseFloat(card.mainBalance) + prepared.main;
+//         const newBonus = parseFloat(card.bonusBalance) + prepared.bonus;
+//         const newTickets = card.ticketBalance + prepared.tickets;
+
+//         await cardRepository.updateForTenant(
+//           creator.tenantId,
+//           card.id,
+//           {
+//             mainBalance: newMain.toFixed(2),
+//             bonusBalance: newBonus.toFixed(2),
+//             ticketBalance: newTickets,
+//           } as any,
+//           { transaction },
+//         );
+
+//         const receiptNumber =
+//           await locationReceiptSettingsService.generateReceiptNumberWithinTransaction(
+//             creator.tenantId,
+//             locationId,
+//             transaction,
+//           );
+
+//         const walletTx =
+//           await walletTransactionRepository.createWithinTransaction(
+//             creator.tenantId,
+//             {
+//               cardId: card.id,
+//               locationId,
+//               cashierId: creator.userId,
+//               type: "migration_credit" as const,
+//               amountMain: prepared.main.toFixed(2),
+//               amountBonus: prepared.bonus.toFixed(2),
+//               amountTickets: prepared.tickets,
+//               discountPct: "0.00",
+//               finalAmount: "0.00",
+//               paymentMode: null,
+//               packageId: null,
+//               referenceId,
+//               receiptNumber,
+//               balanceAfterMain: newMain.toFixed(2),
+//               balanceAfterBonus: newBonus.toFixed(2),
+//               balanceAfterTickets: newTickets,
+//             },
+//             transaction,
+//           );
+
+//         await this.evaluateVipStatusWithinTransaction(
+//           creator.tenantId,
+//           customer.id,
+//           locationId,
+//           newMain,
+//           transaction,
+//         );
+
+//         await prepared.persist(transaction, {
+//           customerId: customer.id,
+//           cardId: card.id,
+//           walletTransactionId: walletTx.id,
+//         });
+//         return { receiptNumber, newMain, newBonus, newTickets };
+//       },
+//     );
+
+//     await prepared.afterCommit({
+//       customerId: customer.id,
+//       cardId,
+//       locationId,
+//     });
+//     return {
+//       added: {
+//         main: prepared.main,
+//         bonus: prepared.bonus,
+//         tickets: prepared.tickets,
+//       },
+//       newBalance: {
+//         main: out.newMain,
+//         bonus: out.newBonus,
+//         tickets: out.newTickets,
+//       },
+//       receiptNumber: out.receiptNumber,
+//     };
+//   }
+
+//   // Store Manager / super admin only: customer has no old card AND no record.
+//   async migrateLegacyManual(creator: CreatorContext, dto: LegacyManualDTO) {
+//     const prepared = await legacyMigrationService.prepareManual(creator, dto);
+//     const result = await this.executeLegacyMigration(
+//       creator,
+//       {
+//         name: dto.name,
+//         phone: dto.phone,
+//         email: dto.email,
+//         dob: dto.dob,
+//         locationId: dto.locationId,
+//         rfidUid: dto.rfidUid,
+//         categoryId: dto.categoryId,
+//       } as MigrateLegacyCustomerDTO,
+//       prepared,
+//     );
+//     await prepared.afterCommit({
+//       customerId: result.customer.id,
+//       cardId: result.card.id,
+//       locationId: dto.locationId,
+//     });
+//     return result;
+//   }
+
+//   private async executeLegacyMigration(
+//     creator: CreatorContext,
+//     data: MigrateLegacyCustomerDTO,
+//     prepared: PreparedMigration | null,
 //   ) {
 //     await this.assertLocationAllowed(creator, data.locationId);
 
@@ -1871,9 +2084,20 @@
 //       );
 //     }
 
-//     const mainBalance = data.legacyMainBalance ?? 0;
-//     const bonusBalance = data.legacyBonusBalance ?? 0;
-//     const ticketBalance = data.legacyTicketBalance ?? 0;
+//     // When the secure migration check is ON, the amounts come from the
+//     // SIGNED code (prepared), never from the request body.
+//     const mainBalance = prepared
+//       ? prepared.main
+//       : (data.legacyMainBalance ?? 0);
+//     const bonusBalance = prepared
+//       ? prepared.bonus
+//       : (data.legacyBonusBalance ?? 0);
+//     const ticketBalance = prepared
+//       ? prepared.tickets
+//       : (data.legacyTicketBalance ?? 0);
+//     const legacyKey = prepared
+//       ? prepared.primaryKey
+//       : (data.legacyReference ?? null);
 
 //     const existingCard = await cardRepository.findByRfidForTenant(
 //       creator.tenantId,
@@ -1961,7 +2185,7 @@
 //               email: data.email ?? null,
 //               dob: data.dob ?? null,
 //               createdBy: creator.userId,
-//               legacyGuid: data.legacyReference ?? null,
+//               legacyGuid: legacyKey,
 //             } as any,
 //             { transaction },
 //           );
@@ -1998,11 +2222,20 @@
 //               transaction,
 //             );
 
-//           await walletTransactionRepository.createWithinTransaction(
-//             creator.tenantId,
-//             buildMigrationTxPayload(existingCard.id, receiptNumber),
-//             transaction,
-//           );
+//           const walletTx =
+//             await walletTransactionRepository.createWithinTransaction(
+//               creator.tenantId,
+//               buildMigrationTxPayload(existingCard.id, receiptNumber),
+//               transaction,
+//             );
+
+//           if (prepared) {
+//             await prepared.persist(transaction, {
+//               customerId: customer.id,
+//               cardId: existingCard.id,
+//               walletTransactionId: walletTx.id,
+//             });
+//           }
 
 //           return { customer, receiptNumber, stock };
 //         },
@@ -2067,7 +2300,7 @@
 //             email: data.email ?? null,
 //             dob: data.dob ?? null,
 //             createdBy: creator.userId,
-//             legacyGuid: data.legacyReference ?? null,
+//             legacyGuid: legacyKey,
 //           } as any,
 //           { transaction },
 //         );
@@ -2105,11 +2338,20 @@
 //             transaction,
 //           );
 
-//         await walletTransactionRepository.createWithinTransaction(
-//           creator.tenantId,
-//           buildMigrationTxPayload(card.id, receiptNumber),
-//           transaction,
-//         );
+//         const walletTx =
+//           await walletTransactionRepository.createWithinTransaction(
+//             creator.tenantId,
+//             buildMigrationTxPayload(card.id, receiptNumber),
+//             transaction,
+//           );
+
+//         if (prepared) {
+//           await prepared.persist(transaction, {
+//             customerId: customer.id,
+//             cardId: card.id,
+//             walletTransactionId: walletTx.id,
+//           });
+//         }
 
 //         return { customer, card, receiptNumber, stock };
 //       },
@@ -2527,6 +2769,25 @@
 //         { transaction },
 //       );
 
+//       // NEW - reversing a legacy migration / card merge must also RELEASE its
+//       // claim(s). Otherwise the old card stays "already migrated" for ever and
+//       // cannot be migrated again to the right customer. The claim is kept as
+//       // "voided" (never deleted) so the audit trail survives. Runs in the same
+//       // DB transaction as the reversal. Does nothing for any other txn type.
+//       if (txn.type === "migration_credit") {
+//         await LegacyMigrationClaim.update(
+//           { status: "voided" },
+//           {
+//             where: {
+//               tenantId: creator.tenantId,
+//               walletTransactionId: txn.id,
+//               status: "active",
+//             },
+//             transaction,
+//           },
+//         );
+//       }
+
 //       await walletTransactionRepository.createWithinTransaction(
 //         creator.tenantId,
 //         {
@@ -2672,6 +2933,25 @@
 //         } as any,
 //         { transaction },
 //       );
+
+//       // NEW - reversing a legacy migration / card merge must also RELEASE its
+//       // claim(s). Otherwise the old card stays "already migrated" for ever and
+//       // cannot be migrated again to the right customer. The claim is kept as
+//       // "voided" (never deleted) so the audit trail survives. Runs in the same
+//       // DB transaction as the reversal. Does nothing for any other txn type.
+//       if (txn.type === "migration_credit") {
+//         await LegacyMigrationClaim.update(
+//           { status: "voided" },
+//           {
+//             where: {
+//               tenantId: creator.tenantId,
+//               walletTransactionId: txn.id,
+//               status: "active",
+//             },
+//             transaction,
+//           },
+//         );
+//       }
 
 //       await walletTransactionRepository.createWithinTransaction(
 //         creator.tenantId,
@@ -5401,6 +5681,26 @@ class CardService {
           );
         }
       }
+
+      // NEW - the customer now belongs to the branch that reissued their
+      // card. customers.location_id is the customer's "home branch": it is
+      // what the customer app builds its package list, announcements and
+      // promo slides from, and what the customer list's branch filter and
+      // branch reports group by. It used to stay on the ORIGINAL branch
+      // forever, so a customer reissued at another branch had a card
+      // living at branch B while the app kept showing (and trying to sell)
+      // branch A's packages - and online sales were split across two
+      // branches for one customer. Done inside this same transaction, so
+      // the card swap and the branch move succeed or fail together. Past
+      // transactions keep the branch they were made at - only the
+      // customer's own "home" moves.
+      await Customer.update(
+        { locationId: data.locationId },
+        {
+          where: { id: oldCard.customerId, tenantId: creator.tenantId },
+          transaction,
+        },
+      );
 
       await cardReissueRepository.createForTenant(
         creator.tenantId,
