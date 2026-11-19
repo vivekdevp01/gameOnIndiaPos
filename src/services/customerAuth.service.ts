@@ -325,6 +325,8 @@
 //     const locations = await Location.findAll({
 //       where: {
 //         tenantId,
+//         // NEW - super admin can hide a branch from the customer app.
+//         showInCustomerApp: true,
 //         [Op.or]: [{ status: "active" }, { marketingStatus: "coming_soon" }],
 //       },
 //       order: [["name", "ASC"]],
@@ -352,9 +354,47 @@
 //       closingTime: l.closingTime,
 //     }));
 //   }
-//   async getBranchPackages(tenantId: string, locationId: string) {
+//   async getBranchPackages(
+//     tenantId: string,
+//     locationId: string,
+//     phone?: string,
+//   ) {
+//     // NEW - a branch hidden from the customer app is not browsable: other
+//     // customers get an empty list. Customers who BELONG to that branch (a
+//     // profile homed there, or a card issued there) still get its packages so
+//     // their own recharge screen keeps working.
+//     const branch = await Location.findOne({
+//       where: { id: locationId, tenantId },
+//       attributes: ["id", "showInCustomerApp"],
+//     });
+//     if (!branch) return [];
+//     if (branch.showInCustomerApp === false) {
+//       if (!phone) return [];
+//       const mine = await Customer.findAll({
+//         where: { tenantId, phone, deletedAt: null },
+//         attributes: ["id", "locationId"],
+//       });
+//       let belongs = mine.some((c) => c.locationId === locationId);
+//       if (!belongs && mine.length > 0) {
+//         const issuedHere = await Card.count({
+//           where: {
+//             tenantId,
+//             customerId: mine.map((c) => c.id),
+//             issuedLocationId: locationId,
+//           },
+//         });
+//         belongs = issuedHere > 0;
+//       }
+//       if (!belongs) return [];
+//     }
 //     const packages = await Package.findAll({
-//       where: { tenantId, locationId, status: "active" },
+//       // NEW - showInCustomerApp: super admin can hide a package from the app.
+//       where: {
+//         tenantId,
+//         locationId,
+//         status: "active",
+//         showInCustomerApp: true,
+//       },
 //       order: [
 //         ["displayOrder", "ASC"],
 //         ["basePrice", "ASC"],
@@ -392,6 +432,24 @@
 //     });
 //     if (!customer) {
 //       throw new NotFoundError("Profile not found");
+//     }
+//     // NEW - a branch / package hidden from the customer app cannot be
+//     // booked from it (staff-created bookings are untouched).
+//     const bookedBranch = await Location.findOne({
+//       where: { id: data.locationId, tenantId },
+//       attributes: ["id", "showInCustomerApp"],
+//     });
+//     if (bookedBranch && bookedBranch.showInCustomerApp === false) {
+//       throw new NotFoundError("Branch not found");
+//     }
+//     if (data.packageId) {
+//       const bookedPkg = await Package.findOne({
+//         where: { id: data.packageId, tenantId },
+//         attributes: ["id", "showInCustomerApp"],
+//       });
+//       if (bookedPkg && bookedPkg.showInCustomerApp === false) {
+//         throw new NotFoundError("Package not found");
+//       }
 //     }
 //     return bookingService.requestBooking({ tenantId, customerId }, data);
 //   }
@@ -948,6 +1006,9 @@ class CustomerAuthService {
       // always-open.
       openingTime: l.openingTime,
       closingTime: l.closingTime,
+      // NEW - the single-recharge amount that makes a customer VIP at this
+      // branch, so the app can show "Recharge Rs X to become VIP".
+      vipThreshold: Number(l.vipThreshold ?? 10000),
     }));
   }
   async getBranchPackages(
@@ -961,7 +1022,7 @@ class CustomerAuthService {
     // their own recharge screen keeps working.
     const branch = await Location.findOne({
       where: { id: locationId, tenantId },
-      attributes: ["id", "showInCustomerApp"],
+      attributes: ["id", "showInCustomerApp", "vipThreshold"],
     });
     if (!branch) return [];
     if (branch.showInCustomerApp === false) {
@@ -996,6 +1057,10 @@ class CustomerAuthService {
         ["basePrice", "ASC"],
       ],
     });
+    // NEW - same rule the server uses to make someone VIP: a single recharge
+    // of at least the branch's VIP threshold. Computed here (one source of
+    // truth) so the app can colour those packages as VIP.
+    const vipThreshold = Number(branch.vipThreshold ?? 10000);
     return packages.map((p) => ({
       id: p.id,
       name: p.name,
@@ -1014,6 +1079,9 @@ class CustomerAuthService {
       inclusions: p.inclusions ?? [],
       terms: p.terms ?? [],
       highlightTag: p.highlightTag,
+      grantsVip:
+        (p.type === "recharge_bonus" || p.type === "vip") &&
+        Number(p.basePrice) >= vipThreshold,
     }));
   }
 
