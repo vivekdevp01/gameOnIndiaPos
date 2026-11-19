@@ -13,6 +13,7 @@
 // import { decryptSecret } from "../utils/crypto.util";
 // import { BadRequestError, NotFoundError } from "../utils/errors/app.error";
 // import expoPushService from "./expoPush.service";
+// import { pickActiveCustomerCard } from "../utils/customerCard.util";
 
 // const ORDER_EXPIRY_MINUTES = 15;
 // // Razorpay rejects an expire_by under 15 minutes from now - this
@@ -83,9 +84,17 @@
 //   if (!customer) {
 //     throw new NotFoundError("Profile not found");
 //   }
-//   const ownedCard = (customer as any).Cards?.[0];
+//   // FIXED - this used to be `Cards?.[0]`. A customer can own several card
+//   // rows (the old one stays behind as "lost" after a reissue), and
+//   // `customer.Cards` has no guaranteed order - so the recharge could be
+//   // attached to the LOST card (money credited to a dead card) or to a card
+//   // other than the one the app is showing. Always the active card now - the
+//   // same one the app displays (see pickDisplayCard in customerAuth.service).
+//   const ownedCard = pickActiveCustomerCard<Card>((customer as any).Cards);
 //   if (!ownedCard) {
-//     throw new BadRequestError("This profile has no card to recharge");
+//     throw new BadRequestError(
+//       "This profile has no active card to recharge - please visit the counter",
+//     );
 //   }
 //   const cardId = ownedCard.id;
 //   const card = ownedCard;
@@ -107,6 +116,12 @@
 
 //   let finalAmount = amount;
 //   let bonusAmount = 0;
+//   // Which branch this order is booked against (payment_orders.locationId,
+//   // and from it the wallet transaction + online-payments report): always the
+//   // branch of the card being credited - the same rule as a counter recharge
+//   // (the sale belongs to the branch where the customer's card lives), for a
+//   // free-form recharge and a package purchase alike.
+//   const orderLocationId: string = card.issuedLocationId;
 //   if (packageId) {
 //     // The package's OWN stored basePrice/bonusValue are the real
 //     // source of truth for what gets charged and credited - NEVER
@@ -117,7 +132,6 @@
 //       where: {
 //         id: packageId,
 //         tenantId,
-//         locationId: card.issuedLocationId,
 //         type: { [Op.in]: ["recharge_bonus", "vip"] },
 //         status: "active",
 //         deletedAt: null,
@@ -126,8 +140,42 @@
 //     if (!pkg) {
 //       throw new NotFoundError("Package not found or no longer available");
 //     }
+
+//     // FIXED - this used to require `pkg.locationId === card.issuedLocationId`,
+//     // but the app builds its package list from the customer's HOME branch
+//     // (GET /customer-auth/branches/:homeBranchId/packages, where
+//     // homeBranchId = customer.locationId). Those two used to drift apart
+//     // after a card was reissued at another branch, so the app listed
+//     // branch A's packages and this check looked for them in branch B, and
+//     // every purchase failed with "Package not found".
+//     //
+//     // Reissue now moves the customer's home branch to the new card's branch
+//     // (card.service.ts reissueCard), so for everyone going forward the two
+//     // are the same. This check stays tolerant on purpose so a customer is
+//     // never turned away over a stale screen: the package may belong to the
+//     // customer's current home branch, OR to any branch one of THEIR OWN
+//     // cards was ever issued at (an app that was left open across a reissue
+//     // still shows the old branch's list; a customer reissued before the
+//     // data fix is also covered). A package from a branch the customer has
+//     // no connection with is still refused.
+//     const customerBranchIds = new Set<string>([customer.locationId]);
+//     for (const c of ((customer as any).Cards ?? []) as Card[]) {
+//       if (c.issuedLocationId) customerBranchIds.add(c.issuedLocationId);
+//     }
+//     if (!customerBranchIds.has(pkg.locationId)) {
+//       console.warn(
+//         `[payment] package ${pkg.id} belongs to location ${pkg.locationId}, which is not one of customer ${customer.id}'s branches (home ${customer.locationId}; card ${card.id} issued at ${card.issuedLocationId})`,
+//       );
+//       throw new NotFoundError(
+//         "This package isn't available for your profile - please refresh and try again",
+//       );
+//     }
 //     finalAmount = Number(pkg.basePrice);
 //     bonusAmount = Number(pkg.bonusValue);
+//     // NOTE: the sale is booked to the branch of the card being credited
+//     // (orderLocationId, set above) - the branch the customer currently
+//     // belongs to - not to whichever branch's price list the package row
+//     // came from. Prices are the same at every branch.
 //   }
 
 //   // The ₹1,000-₹50,000 policy floor/ceiling is for a FREE-FORM
@@ -186,7 +234,7 @@
 //     customerId,
 //     cardId,
 //     packageId: packageId ?? null,
-//     locationId: card.issuedLocationId,
+//     locationId: orderLocationId,
 //     amount: finalAmount.toFixed(2),
 //     bonusAmount: bonusAmount.toFixed(2),
 //     status: "pending",
@@ -479,6 +527,47 @@
 //   return { checked: stalePending.length, credited, failed, expired };
 // }
 
+// // Finds the live card that replaced `dead` (or, failing that, the customer's
+// // current active card), for a payment that lands after the card it was
+// // created against has been reissued. Follows the reissue chain first
+// // (cards.previous_card_id points from each replacement to the card it
+// // replaced), then falls back to "the customer's newest active card".
+// // Runs inside the caller's transaction and locks the card it returns.
+// async function findReplacementCard(
+//   tenantId: string,
+//   customerId: string,
+//   dead: Card | null,
+//   t: Transaction,
+// ): Promise<Card | null> {
+//   let cursor: Card | null = dead;
+//   for (let hops = 0; cursor && hops < 10; hops++) {
+//     const next: Card | null = await Card.findOne({
+//       where: { tenantId, previousCardId: cursor.id },
+//       transaction: t,
+//     });
+//     if (!next) break;
+//     if (next.status === "active" && next.cardType === "customer") {
+//       return Card.findOne({
+//         where: { id: next.id },
+//         lock: t.LOCK.UPDATE,
+//         transaction: t,
+//       });
+//     }
+//     cursor = next;
+//   }
+//   const customerCards = await Card.findAll({
+//     where: { tenantId, customerId },
+//     transaction: t,
+//   });
+//   const picked = pickActiveCustomerCard<Card>(customerCards);
+//   if (!picked) return null;
+//   return Card.findOne({
+//     where: { id: picked.id },
+//     lock: t.LOCK.UPDATE,
+//     transaction: t,
+//   });
+// }
+
 // // ════════════════════════════════════════════════════════════════
 // // THE ONLY PLACE A WALLET IS EVER CREDITED FROM AN ONLINE RECHARGE.
 // // Called from either the (verified) webhook handler or
@@ -518,16 +607,56 @@
 //       return { order, notifyCustomer: null, notifyAmount: 0 };
 //     }
 
-//     const card = await Card.findOne({
+//     // The card is locked for the whole credit (same as every counter
+//     // recharge/spend) so a spend at a machine can't interleave with this
+//     // read-modify-write of the balance.
+//     let card = await Card.findOne({
 //       where: { id: order.cardId },
+//       lock: t.LOCK.UPDATE,
 //       transaction: t,
 //     });
-//     if (!card) {
-//       console.error(
-//         `[payment] confirmPaymentSuccess: card not found for order ${order.id}`,
+
+//     // FIXED - the card an order was created against can stop being the
+//     // customer's live card before the payment lands: the customer opens a
+//     // payment link, loses the card, gets it reissued at the counter, THEN
+//     // pays (a Razorpay link stays payable for hours). The old code credited
+//     // `order.cardId` blindly, so the money went onto the dead "lost" card
+//     // (balances zeroed, nobody looks at it) while the customer's real card
+//     // stayed empty. Follow the reissue to the card that replaced it.
+//     if (!card || card.status !== "active") {
+//       const replacement = await findReplacementCard(
+//         order.tenantId,
+//         order.customerId,
+//         card,
+//         t,
 //       );
-//       return { order: null, notifyCustomer: null, notifyAmount: 0 };
+//       if (replacement) {
+//         console.warn(
+//           `[payment] order ${order.id}: card ${order.cardId} is ${card ? card.status : "missing"} - crediting the customer's current card ${replacement.id} instead`,
+//         );
+//         card = replacement;
+//       } else if (!card) {
+//         console.error(
+//           `[payment] confirmPaymentSuccess: card not found for order ${order.id}`,
+//         );
+//         return { order: null, notifyCustomer: null, notifyAmount: 0 };
+//       } else {
+//         // No live card at all (e.g. a lost card that was never replaced).
+//         // The money is already taken, so it is still credited to the card
+//         // on the order - never dropped - and shouted about so staff can
+//         // sort it out.
+//         console.error(
+//           `[payment] order ${order.id}: card ${card.id} is ${card.status} and the customer has no active card - crediting it anyway, needs staff attention`,
+//         );
+//       }
 //     }
+//     // Where this credit is booked. Normally identical to the order's own
+//     // values; they differ only when the order was redirected above.
+//     const creditCardId = card.id;
+//     const creditLocationId =
+//       card.id === order.cardId
+//         ? (order.locationId ?? card.issuedLocationId)
+//         : card.issuedLocationId;
 
 //     const newMainBalance = (
 //       Number(card.mainBalance) + Number(order.amount)
@@ -539,8 +668,8 @@
 //     const walletTransaction = await WalletTransaction.create(
 //       {
 //         tenantId: order.tenantId,
-//         cardId: order.cardId,
-//         locationId: order.locationId ?? card.issuedLocationId,
+//         cardId: creditCardId,
+//         locationId: creditLocationId,
 //         cashierId: null, // online recharge - no cashier involved
 //         type: "recharge",
 //         amountMain: order.amount,
@@ -583,6 +712,10 @@
 //         gatewayTransactionId,
 //         webhookPayload: rawWebhookPayload,
 //         walletTransactionId: walletTransaction.id,
+//         // Re-pointed to the card that was really credited, so a later
+//         // refund claws the money back from THAT card (see initiateRefund).
+//         cardId: creditCardId,
+//         locationId: creditLocationId,
 //       },
 //       { transaction: t },
 //     );
@@ -593,7 +726,7 @@
 //     // ever changes, both places need updating together).
 //     const location = await Location.findOne({
 //       where: {
-//         id: order.locationId ?? card.issuedLocationId,
+//         id: creditLocationId,
 //         tenantId: order.tenantId,
 //       },
 //       transaction: t,
@@ -1173,7 +1306,6 @@
 //     pagination: { page: 1, pageSize: 25, total: 0, totalPages: 1 },
 //   };
 // }
-
 import { Op, Transaction } from "sequelize";
 import Razorpay from "razorpay";
 import { createHmac, timingSafeEqual, randomUUID } from "crypto";
@@ -1310,6 +1442,8 @@ export async function createRechargeOrder(
         tenantId,
         type: { [Op.in]: ["recharge_bonus", "vip"] },
         status: "active",
+        // NEW - a package the super admin hid from the customer app cannot be bought from it.
+        showInCustomerApp: true,
         deletedAt: null,
       },
     });
@@ -1912,8 +2046,15 @@ export async function confirmPaymentSuccess(
     const customer = await Customer.findOne({
       where: { id: order.customerId, tenantId: order.tenantId },
       transaction: t,
+      // NEW - lock the row so a simultaneous superadmin VIP change is not overwritten.
+      lock: t.LOCK.UPDATE,
     });
-    if (customer && customer.isVip !== shouldBeVip) {
+    // NEW - a superadmin override ('on' / 'off') is never touched by the automatic rule.
+    if (
+      customer &&
+      (customer.vipMode ?? "auto") === "auto" &&
+      customer.isVip !== shouldBeVip
+    ) {
       await customer.update({ isVip: shouldBeVip }, { transaction: t });
     }
 

@@ -23,6 +23,7 @@
 // // Direct Meta WhatsApp Cloud API - replaces Twilio SMS for customer
 // // OTP delivery.
 // import whatsappService from "./whatsapp.service";
+// import { pickDisplayCard } from "../utils/customerCard.util";
 
 // const OTP_VERIFIED_TOKEN_MINUTES = 10;
 // const CUSTOMER_JWT_SECRET = process.env.CUSTOMER_JWT_SECRET!;
@@ -31,9 +32,9 @@
 
 // class CustomerAuthService {
 //   private toProfileSummary(customer: any, location?: Location | null) {
-//     const card =
-//       customer.Cards?.find((c: any) => c.status === "active") ??
-//       customer.Cards?.[0];
+//     // Same rule payment.service uses to pick the card a recharge is credited
+//     // to, so the card/balance shown here is always the one that gets topped up.
+//     const card = pickDisplayCard<Card>(customer.Cards);
 //     return {
 //       id: customer.id,
 //       name: customer.name,
@@ -419,9 +420,7 @@
 //       throw new NotFoundError("Profile not found");
 //     }
 
-//     const card =
-//       (customer as any).Cards?.find((c: any) => c.status === "active") ??
-//       (customer as any).Cards?.[0];
+//     const card = pickDisplayCard<Card>((customer as any).Cards);
 //     if (!card) return [];
 
 //     const chain: { cardId: string; assignedAt: Date | null }[] = [];
@@ -922,6 +921,8 @@ class CustomerAuthService {
     const locations = await Location.findAll({
       where: {
         tenantId,
+        // NEW - super admin can hide a branch from the customer app.
+        showInCustomerApp: true,
         [Op.or]: [{ status: "active" }, { marketingStatus: "coming_soon" }],
       },
       order: [["name", "ASC"]],
@@ -949,9 +950,47 @@ class CustomerAuthService {
       closingTime: l.closingTime,
     }));
   }
-  async getBranchPackages(tenantId: string, locationId: string) {
+  async getBranchPackages(
+    tenantId: string,
+    locationId: string,
+    phone?: string,
+  ) {
+    // NEW - a branch hidden from the customer app is not browsable: other
+    // customers get an empty list. Customers who BELONG to that branch (a
+    // profile homed there, or a card issued there) still get its packages so
+    // their own recharge screen keeps working.
+    const branch = await Location.findOne({
+      where: { id: locationId, tenantId },
+      attributes: ["id", "showInCustomerApp"],
+    });
+    if (!branch) return [];
+    if (branch.showInCustomerApp === false) {
+      if (!phone) return [];
+      const mine = await Customer.findAll({
+        where: { tenantId, phone, deletedAt: null },
+        attributes: ["id", "locationId"],
+      });
+      let belongs = mine.some((c) => c.locationId === locationId);
+      if (!belongs && mine.length > 0) {
+        const issuedHere = await Card.count({
+          where: {
+            tenantId,
+            customerId: mine.map((c) => c.id),
+            issuedLocationId: locationId,
+          },
+        });
+        belongs = issuedHere > 0;
+      }
+      if (!belongs) return [];
+    }
     const packages = await Package.findAll({
-      where: { tenantId, locationId, status: "active" },
+      // NEW - showInCustomerApp: super admin can hide a package from the app.
+      where: {
+        tenantId,
+        locationId,
+        status: "active",
+        showInCustomerApp: true,
+      },
       order: [
         ["displayOrder", "ASC"],
         ["basePrice", "ASC"],
@@ -989,6 +1028,24 @@ class CustomerAuthService {
     });
     if (!customer) {
       throw new NotFoundError("Profile not found");
+    }
+    // NEW - a branch / package hidden from the customer app cannot be
+    // booked from it (staff-created bookings are untouched).
+    const bookedBranch = await Location.findOne({
+      where: { id: data.locationId, tenantId },
+      attributes: ["id", "showInCustomerApp"],
+    });
+    if (bookedBranch && bookedBranch.showInCustomerApp === false) {
+      throw new NotFoundError("Branch not found");
+    }
+    if (data.packageId) {
+      const bookedPkg = await Package.findOne({
+        where: { id: data.packageId, tenantId },
+        attributes: ["id", "showInCustomerApp"],
+      });
+      if (bookedPkg && bookedPkg.showInCustomerApp === false) {
+        throw new NotFoundError("Package not found");
+      }
     }
     return bookingService.requestBooking({ tenantId, customerId }, data);
   }

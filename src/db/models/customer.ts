@@ -157,6 +157,8 @@ class Customer extends Model<
   declare createdBy: string | null;
   declare legacyGuid: string | null; // old FunSquare GUID, for data-migration traceability
   declare isVip: CreationOptional<boolean>;
+   // 'auto' = threshold rule decides; 'on'/'off' = superadmin override (see vip.service.ts)
+  declare vipMode: CreationOptional<"auto" | "on" | "off">;
   // NEW - true = this customer must NOT receive marketing WhatsApp
   // messages (birthday wishes etc.). Default false. Added by the
   // 20261110090000-add-birthday-wishes migration.
@@ -210,6 +212,12 @@ Customer.init(
       type: DataTypes.BOOLEAN,
       allowNull: false,
       defaultValue: false,
+    },
+     vipMode: {
+      type: DataTypes.ENUM("auto", "on", "off"),
+      allowNull: false,
+      defaultValue: "auto",
+      field: "vip_mode",
     },
     marketingOptOut: {
       type: DataTypes.BOOLEAN,

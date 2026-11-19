@@ -1,5 +1,3 @@
-
-
 import express from "express";
 import {
   createCustomerHandler,
@@ -10,11 +8,13 @@ import {
   updateCustomerHandler,
   deleteCustomerHandler,
   listCustomersHandler,
+  setCustomerVipHandler,
 } from "../../controllers/customer.controller";
 import { validateRequestBody } from "../../validators";
 import {
   createCustomerSchema,
   updateCustomerSchema,
+  setCustomerVipSchema,
 } from "../../dto/customer.dto";
 import { authenticate } from "../../middlewares/authenticate.middleware";
 import { authorize } from "../../middlewares/authorize.middleware";
@@ -278,6 +278,31 @@ customerRouter.patch(
  *       404:
  *         description: Customer not found
  */
+
+/**
+ * @openapi
+ * /customers/{id}/vip:
+ *   patch:
+ *     summary: Make a customer VIP / non-VIP / back to automatic - tenant_super_admin only
+ *     tags: [Customers]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [mode]
+ *             properties:
+ *               mode:
+ *                 type: string
+ *                 enum: [on, off, auto]
+ */
+customerRouter.patch(
+  "/:id/vip",
+  authorize("tenant_super_admin"),
+  validateRequestBody(setCustomerVipSchema),
+  setCustomerVipHandler,
+);
 customerRouter.delete(
   "/:id",
   authorize("tenant_super_admin", "location_admin"),

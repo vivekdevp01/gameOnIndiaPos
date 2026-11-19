@@ -668,6 +668,26 @@
 //         }
 //       }
 
+//       // NEW - the customer now belongs to the branch that reissued their
+//       // card. customers.location_id is the customer's "home branch": it is
+//       // what the customer app builds its package list, announcements and
+//       // promo slides from, and what the customer list's branch filter and
+//       // branch reports group by. It used to stay on the ORIGINAL branch
+//       // forever, so a customer reissued at another branch had a card
+//       // living at branch B while the app kept showing (and trying to sell)
+//       // branch A's packages - and online sales were split across two
+//       // branches for one customer. Done inside this same transaction, so
+//       // the card swap and the branch move succeed or fail together. Past
+//       // transactions keep the branch they were made at - only the
+//       // customer's own "home" moves.
+//       await Customer.update(
+//         { locationId: data.locationId },
+//         {
+//           where: { id: oldCard.customerId, tenantId: creator.tenantId },
+//           transaction,
+//         },
+//       );
+
 //       await cardReissueRepository.createForTenant(
 //         creator.tenantId,
 //         {
@@ -5069,6 +5089,7 @@ import WalletTransaction from "../db/models/walletTransaction";
 import InventoryItem from "../db/models/inventoryItem";
 import Customer from "../db/models/customer";
 import Location from "../db/models/location";
+import vipService from "./vip.service";
 import CardResetLog from "../db/models/cardResetingLog";
 import CardReissue from "../db/models/cardReissue";
 import User from "../db/models/user";
@@ -6448,8 +6469,17 @@ class CardService {
     const customer = await Customer.findOne({
       where: { id: customerId, tenantId },
       transaction,
+      // NEW - lock the row: a superadmin VIP change made at the same moment
+      // must not be overwritten by this automatic update.
+      lock: transaction.LOCK.UPDATE,
     });
-    if (!customer || customer.isVip === shouldBeVip) return;
+    // NEW - a superadmin override ('on' / 'off') is never touched by the automatic rule.
+    if (
+      !customer ||
+      (customer.vipMode ?? "auto") !== "auto" ||
+      customer.isVip === shouldBeVip
+    )
+      return;
 
     await customer.update({ isVip: shouldBeVip }, { transaction });
   }
@@ -7844,6 +7874,17 @@ class CardService {
         transaction,
       );
 
+      // NEW - a reversed recharge must also take back the VIP it earned (e.g. a
+      // mistaken Rs 30,000 recharge). Recomputed from the customer's latest recharge
+      // that is STILL valid; a superadmin override ('on'/'off') is left alone.
+      if (txn.type === "recharge" && card.customerId) {
+        await vipService.recomputeAutoWithinTransaction(
+          creator.tenantId,
+          card.customerId,
+          transaction,
+        );
+      }
+
       return {
         transactionId: txn.id,
         reversed: true,
@@ -8008,6 +8049,17 @@ class CardService {
         },
         transaction,
       );
+
+      // NEW - a reversed recharge must also take back the VIP it earned (e.g. a
+      // mistaken Rs 30,000 recharge). Recomputed from the customer's latest recharge
+      // that is STILL valid; a superadmin override ('on'/'off') is left alone.
+      if (txn.type === "recharge" && card.customerId) {
+        await vipService.recomputeAutoWithinTransaction(
+          creator.tenantId,
+          card.customerId,
+          transaction,
+        );
+      }
 
       return {
         transactionId: txn.id,

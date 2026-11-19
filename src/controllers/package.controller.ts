@@ -40,13 +40,11 @@
 //     activeOnly: !includeInactive,
 //     locationId: locationFilter,
 //   });
-//   res
-//     .status(StatusCodes.OK)
-//     .json({
-//       message: "Packages found successfully",
-//       data: packages,
-//       success: true,
-//     });
+//   res.status(StatusCodes.OK).json({
+//     message: "Packages found successfully",
+//     data: packages,
+//     success: true,
+//   });
 // }
 
 // export async function getPackageByIdHandler(
@@ -71,13 +69,11 @@
 //     creator,
 //     req.body as CreatePackageDTO,
 //   );
-//   res
-//     .status(StatusCodes.CREATED)
-//     .json({
-//       message: "Package created successfully",
-//       data: pkg,
-//       success: true,
-//     });
+//   res.status(StatusCodes.CREATED).json({
+//     message: "Package created successfully",
+//     data: pkg,
+//     success: true,
+//   });
 // }
 
 // export async function updatePackageHandler(
@@ -91,13 +87,11 @@
 //     req.params.id,
 //     req.body as UpdatePackageDTO,
 //   );
-//   res
-//     .status(StatusCodes.OK)
-//     .json({
-//       message: "Package updated successfully",
-//       data: pkg,
-//       success: true,
-//     });
+//   res.status(StatusCodes.OK).json({
+//     message: "Package updated successfully",
+//     data: pkg,
+//     success: true,
+//   });
 // }
 
 // export async function deactivatePackageHandler(
@@ -107,13 +101,25 @@
 // ) {
 //   const creator = requireCreatorContext(req);
 //   const pkg = await packageService.deactivatePackage(creator, req.params.id);
-//   res
-//     .status(StatusCodes.OK)
-//     .json({
-//       message: "Package deactivated successfully",
-//       data: pkg,
-//       success: true,
-//     });
+//   res.status(StatusCodes.OK).json({
+//     message: "Package deactivated successfully",
+//     data: pkg,
+//     success: true,
+//   });
+// }
+
+// export async function deletePackageHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const creator = requireCreatorContext(req);
+//   const result = await packageService.deletePackage(creator, req.params.id);
+//   res.status(StatusCodes.OK).json({
+//     message: "Package deleted",
+//     data: result,
+//     success: true,
+//   });
 // }
 
 // export async function reactivatePackageHandler(
@@ -123,13 +129,11 @@
 // ) {
 //   const creator = requireCreatorContext(req);
 //   const pkg = await packageService.reactivatePackage(creator, req.params.id);
-//   res
-//     .status(StatusCodes.OK)
-//     .json({
-//       message: "Package reactivated successfully",
-//       data: pkg,
-//       success: true,
-//     });
+//   res.status(StatusCodes.OK).json({
+//     message: "Package reactivated successfully",
+//     data: pkg,
+//     success: true,
+//   });
 // }
 
 // export async function assignPackageHandler(
@@ -142,13 +146,11 @@
 //     creator,
 //     req.body as AssignPackageDTO,
 //   );
-//   res
-//     .status(StatusCodes.CREATED)
-//     .json({
-//       message: "Package assigned successfully",
-//       data: result,
-//       success: true,
-//     });
+//   res.status(StatusCodes.CREATED).json({
+//     message: "Package assigned successfully",
+//     data: result,
+//     success: true,
+//   });
 // }
 
 // export async function getCustomerPackagesHandler(
@@ -161,13 +163,11 @@
 //     tenantId,
 //     req.params.customerId,
 //   );
-//   res
-//     .status(StatusCodes.OK)
-//     .json({
-//       message: "Customer packages found successfully",
-//       data: records,
-//       success: true,
-//     });
+//   res.status(StatusCodes.OK).json({
+//     message: "Customer packages found successfully",
+//     data: records,
+//     success: true,
+//   });
 // }
 
 import { Request, Response, NextFunction } from "express";
@@ -275,6 +275,28 @@ export async function deactivatePackageHandler(
   const pkg = await packageService.deactivatePackage(creator, req.params.id);
   res.status(StatusCodes.OK).json({
     message: "Package deactivated successfully",
+    data: pkg,
+    success: true,
+  });
+}
+
+// NEW - superadmin only (route + service). Body: { showInCustomerApp: boolean }
+export async function setPackageCustomerVisibilityHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const { showInCustomerApp } = req.body as { showInCustomerApp: boolean };
+  const pkg = await packageService.setCustomerVisibility(
+    creator,
+    req.params.id,
+    showInCustomerApp,
+  );
+  res.status(StatusCodes.OK).json({
+    message: showInCustomerApp
+      ? "Package is now visible in the customer app"
+      : "Package is now hidden from the customer app",
     data: pkg,
     success: true,
   });
