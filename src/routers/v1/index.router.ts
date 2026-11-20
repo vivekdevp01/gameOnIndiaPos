@@ -7,6 +7,8 @@ import userRouter from "./user.router";
 import customerRouter from "./customer.router";
 import cardCategoryRouter from "./cardCategory.router";
 import cardRouter from "./card.router";
+// NEW - Live Tap Feed (all games, real time). Own router so card.router.ts is untouched.
+import liveTapsRouter from "./liveTaps.router";
 import deviceRouter from "./device.router";
 import expenseRouter from "./expense.router";
 import expenseCategoryRouter from "./expenseCategory.router";
@@ -71,6 +73,8 @@ v1Router.use("/auth", authRouter);
 v1Router.use("/users", userRouter);
 v1Router.use("/packages", packageRouter);
 v1Router.use("/customers", customerRouter);
+// NEW - must stay ABOVE the /cards router below so /cards/reports/live-taps is matched first.
+v1Router.use("/cards", liveTapsRouter);
 v1Router.use("/cards", cardRouter);
 v1Router.use("/legacy-migration", legacyMigrationRouter);
 v1Router.use("/data-purge", testDataPurgeRouter);
