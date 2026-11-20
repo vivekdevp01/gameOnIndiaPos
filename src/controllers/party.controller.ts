@@ -2,11 +2,15 @@
 // import { Request, Response, NextFunction } from "express";
 // import { StatusCodes } from "http-status-codes";
 // import partyService from "../services/party.service";
+// import partyPurgeService from "../services/partyPurge.service";
 // import {
 //   CreatePartyDTO,
 //   ListPartiesDTO,
 //   VoidPartyDTO,
 //   AddCardsToPartyDTO,
+//   SetPartyPricingDTO,
+//   RemovePartyCardsDTO,
+//   PurgePartyDTO,
 // } from "../dto/party.dto";
 // import { UnauthorizedError } from "../utils/errors/app.error";
 
@@ -124,6 +128,93 @@
 //           ? `${result.decommissioned} card(s) decommissioned`
 //           : "No cards left to decommission for this party",
 //     data: result,
+//     success: true,
+//   });
+// }
+
+// // ---------------------------------------------------------------------
+// // NEW - open bill: view / change / settle, and super-admin test removal
+// // ---------------------------------------------------------------------
+
+// export async function getPartyBillHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const creator = requireCreatorContext(req);
+//   const data = await partyService.getBill(creator, req.params.id);
+//   res.status(StatusCodes.OK).json({ data, success: true });
+// }
+
+// export async function setPartyPricingHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const creator = requireCreatorContext(req);
+//   const data = await partyService.setPricing(
+//     creator,
+//     req.params.id,
+//     req.body as SetPartyPricingDTO,
+//   );
+//   res
+//     .status(StatusCodes.OK)
+//     .json({ message: "Party bill updated", data, success: true });
+// }
+
+// export async function removePartyCardsHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const creator = requireCreatorContext(req);
+//   const body = req.body as RemovePartyCardsDTO;
+//   const data = await partyService.removeCards(creator, req.params.id, body);
+//   res.status(StatusCodes.OK).json({
+//     message: `${body.cardIds.length} unused card(s) removed from this party`,
+//     data,
+//     success: true,
+//   });
+// }
+
+// export async function settlePartyHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const creator = requireCreatorContext(req);
+//   const data = await partyService.settleParty(creator, req.params.id);
+//   res.status(StatusCodes.OK).json({
+//     message: "Party settled - the bill is now locked",
+//     data,
+//     success: true,
+//   });
+// }
+
+// export async function previewPurgePartyHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const creator = requireCreatorContext(req);
+//   const data = await partyPurgeService.preview(creator, req.params.id);
+//   res.status(StatusCodes.OK).json({ data, success: true });
+// }
+
+// export async function purgePartyHandler(
+//   req: Request,
+//   res: Response,
+//   next: NextFunction,
+// ) {
+//   const creator = requireCreatorContext(req);
+//   const data = await partyPurgeService.purge(
+//     creator,
+//     req.params.id,
+//     req.body as PurgePartyDTO,
+//   );
+//   res.status(StatusCodes.OK).json({
+//     message: "Test party removed from sales, EOD and the cash drawer",
+//     data,
 //     success: true,
 //   });
 // }
@@ -273,6 +364,23 @@ export async function getPartyBillHandler(
 ) {
   const creator = requireCreatorContext(req);
   const data = await partyService.getBill(creator, req.params.id);
+  res.status(StatusCodes.OK).json({ data, success: true });
+}
+
+// NEW - writes the audit-trail entry for a printed bill / test print.
+export async function logPartyBillPrintHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const creator = requireCreatorContext(req);
+  const body = (req.body ?? {}) as Record<string, any>;
+  const data = await partyService.logBillPrint(creator, req.params.id, {
+    mode: body.mode,
+    maskedCards: body.maskedCards,
+    detail: body.detail,
+    combinedWith: body.combinedWith,
+  });
   res.status(StatusCodes.OK).json({ data, success: true });
 }
 

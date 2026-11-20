@@ -1,61 +1,3 @@
-// // // src/routers/v1/party.router.ts
-// // import express from "express";
-// // import { authenticate } from "../../middlewares/authenticate.middleware";
-// // import { authorize } from "../../middlewares/authorize.middleware";
-// // import { validateRequestBody } from "../../validators";
-// // import {
-// //   createPartyHandler,
-// //   getPartyHandler,
-// //   listPartiesHandler,
-// //   addCardsToPartyHandler,
-// //   voidPartyHandler,
-// //   decommissionAllPartyCardsHandler,
-// // } from "../../controllers/party.controller";
-// // import {
-// //   createPartySchema,
-// //   addCardsToPartySchema,
-// //   voidPartySchema,
-// // } from "../../dto/party.dto";
-
-// // const partyRouter = express.Router();
-// // partyRouter.use(authenticate);
-
-// // partyRouter.post(
-// //   "/",
-// //   authorize("tenant_super_admin", "location_admin"),
-// //   validateRequestBody(createPartySchema),
-// //   createPartyHandler,
-// // );
-// // partyRouter.get(
-// //   "/",
-// //   authorize("tenant_super_admin", "location_admin"),
-// //   listPartiesHandler,
-// // );
-// // partyRouter.get(
-// //   "/:id",
-// //   authorize("tenant_super_admin", "location_admin"),
-// //   getPartyHandler,
-// // );
-// // partyRouter.post(
-// //   "/:id/cards",
-// //   authorize("tenant_super_admin", "location_admin"),
-// //   validateRequestBody(addCardsToPartySchema),
-// //   addCardsToPartyHandler,
-// // );
-// // partyRouter.post(
-// //   "/:id/void",
-// //   authorize("tenant_super_admin", "location_admin"),
-// //   validateRequestBody(voidPartySchema),
-// //   voidPartyHandler,
-// // );
-// // partyRouter.post(
-// //   "/:id/decommission-cards",
-// //   authorize("tenant_super_admin", "location_admin"),
-// //   decommissionAllPartyCardsHandler,
-// // );
-
-// // export default partyRouter;
-
 // // src/routers/v1/party.router.ts
 // import express from "express";
 // import { authenticate } from "../../middlewares/authenticate.middleware";
@@ -68,11 +10,20 @@
 //   addCardsToPartyHandler,
 //   voidPartyHandler,
 //   decommissionAllPartyCardsHandler,
+//   getPartyBillHandler,
+//   setPartyPricingHandler,
+//   removePartyCardsHandler,
+//   settlePartyHandler,
+//   previewPurgePartyHandler,
+//   purgePartyHandler,
 // } from "../../controllers/party.controller";
 // import {
 //   createPartySchema,
 //   addCardsToPartySchema,
 //   voidPartySchema,
+//   setPartyPricingSchema,
+//   removePartyCardsSchema,
+//   purgePartySchema,
 // } from "../../dto/party.dto";
 
 // const partyRouter = express.Router();
@@ -124,62 +75,44 @@
 //   decommissionAllPartyCardsHandler,
 // );
 
-// export default partyRouter;
-
-// // src/routers/v1/party.router.ts
-// import express from "express";
-// import { authenticate } from "../../middlewares/authenticate.middleware";
-// import { authorize } from "../../middlewares/authorize.middleware";
-// import { validateRequestBody } from "../../validators";
-// import {
-//   createPartyHandler,
-//   getPartyHandler,
-//   listPartiesHandler,
-//   addCardsToPartyHandler,
-//   voidPartyHandler,
-//   decommissionAllPartyCardsHandler,
-// } from "../../controllers/party.controller";
-// import {
-//   createPartySchema,
-//   addCardsToPartySchema,
-//   voidPartySchema,
-// } from "../../dto/party.dto";
-
-// const partyRouter = express.Router();
-// partyRouter.use(authenticate);
-
+// // ---------------------------------------------------------------------
+// // NEW - open bill (see the whole bill, change rate/discount, take unused
+// // cards off, settle) and the super-admin "remove test party".
+// // ---------------------------------------------------------------------
+// partyRouter.get(
+//   "/:id/bill",
+//   authorize("tenant_super_admin", "location_admin", "cashier"),
+//   getPartyBillHandler,
+// );
+// // rate / discount: manager (max 10%) or super admin only - a cashier can't
+// // discount, and the service also enforces the percentage cap.
 // partyRouter.post(
-//   "/",
+//   "/:id/pricing",
 //   authorize("tenant_super_admin", "location_admin"),
-//   validateRequestBody(createPartySchema),
-//   createPartyHandler,
+//   validateRequestBody(setPartyPricingSchema),
+//   setPartyPricingHandler,
+// );
+// partyRouter.post(
+//   "/:id/remove-cards",
+//   authorize("tenant_super_admin", "location_admin", "cashier"),
+//   validateRequestBody(removePartyCardsSchema),
+//   removePartyCardsHandler,
+// );
+// partyRouter.post(
+//   "/:id/settle",
+//   authorize("tenant_super_admin", "location_admin", "cashier"),
+//   settlePartyHandler,
 // );
 // partyRouter.get(
-//   "/",
-//   authorize("tenant_super_admin", "location_admin"),
-//   listPartiesHandler,
-// );
-// partyRouter.get(
-//   "/:id",
-//   authorize("tenant_super_admin", "location_admin"),
-//   getPartyHandler,
+//   "/:id/purge-preview",
+//   authorize("tenant_super_admin"),
+//   previewPurgePartyHandler,
 // );
 // partyRouter.post(
-//   "/:id/cards",
-//   authorize("tenant_super_admin", "location_admin"),
-//   validateRequestBody(addCardsToPartySchema),
-//   addCardsToPartyHandler,
-// );
-// partyRouter.post(
-//   "/:id/void",
-//   authorize("tenant_super_admin", "location_admin"),
-//   validateRequestBody(voidPartySchema),
-//   voidPartyHandler,
-// );
-// partyRouter.post(
-//   "/:id/decommission-cards",
-//   authorize("tenant_super_admin", "location_admin"),
-//   decommissionAllPartyCardsHandler,
+//   "/:id/purge",
+//   authorize("tenant_super_admin"),
+//   validateRequestBody(purgePartySchema),
+//   purgePartyHandler,
 // );
 
 // export default partyRouter;
@@ -197,6 +130,7 @@ import {
   voidPartyHandler,
   decommissionAllPartyCardsHandler,
   getPartyBillHandler,
+  logPartyBillPrintHandler,
   setPartyPricingHandler,
   removePartyCardsHandler,
   settlePartyHandler,
@@ -269,6 +203,12 @@ partyRouter.get(
   "/:id/bill",
   authorize("tenant_super_admin", "location_admin", "cashier"),
   getPartyBillHandler,
+);
+// NEW - audit entry for a printed bill / test print (nothing else changes)
+partyRouter.post(
+  "/:id/bill-print",
+  authorize("tenant_super_admin", "location_admin", "cashier"),
+  logPartyBillPrintHandler,
 );
 // rate / discount: manager (max 10%) or super admin only - a cashier can't
 // discount, and the service also enforces the percentage cap.
