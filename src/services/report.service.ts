@@ -12,6 +12,7 @@
 // import User from "../db/models/user";
 // import Customer from "../db/models/customer";
 // import Card from "../db/models/card";
+// import CardResetLog from "../db/models/cardResetingLog";
 // import RedemptionItem from "../db/models/redemptionItem";
 // import DirectSale from "../db/models/directSale";
 // import DirectSaleItem from "../db/models/directSaleItem";
@@ -110,6 +111,61 @@
 //       locations.filter(Boolean).map((l) => [l!.id, l!.name]),
 //     );
 
+//     // NEW - which card / which customer each payment was for (display
+//     // only). Wallet transaction -> card -> customer, all tenant-scoped,
+//     // and a missing/unassigned card or customer just shows "—".
+//     //
+//     // A card's CURRENT customer is not always who paid: when a card is
+//     // reset or recycled, card.customerId is cleared and the card can go
+//     // to someone else. Every such reset writes a card_reset_logs row
+//     // holding the customer it had until that moment, so for a payment
+//     // made BEFORE a later reset, the owner at payment time is that log's
+//     // previousCustomerId (the first reset after the payment); only a
+//     // payment made after the card's last reset belongs to the current
+//     // customer. Read-only - no schema change.
+//     const cardIds = [
+//       ...new Set(rows.map((r) => r.cardId).filter(Boolean)),
+//     ] as string[];
+//     const cards = cardIds.length
+//       ? await Card.findAll({
+//           where: { id: cardIds, tenantId: creator.tenantId },
+//         })
+//       : [];
+//     const cardMap = new Map(cards.map((c) => [c.id, c]));
+//     const resetLogs = cardIds.length
+//       ? await CardResetLog.findAll({
+//           where: { cardId: cardIds, tenantId: creator.tenantId },
+//           order: [["createdAt", "ASC"]],
+//         })
+//       : [];
+//     const resetsByCard = new Map<string, CardResetLog[]>();
+//     for (const log of resetLogs) {
+//       const list = resetsByCard.get(log.cardId) ?? [];
+//       list.push(log);
+//       resetsByCard.set(log.cardId, list);
+//     }
+//     const ownerAt = (cardId: string, paidAt: Date): string | null => {
+//       const nextReset = (resetsByCard.get(cardId) ?? []).find(
+//         (l) => new Date(l.createdAt).getTime() > new Date(paidAt).getTime(),
+//       );
+//       if (nextReset) return nextReset.previousCustomerId;
+//       return cardMap.get(cardId)?.customerId ?? null;
+//     };
+//     const customerIds = [
+//       ...new Set(
+//         [
+//           ...cards.map((c) => c.customerId),
+//           ...resetLogs.map((l) => l.previousCustomerId),
+//         ].filter(Boolean),
+//       ),
+//     ] as string[];
+//     const customers = customerIds.length
+//       ? await Customer.findAll({
+//           where: { id: customerIds, tenantId: creator.tenantId },
+//         })
+//       : [];
+//     const customerNameMap = new Map(customers.map((c) => [c.id, c.name]));
+
 //     const detailedRows = await Promise.all(
 //       rows.map(async (r) => {
 //         const splits =
@@ -119,6 +175,8 @@
 //                 r.id,
 //               )
 //             : [];
+//         const card = r.cardId ? cardMap.get(r.cardId) : undefined;
+//         const ownerId = r.cardId ? ownerAt(r.cardId, r.createdAt) : null;
 //         return {
 //           id: r.id,
 //           createdAt: r.createdAt,
@@ -128,6 +186,8 @@
 //           paymentMode: r.paymentMode,
 //           isReversed: (r as any).isReversed,
 //           locationName: locationMap.get(r.locationId) ?? "—",
+//           customerName: ownerId ? (customerNameMap.get(ownerId) ?? "—") : "—",
+//           cardRfid: card?.rfidUid ?? "—",
 //           cashierName: r.cashierId
 //             ? (userMap.get(r.cashierId) ?? "Unknown")
 //             : "System",
@@ -2108,6 +2168,7 @@ import customerPackageRepository from "../repositories/customerPackage.repositor
 import { LocationRepository } from "../repositories/location.repository";
 import Device from "../db/models/device";
 import { istStart, istEnd, istHour, istDayOfWeek } from "../utils/date.util";
+import { getPartyCollection } from "./partyCollection.service";
 
 import { ForbiddenError } from "../utils/errors/app.error";
 import User from "../db/models/user";
@@ -2343,7 +2404,56 @@ class ReportService {
       },
     );
 
+    // NEW - party payments (booking_payments) were never part of this
+    // report, so a day with a Rs.32,100 party showed only the card money.
+    // They are returned SEPARATELY (not mixed into the paginated card
+    // rows above, and not added into totalCollected, so every existing
+    // number keeps its meaning) and the screen shows them as their own
+    // block with a combined grand total.
+    // Same filters as the report: branch, cashier (= who took the
+    // payment) and payment mode. A "MIXED" filter can never match a party
+    // payment (they are always one mode), so it yields none.
+    const partyTenderFilter =
+      query.paymentMode === "CASH" ||
+      query.paymentMode === "CARD" ||
+      query.paymentMode === "UPI"
+        ? (query.paymentMode.toLowerCase() as "cash" | "card" | "upi")
+        : undefined;
+    const party =
+      query.paymentMode && !partyTenderFilter
+        ? null
+        : await getPartyCollection({
+            tenantId: creator.tenantId,
+            locationIds: locationFilter,
+            from: startDate,
+            to: endDate,
+            recordedBy: query.cashierId,
+            tender: partyTenderFilter,
+            withRows: true,
+          });
+    const partyTotal = party?.total ?? 0;
+
     return {
+      party: {
+        total: partyTotal.toFixed(2),
+        count: party?.count ?? 0,
+        byTender: {
+          CASH: (party?.byTender.cash ?? 0).toFixed(2),
+          CARD: (party?.byTender.card ?? 0).toFixed(2),
+          UPI: (party?.byTender.upi ?? 0).toFixed(2),
+        },
+        reversedTotal: (party?.reversedTotal ?? 0).toFixed(2),
+        reversedCount: party?.reversedCount ?? 0,
+        // every payment in the range, newest last; voided ones flagged
+        payments: party?.rows ?? [],
+        // card money + party money, per mode and overall
+        grandTotal: (totalCollected + partyTotal).toFixed(2),
+        grandByTender: {
+          CASH: (byTender.CASH + (party?.byTender.cash ?? 0)).toFixed(2),
+          CARD: (byTender.CARD + (party?.byTender.card ?? 0)).toFixed(2),
+          UPI: (byTender.UPI + (party?.byTender.upi ?? 0)).toFixed(2),
+        },
+      },
       summary: {
         totalCollected: totalCollected.toFixed(2),
         transactionCount,

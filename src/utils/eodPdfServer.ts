@@ -903,6 +903,150 @@
 //      package/cards/pricing/discount/status, then discount reasons,
 //      then the separate migration headcount (never folded into any
 //      revenue figure, same as on-screen). ───────────────────────── */
+//   /* ── NEW - Party Revenue (money RECEIVED for parties in this
+//      window). Previously absent from the PDF entirely - it was only
+//      inside the Total Collection number with no explanation. Mirrors
+//      EODPartyRevenue.jsx: summary cards, then per-party table (paid /
+//      balance due), then every individual payment. ──────────────── */
+//   const prData = data.financial?.partyRevenue;
+//   if (prData && (Number(prData.grossTotal) > 0 || prData.payments?.length)) {
+//     const TENDER_PDF: Record<string, string> = {
+//       cash: "Cash",
+//       card: "Card",
+//       upi: "UPI",
+//     };
+//     const prStats: any[] = [
+//       {
+//         label: "Net Party Revenue",
+//         value: rsAmount(prData.total),
+//         color: brand,
+//       },
+//       { label: "Payments", value: prData.count, color: INK },
+//       {
+//         label: "In Cash",
+//         value: rsAmount(prData.byTender?.cash?.amount || 0),
+//         color: INK,
+//       },
+//       {
+//         label: "In Card",
+//         value: rsAmount(prData.byTender?.card?.amount || 0),
+//         color: INK,
+//       },
+//       {
+//         label: "In UPI",
+//         value: rsAmount(prData.byTender?.upi?.amount || 0),
+//         color: INK,
+//       },
+//     ];
+//     if (Number(prData.reversedTotal) > 0) {
+//       prStats.push({
+//         label: "Cancelled (not counted)",
+//         value: rsAmount(prData.reversedTotal),
+//         color: DANGER,
+//       });
+//     }
+//     sectionHeadingWithRows("Party Revenue (money received for parties)", [
+//       prStats.length,
+//     ]);
+//     drawStatRow(y, prStats);
+
+//     ensureSpace(30);
+//     doc.setFontSize(8);
+//     doc.setFont(undefined as any, "normal");
+//     doc.setTextColor(...MUTED);
+//     const prNote = doc.splitTextToSize(
+//       "Counted on the day the money was received (advance or final payment), not the day of the party. Already included in Total Collection.",
+//       contentWidth,
+//     );
+//     doc.text(prNote, margin, y);
+//     y += prNote.length * 10 + 6;
+
+//     const bks: any[] = prData.bookings || [];
+//     if (bks.length > 0) {
+//       const bkBody = bks.map((b: any) => [
+//         b.reversed ? `${b.partyName} (cancelled)` : b.partyName,
+//         b.eventDate ? String(b.eventDate).slice(0, 10) : "—",
+//         rsAmount(b.bookingTotal || 0),
+//         rsAmount(b.receivedInWindow || 0),
+//         rsAmount(b.paidAllTime || 0),
+//         b.reversed
+//           ? "—"
+//           : b.balanceDue > 0
+//             ? rsAmount(b.balanceDue)
+//             : "Fully paid",
+//       ]);
+//       ensureSpace(60);
+//       autoTable(doc, {
+//         startY: y,
+//         margin: { left: margin, right: margin },
+//         head: [
+//           [
+//             H("Party"),
+//             H("Party date"),
+//             H("Package price", "right"),
+//             H("Received now", "right"),
+//             H("Paid so far", "right"),
+//             H("Balance due", "right"),
+//           ],
+//         ],
+//         body: bkBody,
+//         theme: "striped",
+//         styles: { fontSize: 8.2, cellPadding: 5.5, textColor: INK },
+//         headStyles: TABLE_HEAD(brand),
+//         columnStyles: {
+//           2: { halign: "right" },
+//           3: { halign: "right" },
+//           4: { halign: "right" },
+//           5: { halign: "right" },
+//         },
+//         willDrawPage: decoratePage,
+//       });
+//       y = (doc as any).lastAutoTable.finalY + 12;
+//     }
+
+//     const pays: any[] = prData.payments || [];
+//     if (pays.length > 0) {
+//       const payBody = pays.map((x: any) => [
+//         x.receivedAt
+//           ? new Date(x.receivedAt).toLocaleString("en-IN", {
+//               day: "2-digit",
+//               month: "short",
+//               hour: "2-digit",
+//               minute: "2-digit",
+//               timeZone: "Asia/Kolkata",
+//             })
+//           : "—",
+//         x.reversed ? `${x.partyName} (cancelled)` : x.partyName,
+//         TENDER_PDF[x.tender] || x.tender,
+//         rsAmount(x.amount),
+//         x.receivedBy || "—",
+//         x.notes || "—",
+//       ]);
+//       ensureSpace(60);
+//       autoTable(doc, {
+//         startY: y,
+//         margin: { left: margin, right: margin },
+//         head: [
+//           [
+//             H("When"),
+//             H("Party"),
+//             H("Paid by"),
+//             H("Amount", "right"),
+//             H("Received by"),
+//             H("Note"),
+//           ],
+//         ],
+//         body: payBody,
+//         theme: "striped",
+//         styles: { fontSize: 8.2, cellPadding: 5.5, textColor: INK },
+//         headStyles: TABLE_HEAD(brand),
+//         columnStyles: { 3: { halign: "right" } },
+//         willDrawPage: decoratePage,
+//       });
+//       y = (doc as any).lastAutoTable.finalY + 14;
+//     }
+//   }
+
 //   const partiesData = data.parties;
 //   if (partiesData?.rows?.length > 0) {
 //     const CATEGORY_LABEL_PDF: Record<string, string> = {
@@ -1771,9 +1915,17 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
   y += heroH + 22;
 
   /* ── Collection by Source ────────────────────────────────── */
-  sectionHeadingWithRows("Collection by Source", [2]);
+  // NEW - party money (advance / final payments received today) is
+  // part of Total Collection but was missing from this source split,
+  // so the three boxes never added up to the total. It is shown as a
+  // third box with its own Cash / Card / UPI line. Net of cancelled
+  // parties (same figure as the Net Collection above). Older backends
+  // that don't send partyRevenue simply keep the two original boxes.
+  const prSrc = data.financial.partyRevenue;
+  const hasPartySrc = !!prSrc && Number(prSrc.count ?? 0) > 0;
+  sectionHeadingWithRows("Collection by Source", [hasPartySrc ? 3 : 2]);
   const src = data.financial.bySource;
-  drawStatRow(y, [
+  const sourceCards: any[] = [
     {
       label: "In-Store (Cashier)",
       value: rsAmount(src.store.amount),
@@ -1786,7 +1938,17 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
       sub: `${src.online.count} transactions`,
       color: brand,
     },
-  ]);
+  ];
+  if (hasPartySrc) {
+    const pt = prSrc.byTender ?? {};
+    sourceCards.push({
+      label: "Party Payments",
+      value: rsAmount(prSrc.total),
+      sub: `Cash ${plainAmount(pt.cash?.amount ?? 0)} • Card ${plainAmount(pt.card?.amount ?? 0)} • UPI ${plainAmount(pt.upi?.amount ?? 0)}`,
+      color: [192, 38, 211] as any,
+    });
+  }
+  drawStatRow(y, sourceCards);
 
   /* ── NEW - New Card Issue vs Recharge ─────────────────────── */
   // The two always add up to the Card Collection total (they are the
