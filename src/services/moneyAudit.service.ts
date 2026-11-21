@@ -15,6 +15,8 @@
 // //   recharge           wallet_transactions  (cashier_id)
 // //   migration          wallet_transactions  (balance moved over from the old software)
 // //   wallet_other       wallet_transactions  (adjustment, refund, fees, merge credit)
+// //   handover           cash_handovers       (store-to-store cash: sent / received / cancelled -
+// //                                            each step is its own row with its own actor)
 // //   money.*            audit_logs           (expense edit/delete, drawer
 // //                                            adjust/reopen, refund, merge,
 // //                                            add tickets, party void) written
@@ -33,6 +35,7 @@
 //   "money.merge",
 //   "money.tickets",
 //   "money.party_void",
+//   "handover",
 // ] as const;
 
 // interface Ctx {
@@ -139,6 +142,34 @@
 //    WHERE wt.tenant_id = :tenantId
 //      AND wt.type IN ('adjustment','refund','reissue_fee','merge_credit')
 //      AND wt.created_at BETWEEN :start AND :end${loc("wt.location_id")}
+//   UNION ALL
+//   SELECT CONCAT(h.id,'-sent'), h.created_at, 'handover', h.created_by, NULL, NULL, h.from_location_id, NULL, NULL,
+//          h.amount, NULL, h.note,
+//          CONCAT('Cash sent: ', (SELECT lf.name FROM locations lf WHERE lf.id = h.from_location_id), ' -> ',
+//                 (SELECT lt.name FROM locations lt WHERE lt.id = h.to_location_id), ' (in transit)'),
+//          NULL
+//     FROM cash_handovers h
+//    WHERE h.tenant_id = :tenantId AND h.created_at BETWEEN :start AND :end${loc("h.from_location_id")}
+//   UNION ALL
+//   SELECT CONCAT(h.id,'-recv'), h.received_at, 'handover', h.received_by, NULL, NULL, h.to_location_id, NULL, NULL,
+//          IFNULL(h.received_amount,0), IF(IFNULL(h.shortfall,0) > 0, 'cash_short', NULL), h.receive_note,
+//          CONCAT('Cash received at ', (SELECT lt.name FROM locations lt WHERE lt.id = h.to_location_id),
+//                 ' from ', (SELECT lf.name FROM locations lf WHERE lf.id = h.from_location_id),
+//                 IF(IFNULL(h.shortfall,0) > 0, CONCAT(' - SHORT by Rs ', h.shortfall, ' (sent Rs ', h.amount, ')'),
+//                    ' - counted matched')),
+//          NULL
+//     FROM cash_handovers h
+//    WHERE h.tenant_id = :tenantId AND h.status = 'received' AND h.received_at IS NOT NULL
+//      AND h.received_at BETWEEN :start AND :end${loc("h.to_location_id")}
+//   UNION ALL
+//   SELECT CONCAT(h.id,'-cancel'), h.cancelled_at, 'handover', h.cancelled_by, NULL, NULL, h.from_location_id, NULL, NULL,
+//          h.amount, NULL, h.cancel_reason,
+//          CONCAT('Handover to ', (SELECT lt.name FROM locations lt WHERE lt.id = h.to_location_id),
+//                 ' cancelled - cash returned to ', (SELECT lf.name FROM locations lf WHERE lf.id = h.from_location_id)),
+//          NULL
+//     FROM cash_handovers h
+//    WHERE h.tenant_id = :tenantId AND h.status = 'cancelled' AND h.cancelled_at IS NOT NULL
+//      AND h.cancelled_at BETWEEN :start AND :end${loc("h.from_location_id")}
 //   UNION ALL
 //   SELECT a.id, a.created_at, a.entity_type, a.actor_id, a.actor_name, a.actor_role, a.location_id,
 //          ${AUDIT_CARD_ID}, NULL, ${AUDIT_JSON_AMOUNT}, ${AUDIT_JSON_REASON}, NULL, a.summary,
@@ -314,7 +345,8 @@ import { istTodayISO, istStart, istEnd } from "../utils/date.util";
 //                     both use reversed_by / reason / remarks
 //   payment_mode_edit  wallet_transactions  (payment_mode_edited_by / reason)
 //   card_reset         card_reset_logs      (reset_by / reason / remarks)
-//   recharge           wallet_transactions  (cashier_id)
+//   recharge           wallet_transactions  (cashier_id; NO cashier = a customer paying in the
+//                                            app, shown as "Online (App)" instead of Unknown)
 //   migration          wallet_transactions  (balance moved over from the old software)
 //   wallet_other       wallet_transactions  (adjustment, refund, fees, merge credit)
 //   handover           cash_handovers       (store-to-store cash: sent / received / cancelled -
@@ -410,9 +442,14 @@ function unionSql(locFilter: boolean) {
     FROM card_reset_logs r
    WHERE r.tenant_id = :tenantId AND r.created_at BETWEEN :start AND :end${loc("r.location_id")}
   UNION ALL
-  SELECT wt.id, wt.created_at, 'recharge', wt.cashier_id, NULL, NULL, wt.location_id, wt.card_id, NULL,
+  SELECT wt.id, wt.created_at, 'recharge', wt.cashier_id,
+         IF(wt.cashier_id IS NULL, 'Online (App)', NULL),
+         IF(wt.cashier_id IS NULL, 'online', NULL),
+         wt.location_id, wt.card_id, NULL,
          wt.final_amount, NULL, NULL,
-         CONCAT(IF(wt.payment_mode IS NULL, 'Recharge', CONCAT('Recharge via ', wt.payment_mode)),
+         CONCAT(IF(wt.payment_mode IS NULL,
+                   IF(wt.cashier_id IS NULL, 'Online (app) recharge', 'Recharge'),
+                   CONCAT(IF(wt.cashier_id IS NULL, 'Online (app) recharge via ', 'Recharge via '), wt.payment_mode)),
                 IF(wt.is_reversed = 1, ' (later reversed)', '')),
          NULL
     FROM wallet_transactions wt
