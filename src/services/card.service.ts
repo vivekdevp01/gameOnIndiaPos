@@ -55,6 +55,7 @@
 // import InventoryItem from "../db/models/inventoryItem";
 // import Customer from "../db/models/customer";
 // import Location from "../db/models/location";
+// import vipService from "./vip.service";
 // import CardResetLog from "../db/models/cardResetingLog";
 // import CardReissue from "../db/models/cardReissue";
 // import User from "../db/models/user";
@@ -1434,8 +1435,17 @@
 //     const customer = await Customer.findOne({
 //       where: { id: customerId, tenantId },
 //       transaction,
+//       // NEW - lock the row: a superadmin VIP change made at the same moment
+//       // must not be overwritten by this automatic update.
+//       lock: transaction.LOCK.UPDATE,
 //     });
-//     if (!customer || customer.isVip === shouldBeVip) return;
+//     // NEW - a superadmin override ('on' / 'off') is never touched by the automatic rule.
+//     if (
+//       !customer ||
+//       (customer.vipMode ?? "auto") !== "auto" ||
+//       customer.isVip === shouldBeVip
+//     )
+//       return;
 
 //     await customer.update({ isVip: shouldBeVip }, { transaction });
 //   }
@@ -2830,6 +2840,17 @@
 //         transaction,
 //       );
 
+//       // NEW - a reversed recharge must also take back the VIP it earned (e.g. a
+//       // mistaken Rs 30,000 recharge). Recomputed from the customer's latest recharge
+//       // that is STILL valid; a superadmin override ('on'/'off') is left alone.
+//       if (txn.type === "recharge" && card.customerId) {
+//         await vipService.recomputeAutoWithinTransaction(
+//           creator.tenantId,
+//           card.customerId,
+//           transaction,
+//         );
+//       }
+
 //       return {
 //         transactionId: txn.id,
 //         reversed: true,
@@ -2994,6 +3015,17 @@
 //         },
 //         transaction,
 //       );
+
+//       // NEW - a reversed recharge must also take back the VIP it earned (e.g. a
+//       // mistaken Rs 30,000 recharge). Recomputed from the customer's latest recharge
+//       // that is STILL valid; a superadmin override ('on'/'off') is left alone.
+//       if (txn.type === "recharge" && card.customerId) {
+//         await vipService.recomputeAutoWithinTransaction(
+//           creator.tenantId,
+//           card.customerId,
+//           transaction,
+//         );
+//       }
 
 //       return {
 //         transactionId: txn.id,
@@ -7236,7 +7268,10 @@ class CardService {
                   data.locationId,
                   null,
                 )),
-              amount: mainBalance,
+              // CHANGED - the migrated card's category follows the card's
+              // WHOLE old value (main + bonus), the same way the cashier
+              // hands the physical card out. It used to look at main only.
+              amount: mainBalance + bonusBalance,
             },
           );
 
@@ -7351,7 +7386,8 @@ class CardService {
               data.locationId,
               data.categoryId,
             ),
-            amount: mainBalance,
+            // CHANGED - main + bonus (see the same change above).
+            amount: mainBalance + bonusBalance,
           },
         );
 
