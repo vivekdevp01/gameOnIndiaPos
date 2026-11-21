@@ -134,6 +134,8 @@
 //         tenantId,
 //         type: { [Op.in]: ["recharge_bonus", "vip"] },
 //         status: "active",
+//         // NEW - a package the super admin hid from the customer app cannot be bought from it.
+//         showInCustomerApp: true,
 //         deletedAt: null,
 //       },
 //     });
@@ -736,8 +738,15 @@
 //     const customer = await Customer.findOne({
 //       where: { id: order.customerId, tenantId: order.tenantId },
 //       transaction: t,
+//       // NEW - lock the row so a simultaneous superadmin VIP change is not overwritten.
+//       lock: t.LOCK.UPDATE,
 //     });
-//     if (customer && customer.isVip !== shouldBeVip) {
+//     // NEW - a superadmin override ('on' / 'off') is never touched by the automatic rule.
+//     if (
+//       customer &&
+//       (customer.vipMode ?? "auto") === "auto" &&
+//       customer.isVip !== shouldBeVip
+//     ) {
 //       await customer.update({ isVip: shouldBeVip }, { transaction: t });
 //     }
 
@@ -1306,6 +1315,7 @@
 //     pagination: { page: 1, pageSize: 25, total: 0, totalPages: 1 },
 //   };
 // }
+
 import { Op, Transaction } from "sequelize";
 import Razorpay from "razorpay";
 import { createHmac, timingSafeEqual, randomUUID } from "crypto";
@@ -1884,6 +1894,22 @@ async function findReplacementCard(
 // reconcilePendingOrders above - never from anything the client/app
 // reports directly.
 // ════════════════════════════════════════════════════════════════
+// NEW - which of the three tenders an online Razorpay payment belongs to.
+// Every online payment used to be saved as "UPI", so a customer who paid
+// by CARD in the app showed up as UPI and staff had to flip it by hand
+// afterwards. Razorpay tells us the real method: the webhook carries it at
+// payload.payment.entity.method, and the reconcile lookup (payment link)
+// at payments[0].method. "card" -> CARD; everything else (upi,
+// netbanking, wallet, emi, paylater, or nothing at all) stays "UPI" exactly
+// as before, so an unknown payload can never change behaviour.
+function tenderFromRazorpayPayload(raw: any): "CARD" | "UPI" {
+  const method =
+    raw?.payload?.payment?.entity?.method ??
+    raw?.payments?.[0]?.method ??
+    raw?.method;
+  return String(method ?? "").toLowerCase() === "card" ? "CARD" : "UPI";
+}
+
 export async function confirmPaymentSuccess(
   merchantOrderId: string,
   gatewayTransactionId: string,
@@ -1987,14 +2013,13 @@ export async function confirmPaymentSuccess(
         amountTickets: 0,
         discountPct: "0.00",
         finalAmount: order.amount,
-        // Kept as a plain "UPI" tag for the existing CASH/CARD/UPI/MIXED
-        // enum (see wallet_transaction's payment_mode column) - every
-        // online Razorpay payment (card, UPI, netbanking, wallet) is
-        // reported under this one bucket deliberately, since none of
-        // them are a cashier-collected CASH or in-person CARD-swipe
-        // tender; the raw webhook_payload on the order itself still
-        // carries Razorpay's own exact method for anyone who needs it.
-        paymentMode: "UPI",
+        // Online money is never cash. Card payments are tagged CARD and
+        // everything else (UPI, netbanking, wallet) UPI, so they roll into
+        // the CASH/CARD/UPI/MIXED enum; the raw webhook_payload on the
+        // order still carries Razorpay's own exact method.
+        // CHANGED - was always "UPI"; now the real method (card/UPI)
+        // reported by Razorpay. See tenderFromRazorpayPayload above.
+        paymentMode: tenderFromRazorpayPayload(rawWebhookPayload),
         packageId: null,
         referenceId: order.merchantOrderId,
         balanceAfterMain: newMainBalance,

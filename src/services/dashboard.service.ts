@@ -12,6 +12,7 @@
 // import Package from "../db/models/package";
 // import Device from "../db/models/device";
 // import paymentSplitRepository from "../repositories/paymentSplit.repository";
+// import { getPartyCollection } from "./partyCollection.service";
 
 // interface CreatorContext {
 //   tenantId: string;
@@ -112,7 +113,10 @@
 //       tenantId,
 //       createdAt: { [Op.between]: [fromDate, toDate] },
 //     };
-//     const bookingWhere: any = { tenantId };
+//     // CHANGED - a payment on a CANCELLED booking (a voided party) is no
+//     // longer counted as revenue. EOD's net figures already excluded it;
+//     // the dashboard kept counting it, so the two disagreed.
+//     const bookingWhere: any = { tenantId, status: { [Op.ne]: "cancelled" } };
 //     if (locationIds) {
 //       rechargeWhere.locationId = { [Op.in]: locationIds };
 //       reissueWhere.locationId = { [Op.in]: locationIds };
@@ -225,65 +229,201 @@
 //     return new Set(cards.map((c) => c.customerId).filter(Boolean)).size;
 //   }
 
-//   private async getTenderBreakdown(
+//   // CHANGED - replaces getTenderBreakdown(). The old one only looked at
+//   // card recharges (type "recharge"), so Cash / Card / UPI on the Branch
+//   // Dashboard never included party payments, direct sales or reissue
+//   // fees - while the Revenue tile above them did. That is why the tiles
+//   // added up to less than Revenue ("92,100 vs 60,000").
+//   //
+//   // This slices the SAME revenue getRevenue() already computed, two
+//   // ways at once:
+//   //   - by SOURCE  (card recharges, direct sales, reissue fees,
+//   //                 packages without a card, party payments)
+//   //   - by TENDER  (cash / card / upi)
+//   // so Cash + Card + UPI (+ other + unaccounted) always equals Revenue,
+//   // and the manager can see exactly where each rupee came from.
+//   private async getCollectionSummary(
 //     tenantId: string,
-//     locationIds: string[] | undefined,
-//     fromDate: Date,
-//     toDate: Date,
+//     rev: Awaited<ReturnType<DashboardService["getRevenue"]>>,
 //   ) {
-//     const where: any = {
-//       tenantId,
-//       type: "recharge",
-//       isReversed: false,
-//       createdAt: { [Op.between]: [fromDate, toDate] },
+//     type Bucket = {
+//       cash: number;
+//       card: number;
+//       upi: number;
+//       other: number;
+//       unaccounted: number;
 //     };
-//     if (locationIds) where.locationId = { [Op.in]: locationIds };
-
-//     const txs = await WalletTransaction.findAll({ where });
-//     const byTender: Record<string, number> = {
+//     const newBucket = (): Bucket => ({
 //       cash: 0,
 //       card: 0,
 //       upi: 0,
-//       // Genuinely a safety bucket, not a normal payment mode. Money
-//       // only ever lands here if a MIXED transaction's splits
-//       // couldn't fully account for its amount (a missing/incomplete
-//       // split record) - without this bucket, that money silently
-//       // vanished from the breakdown with zero trace.
+//       other: 0,
 //       unaccounted: 0,
+//     });
+//     const addMode = (b: Bucket, mode: string, amount: number) => {
+//       const key = String(mode).toLowerCase();
+//       if (key === "cash" || key === "card" || key === "upi") b[key] += amount;
+//       else b.other += amount;
 //     };
 
-//     const mixedTxs = txs.filter((t) => t.paymentMode === "MIXED");
-//     const splitsByTxId = new Map<string, any[]>();
-//     if (mixedTxs.length > 0) {
-//       const allSplits = await Promise.all(
-//         mixedTxs.map((t) =>
-//           paymentSplitRepository.findByTransaction(tenantId, t.id),
+//     // One walker for "rows that carry a paymentMode (or MIXED + split
+//     // rows)" - wallet transactions and direct sales both fit.
+//     const tally = async (
+//       rows: { id: string; paymentMode: any; amount: number }[],
+//     ) => {
+//       const b = newBucket();
+//       const mixed = rows.filter((r) => r.paymentMode === "MIXED");
+//       const splitsById = new Map<string, any[]>();
+//       if (mixed.length > 0) {
+//         const all = await Promise.all(
+//           mixed.map((r) =>
+//             paymentSplitRepository.findByTransaction(tenantId, r.id),
+//           ),
+//         );
+//         mixed.forEach((r, i) => splitsById.set(r.id, all[i]));
+//       }
+//       for (const r of rows) {
+//         if (r.paymentMode === "MIXED") {
+//           let splitSum = 0;
+//           for (const sp of splitsById.get(r.id) ?? []) {
+//             const amt = parseFloat(sp.amount);
+//             addMode(b, sp.paymentMode, amt);
+//             splitSum += amt;
+//           }
+//           const shortfall = Number((r.amount - splitSum).toFixed(2));
+//           if (Math.abs(shortfall) > 0.01) b.unaccounted += shortfall;
+//         } else if (r.paymentMode) {
+//           addMode(b, r.paymentMode, r.amount);
+//         } else {
+//           b.other += r.amount;
+//         }
+//       }
+//       return b;
+//     };
+
+//     const [rechargeB, reissueB, saleB] = await Promise.all([
+//       tally(
+//         rev.rechargeTxs.map((t) => ({
+//           id: t.id,
+//           paymentMode: t.paymentMode,
+//           amount: parseFloat(t.finalAmount),
+//         })),
+//       ),
+//       tally(
+//         rev.reissueTxs.map((t) => ({
+//           id: t.id,
+//           paymentMode: t.paymentMode,
+//           amount: parseFloat(t.finalAmount),
+//         })),
+//       ),
+//       tally(
+//         rev.directSales.map((s) => ({
+//           id: s.id,
+//           paymentMode: s.paymentMode,
+//           amount: parseFloat(s.totalAmount),
+//         })),
+//       ),
+//     ]);
+
+//     // Packages sold WITHOUT a card have no wallet transaction and no
+//     // payment mode on record, so their money can only be shown as
+//     // "other". (Card-linked packages are already inside recharge.)
+//     const packageOnly = (rev.customerPackages as any[]).filter(
+//       (p) =>
+//         !(
+//           !!p.cardId &&
+//           (Number(p.amountPaid) > 0 ||
+//             Number(p.bonusCredited) > 0 ||
+//             Number(p.durationHours) > 0)
 //         ),
-//       );
-//       mixedTxs.forEach((t, i) => splitsByTxId.set(t.id, allSplits[i]));
+//     );
+//     const packageB = newBucket();
+//     packageB.other = packageOnly.reduce(
+//       (sum, p) => sum + parseFloat(p.amountPaid),
+//       0,
+//     );
+
+//     // rev.bookingPayments already excludes voided parties (see
+//     // getRevenue), so this is the NET party money.
+//     const partyB = newBucket();
+//     for (const bp of rev.bookingPayments) {
+//       addMode(partyB, bp.tender, parseFloat(bp.amount));
 //     }
 
-//     for (const t of txs) {
-//       const amount = parseFloat(t.finalAmount);
-//       if (t.paymentMode === "MIXED") {
-//         const splits = splitsByTxId.get(t.id) ?? [];
-//         let splitSum = 0;
-//         for (const s of splits) {
-//           const key = s.paymentMode.toLowerCase();
-//           const splitAmount = parseFloat(s.amount);
-//           byTender[key] = (byTender[key] ?? 0) + splitAmount;
-//           splitSum += splitAmount;
-//         }
-//         const shortfall = Number((amount - splitSum).toFixed(2));
-//         if (Math.abs(shortfall) > 0.01) {
-//           byTender.unaccounted += shortfall;
-//         }
-//       } else if (t.paymentMode) {
-//         const key = t.paymentMode.toLowerCase();
-//         byTender[key] = (byTender[key] ?? 0) + amount;
-//       }
-//     }
-//     return byTender;
+//     const r2 = (n: number) => Number(n.toFixed(2));
+//     const mk = (
+//       key: string,
+//       label: string,
+//       count: number,
+//       amount: number,
+//       b: Bucket,
+//     ) => ({
+//       key,
+//       label,
+//       count,
+//       amount: r2(amount),
+//       cash: r2(b.cash),
+//       card: r2(b.card),
+//       upi: r2(b.upi),
+//       other: r2(b.other + b.unaccounted),
+//     });
+//     const sources = [
+//       mk(
+//         "recharge",
+//         "Card recharges & new cards",
+//         rev.rechargeTxs.length,
+//         rev.rechargeTotal,
+//         rechargeB,
+//       ),
+//       mk(
+//         "direct_sale",
+//         "Direct sales",
+//         rev.directSales.length,
+//         rev.saleTotal,
+//         saleB,
+//       ),
+//       mk(
+//         "reissue_fee",
+//         "Card reissue fees",
+//         rev.reissueTxs.length,
+//         rev.reissueTotal,
+//         reissueB,
+//       ),
+//       mk(
+//         "package_no_card",
+//         "Packages (no card)",
+//         packageOnly.length,
+//         rev.packageTotal,
+//         packageB,
+//       ),
+//       mk(
+//         "party",
+//         "Party payments",
+//         rev.bookingPayments.length,
+//         rev.bookingTotal,
+//         partyB,
+//       ),
+//     ].filter((x) => x.count > 0 || x.amount > 0);
+
+//     const all = [rechargeB, reissueB, saleB, packageB, partyB];
+//     const sum = (k: keyof Bucket) => all.reduce((s, b) => s + b[k], 0);
+//     return {
+//       sources,
+//       tender: {
+//         cash: sum("cash"),
+//         card: sum("card"),
+//         upi: sum("upi"),
+//         other: sum("other"),
+//         unaccounted: sum("unaccounted"),
+//       },
+//       party: {
+//         total: r2(rev.bookingTotal),
+//         count: rev.bookingPayments.length,
+//         cash: r2(partyB.cash),
+//         card: r2(partyB.card),
+//         upi: r2(partyB.upi),
+//       },
+//     };
 //   }
 
 //   // NEW - genuine Top Games, replacing the hardcoded `top_games: []`
@@ -596,7 +736,10 @@
 //       include: [
 //         {
 //           model: Booking,
-//           where: { tenantId: creator.tenantId },
+//           where: {
+//             tenantId: creator.tenantId,
+//             status: { [Op.ne]: "cancelled" },
+//           },
 //           attributes: [],
 //         },
 //       ],
@@ -932,12 +1075,11 @@
 //       dayStart,
 //       dayEnd,
 //     );
-//     const tender = await this.getTenderBreakdown(
+//     const collection = await this.getCollectionSummary(
 //       creator.tenantId,
-//       locationIds,
-//       dayStart,
-//       dayEnd,
+//       todayRevenue,
 //     );
+//     const tender = collection.tender;
 
 //     const [totalCustomers, newCustomersThisMonth] = await Promise.all([
 //       Customer.count({
@@ -997,6 +1139,30 @@
 //           })
 //           .padStart(2, "0") + ":00";
 //       byHour.set(hour, (byHour.get(hour) ?? 0) + parseFloat(t.finalAmount));
+//     }
+//     // NEW - party payments and reissue fees were missing from the hourly
+//     // chart, so its bars did not add up to Revenue.
+//     for (const bp of todayRevenue.bookingPayments) {
+//       const hour =
+//         new Date(bp.createdAt)
+//           .toLocaleString("en-GB", {
+//             timeZone: "Asia/Kolkata",
+//             hour: "2-digit",
+//             hour12: false,
+//           })
+//           .padStart(2, "0") + ":00";
+//       byHour.set(hour, (byHour.get(hour) ?? 0) + parseFloat(bp.amount));
+//     }
+//     for (const rt of todayRevenue.reissueTxs) {
+//       const hour =
+//         new Date(rt.createdAt)
+//           .toLocaleString("en-GB", {
+//             timeZone: "Asia/Kolkata",
+//             hour: "2-digit",
+//             hour12: false,
+//           })
+//           .padStart(2, "0") + ":00";
+//       byHour.set(hour, (byHour.get(hour) ?? 0) + parseFloat(rt.finalAmount));
 //     }
 //     for (const s of daySales) {
 //       const hour =
@@ -1110,7 +1276,15 @@
 //           card: tender.card.toFixed(2),
 //           upi: tender.upi.toFixed(2),
 //           unaccounted: (tender.unaccounted ?? 0).toFixed(2),
+//           // NEW - money with no payment mode on record (packages sold
+//           // without a card). Zero on most days.
+//           other: (tender.other ?? 0).toFixed(2),
 //         },
+//         // NEW - where today's collection came from, each source with its
+//         // own cash / card / UPI split. Adds up to revenue_today.
+//         collection_sources: collection.sources,
+//         // NEW - party money on its own (already inside the tiles above).
+//         party: collection.party,
 //       },
 //       hourly,
 //       // FIXED - genuinely real data now.
@@ -1245,6 +1419,59 @@
 //         byTender[key] = (byTender[key] ?? 0) + amount;
 //       }
 //     }
+//     // NEW - the shift used to be card recharges + reissue fees ONLY, so
+//     // a party payment or a direct sale taken at this till never showed up
+//     // in the Shift total, the Cash / Card / UPI tiles, the bill count or
+//     // "Today's activity". Both are now added, each as its own line.
+//     const todaySales = await DirectSale.findAll({
+//       where: {
+//         tenantId: creator.tenantId,
+//         locationId,
+//         createdAt: { [Op.gte]: startOfToday() },
+//       },
+//     });
+//     const mixedSales = todaySales.filter((s) => s.paymentMode === "MIXED");
+//     const saleSplitsById = new Map<string, any[]>();
+//     if (mixedSales.length > 0) {
+//       const allSplits = await Promise.all(
+//         mixedSales.map((s) =>
+//           paymentSplitRepository.findByTransaction(creator.tenantId, s.id),
+//         ),
+//       );
+//       mixedSales.forEach((s, i) => saleSplitsById.set(s.id, allSplits[i]));
+//     }
+//     let saleTotal = 0;
+//     for (const s of todaySales) {
+//       const amount = parseFloat(s.totalAmount);
+//       saleTotal += amount;
+//       if (s.paymentMode === "MIXED") {
+//         let splitSum = 0;
+//         for (const sp of saleSplitsById.get(s.id) ?? []) {
+//           const key = sp.paymentMode.toLowerCase();
+//           const splitAmount = parseFloat(sp.amount);
+//           byTender[key] = (byTender[key] ?? 0) + splitAmount;
+//           splitSum += splitAmount;
+//         }
+//         const shortfall = Number((amount - splitSum).toFixed(2));
+//         if (Math.abs(shortfall) > 0.01) byTender.unaccounted += shortfall;
+//       } else if (s.paymentMode) {
+//         const key = s.paymentMode.toLowerCase();
+//         byTender[key] = (byTender[key] ?? 0) + amount;
+//       } else {
+//         byTender.unaccounted += amount;
+//       }
+//     }
+
+//     const party = await getPartyCollection({
+//       tenantId: creator.tenantId,
+//       locationIds: [locationId],
+//       from: startOfToday(),
+//       to: new Date(),
+//     });
+//     byTender.cash += party.byTender.cash;
+//     byTender.card += party.byTender.card;
+//     byTender.upi += party.byTender.upi;
+
 //     const total =
 //       byTender.cash + byTender.card + byTender.upi + byTender.unaccounted;
 
@@ -1262,6 +1489,9 @@
 //       recharge: { label: "Recharges & new cards", count: 0, amount: 0 },
 //       package: { label: "Package sales", count: 0, amount: 0 },
 //       reissue_fee: { label: "Card reissue fees", count: 0, amount: 0 },
+//       // NEW - the two lines that were missing from the shift.
+//       direct_sale: { label: "Direct sales", count: 0, amount: 0 },
+//       party: { label: "Party payments", count: 0, amount: 0 },
 //     };
 //     for (const t of todayTxs) {
 //       const amount = parseFloat(t.finalAmount);
@@ -1274,6 +1504,10 @@
 //       breakdownBuckets[bucketKey].count += 1;
 //       breakdownBuckets[bucketKey].amount += amount;
 //     }
+//     breakdownBuckets.direct_sale.count = todaySales.length;
+//     breakdownBuckets.direct_sale.amount = saleTotal;
+//     breakdownBuckets.party.count = party.count;
+//     breakdownBuckets.party.amount = party.total;
 //     const breakdown: {
 //       key: string;
 //       label: string;
@@ -1383,10 +1617,9 @@
 //     // (the till only cares about parties booked at its own location).
 //     // Reuses the existing getUpcomingBookings() helper, no new query
 //     // logic needed.
-//     const upcomingBookings = await this.getUpcomingBookings(
-//       creator.tenantId,
-//       [locationId],
-//     );
+//     const upcomingBookings = await this.getUpcomingBookings(creator.tenantId, [
+//       locationId,
+//     ]);
 
 //     return {
 //       shift: {
@@ -1395,8 +1628,18 @@
 //         card: Number(byTender.card.toFixed(2)),
 //         upi: Number(byTender.upi.toFixed(2)),
 //         unaccounted: Number((byTender.unaccounted ?? 0).toFixed(2)),
-//         count: todayTxs.length,
+//         // CHANGED - bills now include direct sales and party payments.
+//         count: todayTxs.length + todaySales.length + party.count,
 //         breakdown, // NEW - StatusBar's Shift dropdown reads this
+//         // NEW - party money on its own (already inside total / cash /
+//         // card / upi above), so the till can show it as a separate line.
+//         party: {
+//           total: party.total,
+//           count: party.count,
+//           cash: party.byTender.cash,
+//           card: party.byTender.card,
+//           upi: party.byTender.upi,
+//         },
 //       },
 //       devices: { online: deviceActive, total: deviceTotal },
 //       flagged: [],
@@ -1711,14 +1954,28 @@ class DashboardService {
       return b;
     };
 
-    const [rechargeB, reissueB, saleB] = await Promise.all([
-      tally(
-        rev.rechargeTxs.map((t) => ({
-          id: t.id,
-          paymentMode: t.paymentMode,
-          amount: parseFloat(t.finalAmount),
-        })),
-      ),
+    // NEW - online (app / Razorpay) recharges have no cashier. They used to
+    // sit inside "Card recharges & new cards", so staff could not tell why
+    // a card/UPI figure was higher than what the machines showed. They are
+    // now their own source; nothing is added or lost - the recharge source
+    // just loses exactly what the online source gains.
+    const isOnline = (t: { cashierId?: string | null }) =>
+      t.cashierId === null || t.cashierId === undefined;
+    const storeRecharge = rev.rechargeTxs.filter((t) => !isOnline(t));
+    const onlineRecharge = rev.rechargeTxs.filter((t) => isOnline(t));
+    const toRow = (t: (typeof rev.rechargeTxs)[number]) => ({
+      id: t.id,
+      paymentMode: t.paymentMode,
+      amount: parseFloat(t.finalAmount),
+    });
+    const onlineTotal = onlineRecharge.reduce(
+      (sum, t) => sum + parseFloat(t.finalAmount),
+      0,
+    );
+
+    const [rechargeB, onlineB, reissueB, saleB] = await Promise.all([
+      tally(storeRecharge.map(toRow)),
+      tally(onlineRecharge.map(toRow)),
       tally(
         rev.reissueTxs.map((t) => ({
           id: t.id,
@@ -1781,9 +2038,16 @@ class DashboardService {
       mk(
         "recharge",
         "Card recharges & new cards",
-        rev.rechargeTxs.length,
-        rev.rechargeTotal,
+        storeRecharge.length,
+        rev.rechargeTotal - onlineTotal,
         rechargeB,
+      ),
+      mk(
+        "online",
+        "Online (app) payments",
+        onlineRecharge.length,
+        onlineTotal,
+        onlineB,
       ),
       mk(
         "direct_sale",
@@ -1815,7 +2079,7 @@ class DashboardService {
       ),
     ].filter((x) => x.count > 0 || x.amount > 0);
 
-    const all = [rechargeB, reissueB, saleB, packageB, partyB];
+    const all = [rechargeB, onlineB, reissueB, saleB, packageB, partyB];
     const sum = (k: keyof Bucket) => all.reduce((s, b) => s + b[k], 0);
     return {
       sources,
@@ -1832,6 +2096,14 @@ class DashboardService {
         cash: r2(partyB.cash),
         card: r2(partyB.card),
         upi: r2(partyB.upi),
+      },
+      // NEW - online (app) money on its own, already inside tender above.
+      online: {
+        total: r2(onlineTotal),
+        count: onlineRecharge.length,
+        cash: r2(onlineB.cash),
+        card: r2(onlineB.card),
+        upi: r2(onlineB.upi),
       },
     };
   }
@@ -2695,6 +2967,7 @@ class DashboardService {
         collection_sources: collection.sources,
         // NEW - party money on its own (already inside the tiles above).
         party: collection.party,
+        online: collection.online, // NEW
       },
       hourly,
       // FIXED - genuinely real data now.
@@ -2811,8 +3084,19 @@ class DashboardService {
         todaySplitsByTxId.set(t.id, allSplits[i]),
       );
     }
+    // NEW - money that arrived through the app (no cashier). It stays
+    // inside the totals below (it IS today's branch collection), but is
+    // also counted on its own so the till can see how much of the Card /
+    // UPI figure was never swiped or scanned at the counter.
+    const online = { total: 0, count: 0, cash: 0, card: 0, upi: 0 };
     for (const t of todayTxs) {
       const amount = parseFloat(t.finalAmount);
+      if (t.cashierId === null && t.type === "recharge") {
+        online.total += amount;
+        online.count += 1;
+        const k = String(t.paymentMode ?? "").toLowerCase();
+        if (k === "cash" || k === "card" || k === "upi") online[k] += amount;
+      }
       if (t.paymentMode === "MIXED") {
         const splits = todaySplitsByTxId.get(t.id) ?? [];
         let splitSum = 0;
@@ -2899,6 +3183,8 @@ class DashboardService {
       recharge: { label: "Recharges & new cards", count: 0, amount: 0 },
       package: { label: "Package sales", count: 0, amount: 0 },
       reissue_fee: { label: "Card reissue fees", count: 0, amount: 0 },
+      // NEW - app payments, split out of "Recharges & new cards".
+      online: { label: "Online (app) payments", count: 0, amount: 0 },
       // NEW - the two lines that were missing from the shift.
       direct_sale: { label: "Direct sales", count: 0, amount: 0 },
       party: { label: "Party payments", count: 0, amount: 0 },
@@ -2908,9 +3194,11 @@ class DashboardService {
       const bucketKey =
         t.type === "reissue_fee"
           ? "reissue_fee"
-          : (t as any).packageId
-            ? "package"
-            : "recharge";
+          : t.cashierId === null
+            ? "online"
+            : (t as any).packageId
+              ? "package"
+              : "recharge";
       breakdownBuckets[bucketKey].count += 1;
       breakdownBuckets[bucketKey].amount += amount;
     }
@@ -3049,6 +3337,14 @@ class DashboardService {
           cash: party.byTender.cash,
           card: party.byTender.card,
           upi: party.byTender.upi,
+        },
+        // NEW - app / online money (already inside total / card / upi).
+        online: {
+          total: Number(online.total.toFixed(2)),
+          count: online.count,
+          cash: Number(online.cash.toFixed(2)),
+          card: Number(online.card.toFixed(2)),
+          upi: Number(online.upi.toFixed(2)),
         },
       },
       devices: { online: deviceActive, total: deviceTotal },

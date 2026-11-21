@@ -386,9 +386,17 @@
 //   y += heroH + 22;
 
 //   /* ── Collection by Source ────────────────────────────────── */
-//   sectionHeadingWithRows("Collection by Source", [2]);
+//   // NEW - party money (advance / final payments received today) is
+//   // part of Total Collection but was missing from this source split,
+//   // so the three boxes never added up to the total. It is shown as a
+//   // third box with its own Cash / Card / UPI line. Net of cancelled
+//   // parties (same figure as the Net Collection above). Older backends
+//   // that don't send partyRevenue simply keep the two original boxes.
+//   const prSrc = data.financial.partyRevenue;
+//   const hasPartySrc = !!prSrc && Number(prSrc.count ?? 0) > 0;
+//   sectionHeadingWithRows("Collection by Source", [hasPartySrc ? 3 : 2]);
 //   const src = data.financial.bySource;
-//   drawStatRow(y, [
+//   const sourceCards: any[] = [
 //     {
 //       label: "In-Store (Cashier)",
 //       value: rsAmount(src.store.amount),
@@ -401,7 +409,17 @@
 //       sub: `${src.online.count} transactions`,
 //       color: brand,
 //     },
-//   ]);
+//   ];
+//   if (hasPartySrc) {
+//     const pt = prSrc.byTender ?? {};
+//     sourceCards.push({
+//       label: "Party Payments",
+//       value: rsAmount(prSrc.total),
+//       sub: `Cash ${plainAmount(pt.cash?.amount ?? 0)} • Card ${plainAmount(pt.card?.amount ?? 0)} • UPI ${plainAmount(pt.upi?.amount ?? 0)}`,
+//       color: [192, 38, 211] as any,
+//     });
+//   }
+//   drawStatRow(y, sourceCards);
 
 //   /* ── NEW - New Card Issue vs Recharge ─────────────────────── */
 //   // The two always add up to the Card Collection total (they are the
@@ -1933,9 +1951,14 @@ export async function buildEODPdfBuffer(input: EODPdfInput): Promise<Buffer> {
       color: INK,
     },
     {
-      label: "App",
+      label: "App (Online)",
       value: rsAmount(src.online.amount),
-      sub: `${src.online.count} transactions`,
+      // NEW - which tender the app money came in as (card / UPI), so it
+      // can be matched against the gateway settlement. Older backends
+      // without byMode keep the plain count line.
+      sub: src.online.byMode
+        ? `${src.online.count} txns • Card ${plainAmount(src.online.byMode.CARD ?? 0)} • UPI ${plainAmount(src.online.byMode.UPI ?? 0)}`
+        : `${src.online.count} transactions`,
       color: brand,
     },
   ];

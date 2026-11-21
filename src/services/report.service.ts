@@ -7,6 +7,7 @@
 // import { LocationRepository } from "../repositories/location.repository";
 // import Device from "../db/models/device";
 // import { istStart, istEnd, istHour, istDayOfWeek } from "../utils/date.util";
+// import { getPartyCollection } from "./partyCollection.service";
 
 // import { ForbiddenError } from "../utils/errors/app.error";
 // import User from "../db/models/user";
@@ -242,7 +243,56 @@
 //       },
 //     );
 
+//     // NEW - party payments (booking_payments) were never part of this
+//     // report, so a day with a Rs.32,100 party showed only the card money.
+//     // They are returned SEPARATELY (not mixed into the paginated card
+//     // rows above, and not added into totalCollected, so every existing
+//     // number keeps its meaning) and the screen shows them as their own
+//     // block with a combined grand total.
+//     // Same filters as the report: branch, cashier (= who took the
+//     // payment) and payment mode. A "MIXED" filter can never match a party
+//     // payment (they are always one mode), so it yields none.
+//     const partyTenderFilter =
+//       query.paymentMode === "CASH" ||
+//       query.paymentMode === "CARD" ||
+//       query.paymentMode === "UPI"
+//         ? (query.paymentMode.toLowerCase() as "cash" | "card" | "upi")
+//         : undefined;
+//     const party =
+//       query.paymentMode && !partyTenderFilter
+//         ? null
+//         : await getPartyCollection({
+//             tenantId: creator.tenantId,
+//             locationIds: locationFilter,
+//             from: startDate,
+//             to: endDate,
+//             recordedBy: query.cashierId,
+//             tender: partyTenderFilter,
+//             withRows: true,
+//           });
+//     const partyTotal = party?.total ?? 0;
+
 //     return {
+//       party: {
+//         total: partyTotal.toFixed(2),
+//         count: party?.count ?? 0,
+//         byTender: {
+//           CASH: (party?.byTender.cash ?? 0).toFixed(2),
+//           CARD: (party?.byTender.card ?? 0).toFixed(2),
+//           UPI: (party?.byTender.upi ?? 0).toFixed(2),
+//         },
+//         reversedTotal: (party?.reversedTotal ?? 0).toFixed(2),
+//         reversedCount: party?.reversedCount ?? 0,
+//         // every payment in the range, newest last; voided ones flagged
+//         payments: party?.rows ?? [],
+//         // card money + party money, per mode and overall
+//         grandTotal: (totalCollected + partyTotal).toFixed(2),
+//         grandByTender: {
+//           CASH: (byTender.CASH + (party?.byTender.cash ?? 0)).toFixed(2),
+//           CARD: (byTender.CARD + (party?.byTender.card ?? 0)).toFixed(2),
+//           UPI: (byTender.UPI + (party?.byTender.upi ?? 0)).toFixed(2),
+//         },
+//       },
 //       summary: {
 //         totalCollected: totalCollected.toFixed(2),
 //         transactionCount,
@@ -2251,6 +2301,25 @@ class ReportService {
       walletTransactionRepository.countForReport(creator.tenantId, where),
     ]);
 
+    // MOVED UP (was fetched further down) - the online list below needs the
+    // full result set before the card / customer lookups run.
+    const allMatching = await walletTransactionRepository.findAllForReport(
+      creator.tenantId,
+      where,
+    );
+    // NEW - online (app / Razorpay) payments: no cashier is involved, so
+    // nobody at the counter knows where this money came from. Newest first,
+    // capped so a very long range cannot make the response huge (the totals
+    // below always count every one).
+    const ONLINE_LIST_CAP = 200;
+    const onlineAll = allMatching.filter((t) => t.cashierId === null);
+    const onlineListTxs = [...onlineAll]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      )
+      .slice(0, ONLINE_LIST_CAP);
+
     const cashierIds = [
       ...new Set(rows.map((r) => r.cashierId).filter(Boolean)),
     ] as string[];
@@ -2263,7 +2332,9 @@ class ReportService {
       : [];
     const userMap = new Map(users.map((u) => [u.id, u.name]));
 
-    const locationIds = [...new Set(rows.map((r) => r.locationId))];
+    const locationIds = [
+      ...new Set([...rows, ...onlineListTxs].map((r) => r.locationId)),
+    ];
     const locations = await Promise.all(
       locationIds.map((id) =>
         locationRepository.findByIdForTenant(creator.tenantId, id),
@@ -2286,7 +2357,9 @@ class ReportService {
     // payment made after the card's last reset belongs to the current
     // customer. Read-only - no schema change.
     const cardIds = [
-      ...new Set(rows.map((r) => r.cardId).filter(Boolean)),
+      ...new Set(
+        [...rows, ...onlineListTxs].map((r) => r.cardId).filter(Boolean),
+      ),
     ] as string[];
     const cards = cardIds.length
       ? await Card.findAll({
@@ -2371,10 +2444,6 @@ class ReportService {
       }),
     );
 
-    const allMatching = await walletTransactionRepository.findAllForReport(
-      creator.tenantId,
-      where,
-    );
     const byTender: Record<string, number> = { CASH: 0, CARD: 0, UPI: 0 };
 
     for (const t of allMatching) {
@@ -2433,7 +2502,49 @@ class ReportService {
           });
     const partyTotal = party?.total ?? 0;
 
+    // NEW - online money per tender (online payments are always a single
+    // CARD or UPI tender, never MIXED). In-store = summary - online.
+    const onlineByTender: Record<string, number> = { CASH: 0, CARD: 0, UPI: 0 };
+    let onlineTotal = 0;
+    for (const t of onlineAll) {
+      const amt = parseFloat(t.finalAmount);
+      onlineTotal += amt;
+      if (t.paymentMode && t.paymentMode !== "MIXED") {
+        onlineByTender[t.paymentMode] =
+          (onlineByTender[t.paymentMode] ?? 0) + amt;
+      }
+    }
+    const onlinePayments = onlineListTxs.map((t) => {
+      const ownerId = t.cardId ? ownerAt(t.cardId, t.createdAt) : null;
+      const original = (t as any).originalPaymentMode as string | null;
+      return {
+        id: t.id,
+        createdAt: t.createdAt,
+        amount: t.finalAmount,
+        tender: t.paymentMode,
+        // set when staff corrected the mode afterwards (e.g. UPI -> CARD)
+        originalTender:
+          original && original !== t.paymentMode ? original : null,
+        customerName: ownerId ? (customerNameMap.get(ownerId) ?? "—") : "—",
+        cardRfid: t.cardId ? (cardMap.get(t.cardId)?.rfidUid ?? "—") : "—",
+        locationName: locationMap.get(t.locationId) ?? "—",
+        isReversed: !!(t as any).isReversed,
+      };
+    });
+
     return {
+      // NEW - app / online payments, already counted inside summary.
+      online: {
+        total: onlineTotal.toFixed(2),
+        count: onlineAll.length,
+        byTender: {
+          CASH: onlineByTender.CASH.toFixed(2),
+          CARD: onlineByTender.CARD.toFixed(2),
+          UPI: onlineByTender.UPI.toFixed(2),
+        },
+        payments: onlinePayments,
+        listCapped: onlineAll.length > ONLINE_LIST_CAP,
+      },
       party: {
         total: partyTotal.toFixed(2),
         count: party?.count ?? 0,

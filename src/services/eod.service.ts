@@ -1401,8 +1401,16 @@
 //       netTotalCollection,
 //       reversalTotal,
 //       reversalCount,
-//       moneySaleReversedTotal,
-//       moneySaleReversedCount,
+//       // NEW - a cancelled/voided party's payment is money that came in
+//       // and was then reversed, so it belongs in the reversal figures
+//       // too. Before, it was left out of NET but not listed here, so the
+//       // report said "no reversals" while Gross and Net differed.
+//       // Now Gross - Net always equals the reversed figure.
+//       moneySaleReversedTotal: r2(
+//         moneySaleReversedTotal + partyRevenue.reversedTotal,
+//       ),
+//       moneySaleReversedCount:
+//         moneySaleReversedCount + partyRevenue.reversedCount,
 //       gameReversalTotal,
 //       gameReversalCount,
 //       refundTotal,
@@ -2153,10 +2161,23 @@ class EodService {
     // ---------- A. Financial ----------
     const cardCollectionByMode: Record<string, ModeBucket> = {};
     const directSaleByMode: Record<string, ModeBucket> = {};
+    // NEW - `byMode` on the online source: how much of the app money was
+    // card vs UPI. Cashiers never see online payments, so without this the
+    // EOD only said "App ₹10,000" and nobody could tell which machine /
+    // settlement it belongs to. Additive - amount/count are unchanged.
     const bySource = {
-      online: { amount: 0, count: 0 },
+      online: {
+        amount: 0,
+        count: 0,
+        byMode: { CASH: 0, CARD: 0, UPI: 0, OTHER: 0 } as Record<
+          string,
+          number
+        >,
+      },
       store: { amount: 0, count: 0 },
     };
+    const onlineModeKey = (m: string) =>
+      m === "CASH" || m === "CARD" || m === "UPI" ? m : "OTHER";
     const saleModes: Record<string, { amount: number; count: number }> = {};
     let reversalTotal = 0;
     let reversalCount = 0;
@@ -2357,6 +2378,9 @@ class EodService {
         const source = t.cashierId === null ? "online" : "store";
         bySource[source].amount += amount;
         bySource[source].count += 1;
+        if (source === "online") {
+          bySource.online.byMode[onlineModeKey(mode)] += amount;
+        }
 
         if (source === "online") {
           addToModeTable(saleModes, "app", amount);
@@ -2479,6 +2503,9 @@ class EodService {
         const originalSource = original.cashierId === null ? "online" : "store";
         bySource[originalSource].amount -= amount;
         bySource[originalSource].count -= 1;
+        if (originalSource === "online") {
+          bySource.online.byMode[onlineModeKey(originalMode)] -= amount;
+        }
 
         if (originalSource === "online") {
           if (saleModes.app) {
@@ -3326,7 +3353,15 @@ class EodService {
           reissue: { total: reissueFeeTotal, count: reissueFeeCount },
         },
       },
-      bySource,
+      bySource: {
+        ...bySource,
+        online: {
+          ...bySource.online,
+          byMode: Object.fromEntries(
+            Object.entries(bySource.online.byMode).map(([k, v]) => [k, r2(v)]),
+          ),
+        },
+      },
       saleModes,
       quickPayment,
       packageBreakdown,
