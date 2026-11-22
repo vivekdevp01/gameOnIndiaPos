@@ -1,5 +1,3 @@
-// // export default new CashDrawerService();
-
 // import { Op, Transaction } from "sequelize";
 // import sequelize from "../db/models/sequelize";
 // import CashDrawerBalance from "../db/models/cashDrawerBalance";
@@ -43,7 +41,8 @@
 //     | "manual"
 //     | "opening"
 //     | "direct_sale"
-//     | "booking_payment";
+//     | "booking_payment"
+//     | "handover";
 //   sourceId?: string | null;
 //   performedBy?: string | null;
 //   note?: string | null;
@@ -128,72 +127,106 @@
 //       );
 //     }
 
-//     return sequelize.transaction(async (t: Transaction) => {
-//       // Row-lock the balance record - this is what makes two
-//       // simultaneous expenses/transfers safe. FOR UPDATE blocks any
-//       // other transaction from reading this same row until this one
-//       // commits or rolls back. Now serialized in-process too (above),
-//       // so this lock is genuinely rarely contended in practice.
-//       let balanceRow = await CashDrawerBalance.findOne({
-//         where: {
-//           tenantId: params.tenantId,
-//           locationId: params.locationId,
-//           account: params.account,
-//         },
-//         transaction: t,
-//         lock: t.LOCK.UPDATE,
-//       });
+//     return sequelize.transaction((t: Transaction) =>
+//       this.postMovement(params, t, entryDate),
+//     );
+//   }
 
-//       if (!balanceRow) {
-//         // First-ever movement for this branch+account - genuinely
-//         // only legitimate for an "opening" seed.
-//         if (params.sourceType !== "opening") {
-//           throw new BadRequestError(
-//             "This branch's cash drawer hasn't been set up yet - a super admin needs to set the opening balance first.",
-//           );
-//         }
-//         balanceRow = await CashDrawerBalance.create(
-//           {
-//             tenantId: params.tenantId,
-//             locationId: params.locationId,
-//             account: params.account,
-//             currentBalance: "0.00",
-//           } as any,
-//           { transaction: t },
-//         );
-//       }
-
-//       const currentBalance = parseFloat(balanceRow.currentBalance);
-//       const newBalance = Number((currentBalance + params.amount).toFixed(2));
-
-//       if (newBalance < 0 && !params.allowNegative) {
-//         throw new BadRequestError(
-//           `This would take the ${params.account === "main" ? "main cash" : "petty cash"} balance negative (currently ₹${currentBalance.toFixed(2)}, this would deduct ₹${Math.abs(params.amount).toFixed(2)}). Not allowed.`,
-//         );
-//       }
-
-//       await balanceRow.update(
-//         { currentBalance: newBalance.toFixed(2) },
-//         { transaction: t },
+//   // Same as applyCashMovement, but runs INSIDE a transaction the caller already
+//   // opened - so a business row (e.g. a cash handover) and its ledger entry
+//   // commit or roll back together. Used by the cash-handover flow only; the
+//   // normal movement path above is unchanged. The DB row lock (FOR UPDATE) is
+//   // what keeps concurrent movements safe, so the in-process queue is not needed.
+//   async applyCashMovementInTx(
+//     params: ApplyMovementParams,
+//     t: Transaction,
+//   ): Promise<CashDrawerLedger> {
+//     const entryDate = params.entryDate ?? istTodayISO();
+//     const dayCheck = await CashDrawerDay.findOne({
+//       where: {
+//         tenantId: params.tenantId,
+//         locationId: params.locationId,
+//         drawerDate: entryDate,
+//       },
+//       transaction: t,
+//     });
+//     if (dayCheck && dayCheck.status === "closed") {
+//       throw new BadRequestError(
+//         `${entryDate} has already been closed and reconciled for this branch - a super admin needs to reopen the day first.`,
 //       );
+//     }
+//     return this.postMovement(params, t, entryDate);
+//   }
 
-//       return CashDrawerLedger.create(
+//   private async postMovement(
+//     params: ApplyMovementParams,
+//     t: Transaction,
+//     entryDate: string,
+//   ): Promise<CashDrawerLedger> {
+//     // Row-lock the balance record - this is what makes two
+//     // simultaneous expenses/transfers safe. FOR UPDATE blocks any
+//     // other transaction from reading this same row until this one
+//     // commits or rolls back. Now serialized in-process too (above),
+//     // so this lock is genuinely rarely contended in practice.
+//     let balanceRow = await CashDrawerBalance.findOne({
+//       where: {
+//         tenantId: params.tenantId,
+//         locationId: params.locationId,
+//         account: params.account,
+//       },
+//       transaction: t,
+//       lock: t.LOCK.UPDATE,
+//     });
+
+//     if (!balanceRow) {
+//       // First-ever movement for this branch+account - genuinely
+//       // only legitimate for an "opening" seed.
+//       if (params.sourceType !== "opening") {
+//         throw new BadRequestError(
+//           "This branch's cash drawer hasn't been set up yet - a super admin needs to set the opening balance first.",
+//         );
+//       }
+//       balanceRow = await CashDrawerBalance.create(
 //         {
 //           tenantId: params.tenantId,
 //           locationId: params.locationId,
-//           entryDate,
 //           account: params.account,
-//           movementType: params.movementType,
-//           amount: params.amount.toFixed(2),
-//           balanceAfter: newBalance.toFixed(2),
-//           sourceType: params.sourceType,
-//           sourceId: params.sourceId ?? null,
-//           performedBy: params.performedBy ?? null,
-//           note: params.note ?? null,
+//           currentBalance: "0.00",
 //         } as any,
 //         { transaction: t },
 //       );
-//     });
+//     }
+
+//     const currentBalance = parseFloat(balanceRow.currentBalance);
+//     const newBalance = Number((currentBalance + params.amount).toFixed(2));
+
+//     if (newBalance < 0 && !params.allowNegative) {
+//       throw new BadRequestError(
+//         `This would take the ${params.account === "main" ? "main cash" : "petty cash"} balance negative (currently ₹${currentBalance.toFixed(2)}, this would deduct ₹${Math.abs(params.amount).toFixed(2)}). Not allowed.`,
+//       );
+//     }
+
+//     await balanceRow.update(
+//       { currentBalance: newBalance.toFixed(2) },
+//       { transaction: t },
+//     );
+
+//     return CashDrawerLedger.create(
+//       {
+//         tenantId: params.tenantId,
+//         locationId: params.locationId,
+//         entryDate,
+//         account: params.account,
+//         movementType: params.movementType,
+//         amount: params.amount.toFixed(2),
+//         balanceAfter: newBalance.toFixed(2),
+//         sourceType: params.sourceType,
+//         sourceId: params.sourceId ?? null,
+//         performedBy: params.performedBy ?? null,
+//         note: params.note ?? null,
+//       } as any,
+//       { transaction: t },
+//     );
 //   }
 
 //   // Reverses every still-active ledger entry tied to a given source
@@ -1161,6 +1194,11 @@
 //         sumOf("expense", "petty") + sumOf("expense_reversal", "petty"),
 //       ),
 //       transferredToPetty: sumOf("transfer_in", "petty"),
+//       // Cash moved between branches (store-to-store handover). Sent = left this
+//       // branch, Received = arrived here, Returned = a cancelled handover coming back.
+//       handoverSent: Math.abs(sumOf("handover_out", "main")),
+//       handoverReceived: sumOf("handover_in", "main"),
+//       handoverReturned: sumOf("handover_cancel", "main"),
 //       expenseEntries,
 //       closingMain,
 //       closingPetty,
@@ -1237,6 +1275,9 @@
 //           sumOf("expense", "petty") + sumOf("expense_reversal", "petty"),
 //         ),
 //         totalTransferredToPetty: sumOf("transfer_in", "petty"),
+//         totalHandoverSent: Math.abs(sumOf("handover_out", "main")),
+//         totalHandoverReceived: sumOf("handover_in", "main"),
+//         totalHandoverReturned: sumOf("handover_cancel", "main"),
 //         totalManualAdjustments:
 //           sumOf("manual_adjustment", "main") +
 //           sumOf("manual_adjustment", "petty"),
@@ -1275,8 +1316,6 @@
 //     };
 //   }
 // }
-
-// export default new CashDrawerService();
 
 // export default new CashDrawerService();
 
@@ -1736,6 +1775,7 @@ class CashDrawerService {
     tender: string;
     amount: string;
     recordedBy: string;
+    guestName?: string | null; // NEW - shown in the drawer note
   }) {
     if (payment.tender !== "cash") return;
 
@@ -1758,7 +1798,10 @@ class CashDrawerService {
         sourceType: "booking_payment",
         sourceId: payment.id,
         performedBy: payment.recordedBy,
-        note: "Cash booking payment",
+        // CHANGED - names the party so the ledger reads "Party advance - Meher".
+        note: payment.guestName
+          ? `Party advance / payment - ${payment.guestName}`.slice(0, 200)
+          : "Cash booking payment",
         allowNegative: true,
       });
     } catch (err) {

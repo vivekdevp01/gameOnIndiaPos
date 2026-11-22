@@ -10,6 +10,8 @@
 // import Package from "../db/models/package";
 // import Location from "../db/models/location";
 // import User from "../db/models/user";
+// import Customer from "../db/models/customer";
+// import Device from "../db/models/device";
 // import cardService from "./card.service";
 // import cardRepository from "../repositories/card.repository";
 // import cardGameEntitlementRepository from "../repositories/cardGameEntitlement.repository";
@@ -946,6 +948,65 @@
 //     return 0;
 //   }
 
+//   // NEW - audit trail for printed bills. Every bill / test print / reprint
+//   // made from the POS leaves one entry ("Audit log" screen, action "export"),
+//   // so a test print can never be mistaken for a real bill later. Read-only on
+//   // the party itself; a failed audit write never blocks the print.
+//   async logBillPrint(
+//     creator: CreatorContext,
+//     partyId: string,
+//     input: {
+//       mode?: string;
+//       maskedCards?: boolean;
+//       detail?: string;
+//       combinedWith?: string[];
+//     },
+//   ) {
+//     const party = await this.findAccessible(creator, partyId);
+//     const mode = ["bill", "test", "reprint"].includes(String(input.mode))
+//       ? String(input.mode)
+//       : "bill";
+//     const detail = ["compact", "standard", "full"].includes(
+//       String(input.detail),
+//     )
+//       ? String(input.detail)
+//       : "standard";
+//     const actor = await User.findOne({
+//       where: { id: creator.userId },
+//       attributes: ["name"],
+//     });
+//     const label =
+//       mode === "test" ? "TEST print" : mode === "reprint" ? "Reprint" : "Print";
+//     await auditLogService.log({
+//       tenantId: creator.tenantId,
+//       locationId: party.locationId,
+//       actorId: creator.userId,
+//       actorName: actor?.name ?? null,
+//       actorRole: creator.role,
+//       action: "export",
+//       entityType: "party",
+//       entityId: party.id,
+//       summary:
+//         `${label} of party bill "${party.label}" (${this.billingStatusOf(party)}, ${
+//           input.maskedCards === false ? "full" : "masked"
+//         } card numbers)`.slice(0, 300),
+//       meta: {
+//         event: "party_bill_printed",
+//         mode,
+//         isTest: mode === "test",
+//         maskedCards: input.maskedCards !== false,
+//         detail,
+//         billingStatus: this.billingStatusOf(party),
+//         finalTotal: Number(party.finalTotal),
+//         cardCount: party.cardCount,
+//         combinedWith: Array.isArray(input.combinedWith)
+//           ? input.combinedWith.filter((x) => typeof x === "string").slice(0, 10)
+//           : [],
+//       },
+//     });
+//     return { logged: true, mode };
+//   }
+
 //   // Everything the "Settle party" screen needs in one call.
 //   async getBill(creator: CreatorContext, partyId: string) {
 //     const party = await this.findAccessible(creator, partyId);
@@ -979,9 +1040,205 @@
 //     const billingStatus = this.billingStatusOf(party);
 //     const balanceDue = Math.max(0, r2(finalTotal - amountPaid));
 
+//     // NEW - everything a PRINTED bill needs, on top of the money figures:
+//     // who the guest is, when the event is, who opened it, and for every
+//     // card how many plays it made and when (so the bill can list card
+//     // numbers with their timings). Read-only; nothing here changes the
+//     // existing fields below.
+//     const [booking, creatorUser] = await Promise.all([
+//       party.bookingId
+//         ? Booking.findOne({
+//             where: { id: party.bookingId, tenantId: creator.tenantId },
+//             attributes: [
+//               "guestName",
+//               "guestPhone",
+//               "customerId",
+//               "eventDate",
+//               "startTime",
+//               "durationHours",
+//             ],
+//           })
+//         : null,
+//       party.createdBy
+//         ? User.findOne({
+//             where: { id: party.createdBy },
+//             attributes: ["name"],
+//           })
+//         : null,
+//     ]);
+//     let guestName = booking?.guestName ?? null;
+//     let guestPhone = booking?.guestPhone ?? null;
+//     if ((!guestName || !guestPhone) && booking?.customerId) {
+//       const cu = await Customer.findOne({
+//         where: { id: booking.customerId, tenantId: creator.tenantId },
+//         attributes: ["name", "phone"],
+//       });
+//       guestName = guestName || cu?.name || null;
+//       guestPhone = guestPhone || cu?.phone || null;
+//     }
+//     // Every card this party ever issued - also the ones already decommissioned
+//     // (those no longer sit on the party, but they belong on its bill).
+//     const assignsAll = await PartyCardAssignment.findAll({
+//       where: { tenantId: creator.tenantId, partyId: party.id },
+//       attributes: ["cardId", "rfidUid", "createdAt"],
+//       order: [["createdAt", "ASC"]],
+//     });
+//     const issuedBy = new Map<string, Date>();
+//     const rfidOf = new Map<string, string>();
+//     for (const a of assignsAll) {
+//       if (!issuedBy.has(a.cardId)) issuedBy.set(a.cardId, a.createdAt);
+//       rfidOf.set(a.cardId, a.rfidUid);
+//     }
+//     for (const c of cards) rfidOf.set(c.id, c.rfidUid);
+//     const allCardIds = [
+//       ...new Set([...cards.map((c) => c.id), ...rfidOf.keys()]),
+//     ];
+//     // plays made on these cards since THIS party was opened (a party card is
+//     // reused for later parties, so older plays must not be counted).
+//     // Grouped per card AND per game so the bill can show both.
+//     const playRows = allCardIds.length
+//       ? ((await sequelize.query(
+//           `SELECT card_id AS cardId, device_id AS deviceId, COUNT(*) AS plays,
+//                   MIN(created_at) AS firstAt, MAX(created_at) AS lastAt
+//              FROM wallet_transactions
+//             WHERE tenant_id = :tenantId AND type = 'deduct'
+//               AND device_id IS NOT NULL AND card_id IN (:ids)
+//               AND created_at >= :since
+//               AND (is_reversed = 0 OR is_reversed IS NULL)
+//             GROUP BY card_id, device_id`,
+//           {
+//             replacements: {
+//               tenantId: creator.tenantId,
+//               ids: allCardIds,
+//               // explicit UTC string - a raw Date in `replacements` is
+//               // formatted in the server's local zone, DB stores UTC
+//               since: new Date(party.createdAt)
+//                 .toISOString()
+//                 .slice(0, 19)
+//                 .replace("T", " "),
+//             },
+//             type: "SELECT" as any,
+//           },
+//         )) as any[])
+//       : [];
+//     const asTime = (v: any) => new Date(v).getTime();
+//     // per card
+//     const cardAgg = new Map<
+//       string,
+//       { plays: number; firstAt: any; lastAt: any; games: Map<string, number> }
+//     >();
+//     // per game
+//     const gameAgg = new Map<string, { plays: number; cards: Set<string> }>();
+//     for (const r of playRows) {
+//       const cid = String(r.cardId);
+//       const did = String(r.deviceId);
+//       const n = Number(r.plays);
+//       const c = cardAgg.get(cid) ?? {
+//         plays: 0,
+//         firstAt: r.firstAt,
+//         lastAt: r.lastAt,
+//         games: new Map<string, number>(),
+//       };
+//       c.plays += n;
+//       if (asTime(r.firstAt) < asTime(c.firstAt)) c.firstAt = r.firstAt;
+//       if (asTime(r.lastAt) > asTime(c.lastAt)) c.lastAt = r.lastAt;
+//       c.games.set(did, (c.games.get(did) ?? 0) + n);
+//       cardAgg.set(cid, c);
+//       const g = gameAgg.get(did) ?? { plays: 0, cards: new Set<string>() };
+//       g.plays += n;
+//       g.cards.add(cid);
+//       gameAgg.set(did, g);
+//     }
+//     const onParty = new Set(cards.map((c) => c.id));
+
+//     // Games of this party: what the party was set up with (unlimited, or N
+//     // plays per card) plus any game a card actually played.
+//     const partyGames: { deviceId: string; maxPlays: number | null }[] = (
+//       ((party.gameEntitlements as any[]) ?? []) as any[]
+//     )
+//       .filter((g) => g && g.deviceId)
+//       .map((g) => ({
+//         deviceId: String(g.deviceId),
+//         maxPlays: g.maxPlays != null ? Number(g.maxPlays) : null,
+//       }));
+//     const gameIds = [
+//       ...new Set([...partyGames.map((g) => g.deviceId), ...gameAgg.keys()]),
+//     ];
+//     const deviceRows = gameIds.length
+//       ? await Device.findAll({
+//           where: { id: gameIds, tenantId: creator.tenantId },
+//           attributes: ["id", "name"],
+//         })
+//       : [];
+//     const deviceName = new Map<string, string>(
+//       deviceRows.map((d) => [d.id, d.name]),
+//     );
+//     const games = gameIds
+//       .map((id) => {
+//         const cfg = partyGames.find((g) => g.deviceId === id);
+//         const agg = gameAgg.get(id);
+//         return {
+//           deviceId: id,
+//           name: deviceName.get(id) ?? "Game",
+//           // included in the package? (false = played but not in the preset)
+//           included: !!cfg,
+//           unlimited: cfg ? cfg.maxPlays == null : false,
+//           maxPlays: cfg ? cfg.maxPlays : null, // per card; null = unlimited
+//           plays: agg?.plays ?? 0,
+//           cardsPlayed: agg ? agg.cards.size : 0,
+//         };
+//       })
+//       .sort((a, b) => a.name.localeCompare(b.name));
+
+//     const billCards = allCardIds
+//       .map((id) => {
+//         const pl = cardAgg.get(id);
+//         return {
+//           id,
+//           rfidUid: rfidOf.get(id) ?? "",
+//           issuedAt: issuedBy.get(id) ?? null,
+//           plays: pl ? pl.plays : 0,
+//           firstPlayAt: pl ? pl.firstAt : null,
+//           lastPlayAt: pl ? pl.lastAt : null,
+//           stillOnParty: onParty.has(id),
+//           // plays of this card per game (only games it actually played)
+//           gamePlays: pl
+//             ? [...pl.games.entries()].map(([deviceId, n]) => ({
+//                 deviceId,
+//                 name: deviceName.get(deviceId) ?? "Game",
+//                 plays: n,
+//               }))
+//             : [],
+//         };
+//       })
+//       .sort((a, b) => String(a.rfidUid).localeCompare(String(b.rfidUid)));
+//     let allPlays = 0;
+//     let firstMs = Infinity;
+//     let lastMs = -Infinity;
+//     for (const c of cardAgg.values()) {
+//       allPlays += c.plays;
+//       firstMs = Math.min(firstMs, asTime(c.firstAt));
+//       lastMs = Math.max(lastMs, asTime(c.lastAt));
+//     }
+//     const firstPlayAt = cardAgg.size ? new Date(firstMs) : null;
+//     const lastPlayAt = cardAgg.size ? new Date(lastMs) : null;
+
 //     return {
 //       id: party.id,
 //       label: party.label,
+//       // NEW - for the printed bill
+//       locationId: party.locationId,
+//       category: party.category,
+//       createdAt: party.createdAt,
+//       createdByName: creatorUser?.name ?? null,
+//       guestName,
+//       guestPhone,
+//       eventDate: booking?.eventDate ?? null,
+//       startTime: booking?.startTime ?? null,
+//       durationHours: booking ? Number(booking.durationHours) : null,
+//       totalPlays: allPlays,
+//       firstPlayAt,
+//       lastPlayAt,
 //       bookingId: party.bookingId,
 //       billingStatus,
 //       settledAt: party.settledAt ?? null,
@@ -1013,6 +1270,10 @@
 //         status: c.status,
 //         used: used.has(c.id),
 //       })),
+//       // NEW - every card of this party (incl. decommissioned ones) with its
+//       // plays and first/last tap - the card list of the printed bill
+//       billCards,
+//       games,
 //     };
 //   }
 
@@ -1661,7 +1922,7 @@ class PartyService {
       );
       if (finalTotal + 0.005 < alreadyPaid) {
         throw new BadRequestError(
-          `₹${alreadyPaid} has already been collected on this booking, so the party total can't be less than that (₹${finalTotal}).`,
+          `₹${alreadyPaid} advance is already collected, but ${cardCount} card(s) come to only ₹${finalTotal}. The party total can't be below the advance - add more cards, ask a manager to raise the rate, or cancel the booking and refund the advance.`,
         );
       }
     }
@@ -1845,6 +2106,24 @@ class PartyService {
       undecommissionedCounts.map((r: any) => [r.partyId, Number(r.count)]),
     );
 
+    // NEW - when each listed party's cards stop working (latest card expiry),
+    // so the POS can show "time left" on every running party.
+    const endRows =
+      partyIds.length > 0
+        ? ((await Card.findAll({
+            where: { partyId: { [Op.in]: partyIds } },
+            attributes: [
+              "partyId",
+              [sequelize.fn("MAX", sequelize.col("expires_at")), "endsAt"],
+            ],
+            group: ["partyId"],
+            raw: true,
+          })) as any[])
+        : [];
+    const endsAtByParty = new Map<string, any>(
+      endRows.map((r: any) => [r.partyId, r.endsAt]),
+    );
+
     // NEW - how much has been collected on each listed party's booking.
     const bookingIds = rows.map((p: any) => p.bookingId).filter(Boolean);
     const paidRows =
@@ -1881,6 +2160,9 @@ class PartyService {
         billingStatus: this.billingStatusOf(p),
         settledAt: p.settledAt ?? null,
         bookingId: p.bookingId ?? null,
+        endsAt: endsAtByParty.get(p.id) ?? null,
+        // NEW - the party's own per-card rate (POS 'add card' uses it)
+        unitPrice: Number(p.unitPrice),
         amountPaid: r2(paidByBooking.get(p.bookingId) ?? 0),
         balanceDue: p.bookingId
           ? Math.max(
@@ -2249,9 +2531,14 @@ class PartyService {
       }
     });
 
+    // NEW - a voided party's cards must stop working. Each card is reset on its
+    // own, so one jammed card never blocks the rest; failures are reported.
+    const decommission = await this.decommissionAllCards(creator, party.id);
+
     return {
       id: party.id,
       status: "voided",
+      decommission,
       bookingCancelled,
       // >0 only when this party's own auto-created booking is the one
       // that got cancelled AND money was actually taken on it - that
@@ -2970,7 +3257,12 @@ class PartyService {
       },
     });
 
-    return this.getBill(creator, partyId);
+    // NEW - the event is over and paid for: switch every party card off.
+    const decommission = await this.decommissionAllCards(creator, partyId);
+
+    const bill: any = await this.getBill(creator, partyId);
+    bill.decommission = decommission;
+    return bill;
   }
 
   private async findAccessible(creator: CreatorContext, partyId: string) {

@@ -2202,7 +2202,10 @@
 //                   data.locationId,
 //                   null,
 //                 )),
-//               amount: mainBalance,
+//               // CHANGED - the migrated card's category follows the card's
+//               // WHOLE old value (main + bonus), the same way the cashier
+//               // hands the physical card out. It used to look at main only.
+//               amount: mainBalance + bonusBalance,
 //             },
 //           );
 
@@ -2317,7 +2320,8 @@
 //               data.locationId,
 //               data.categoryId,
 //             ),
-//             amount: mainBalance,
+//             // CHANGED - main + bonus (see the same change above).
+//             amount: mainBalance + bonusBalance,
 //           },
 //         );
 
@@ -5063,7 +5067,6 @@
 // }
 
 // export default new CardService();
-
 import { Transaction, Op } from "sequelize";
 import { v4 as uuidv4 } from "uuid";
 import cardRepository from "../repositories/card.repository";
@@ -5129,6 +5132,7 @@ import sequelize from "../db/models/sequelize";
 import CardGameEntitlement from "../db/models/cardEntitlement";
 import Device from "../db/models/device";
 import LegacyMigrationClaim from "../db/models/legacyMigrationClaim";
+import CustomerPackage from "../db/models/customerPackage";
 import DeviceTicketEvent from "../db/models/deviceTicketEvent";
 import logger from "../config/logger.config";
 import { istTodayISO, istStart, istEnd } from "../utils/date.util";
@@ -8023,11 +8027,48 @@ class CardService {
         );
       }
 
+      // NEW - a package sale also gave the card PLAY TIME (and a
+      // customer_packages record). Reversing only the money used to leave
+      // that time on the card, so a wrongly sold package could still be
+      // played. Take the time back and cancel the package record in the same
+      // DB transaction. Never touches anything but a package sale's own row.
+      let newTimePlayBalance = card.timePlayBalance;
+      if (txn.type === "recharge" && txn.packageId) {
+        const around = 60_000;
+        const sold = await CustomerPackage.findOne({
+          where: {
+            tenantId: creator.tenantId,
+            cardId: txn.cardId,
+            packageId: txn.packageId,
+            status: "active",
+            createdAt: {
+              [Op.between]: [
+                new Date(new Date(txn.createdAt).getTime() - around),
+                new Date(new Date(txn.createdAt).getTime() + around),
+              ],
+            },
+          },
+          order: [["createdAt", "DESC"]],
+          transaction,
+        });
+        if (sold) {
+          const giveBack = parseFloat(sold.durationHours ?? "0");
+          if (giveBack > 0) {
+            newTimePlayBalance = Math.max(
+              0,
+              parseFloat(card.timePlayBalance ?? "0") - giveBack,
+            ).toFixed(2);
+          }
+          await sold.update({ status: "cancelled" } as any, { transaction });
+        }
+      }
+
       await card.update(
         {
           mainBalance: newMainBalance,
           bonusBalance: newBonusBalance,
           ticketBalance: newTicketBalance,
+          timePlayBalance: newTimePlayBalance,
         } as any,
         { transaction },
       );

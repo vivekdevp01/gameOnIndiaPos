@@ -212,10 +212,23 @@
 //     // ---------- A. Financial ----------
 //     const cardCollectionByMode: Record<string, ModeBucket> = {};
 //     const directSaleByMode: Record<string, ModeBucket> = {};
+//     // NEW - `byMode` on the online source: how much of the app money was
+//     // card vs UPI. Cashiers never see online payments, so without this the
+//     // EOD only said "App ₹10,000" and nobody could tell which machine /
+//     // settlement it belongs to. Additive - amount/count are unchanged.
 //     const bySource = {
-//       online: { amount: 0, count: 0 },
+//       online: {
+//         amount: 0,
+//         count: 0,
+//         byMode: { CASH: 0, CARD: 0, UPI: 0, OTHER: 0 } as Record<
+//           string,
+//           number
+//         >,
+//       },
 //       store: { amount: 0, count: 0 },
 //     };
+//     const onlineModeKey = (m: string) =>
+//       m === "CASH" || m === "CARD" || m === "UPI" ? m : "OTHER";
 //     const saleModes: Record<string, { amount: number; count: number }> = {};
 //     let reversalTotal = 0;
 //     let reversalCount = 0;
@@ -416,6 +429,9 @@
 //         const source = t.cashierId === null ? "online" : "store";
 //         bySource[source].amount += amount;
 //         bySource[source].count += 1;
+//         if (source === "online") {
+//           bySource.online.byMode[onlineModeKey(mode)] += amount;
+//         }
 
 //         if (source === "online") {
 //           addToModeTable(saleModes, "app", amount);
@@ -538,6 +554,9 @@
 //         const originalSource = original.cashierId === null ? "online" : "store";
 //         bySource[originalSource].amount -= amount;
 //         bySource[originalSource].count -= 1;
+//         if (originalSource === "online") {
+//           bySource.online.byMode[onlineModeKey(originalMode)] -= amount;
+//         }
 
 //         if (originalSource === "online") {
 //           if (saleModes.app) {
@@ -1385,7 +1404,15 @@
 //           reissue: { total: reissueFeeTotal, count: reissueFeeCount },
 //         },
 //       },
-//       bySource,
+//       bySource: {
+//         ...bySource,
+//         online: {
+//           ...bySource.online,
+//           byMode: Object.fromEntries(
+//             Object.entries(bySource.online.byMode).map(([k, v]) => [k, r2(v)]),
+//           ),
+//         },
+//       },
 //       saleModes,
 //       quickPayment,
 //       packageBreakdown,
@@ -3028,6 +3055,7 @@ class EodService {
             "price",
             "guestsAdults",
             "guestsChildren",
+            "advanceForfeited",
           ],
           required: true,
           where: locationScope
@@ -3101,7 +3129,7 @@ class EodService {
 
       // NEW - build the human-readable detail row for this payment.
       const bk: any = (p as any).Booking;
-      const isReversed = bk?.status === "cancelled";
+      const isReversed = bk?.status === "cancelled" && !bk?.advanceForfeited;
       const bookingTotal = Number(bk?.price || 0);
       const paidSoFar = paidAllTimeByBooking.get(p.bookingId) || 0;
       const displayName =
@@ -3163,7 +3191,10 @@ class EodService {
       // cashDrawerService.reverseMovementsForSource), but tracked
       // separately so a voided party's money is visibly accounted
       // for, not silently vanished.
-      if ((p as any).Booking?.status === "cancelled") {
+      if (
+        (p as any).Booking?.status === "cancelled" &&
+        !(p as any).Booking?.advanceForfeited
+      ) {
         partyRevenueReversedTotal += amount;
         partyRevenueReversedCount += 1;
         continue;

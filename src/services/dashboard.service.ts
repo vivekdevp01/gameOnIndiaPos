@@ -301,14 +301,28 @@
 //       return b;
 //     };
 
-//     const [rechargeB, reissueB, saleB] = await Promise.all([
-//       tally(
-//         rev.rechargeTxs.map((t) => ({
-//           id: t.id,
-//           paymentMode: t.paymentMode,
-//           amount: parseFloat(t.finalAmount),
-//         })),
-//       ),
+//     // NEW - online (app / Razorpay) recharges have no cashier. They used to
+//     // sit inside "Card recharges & new cards", so staff could not tell why
+//     // a card/UPI figure was higher than what the machines showed. They are
+//     // now their own source; nothing is added or lost - the recharge source
+//     // just loses exactly what the online source gains.
+//     const isOnline = (t: { cashierId?: string | null }) =>
+//       t.cashierId === null || t.cashierId === undefined;
+//     const storeRecharge = rev.rechargeTxs.filter((t) => !isOnline(t));
+//     const onlineRecharge = rev.rechargeTxs.filter((t) => isOnline(t));
+//     const toRow = (t: (typeof rev.rechargeTxs)[number]) => ({
+//       id: t.id,
+//       paymentMode: t.paymentMode,
+//       amount: parseFloat(t.finalAmount),
+//     });
+//     const onlineTotal = onlineRecharge.reduce(
+//       (sum, t) => sum + parseFloat(t.finalAmount),
+//       0,
+//     );
+
+//     const [rechargeB, onlineB, reissueB, saleB] = await Promise.all([
+//       tally(storeRecharge.map(toRow)),
+//       tally(onlineRecharge.map(toRow)),
 //       tally(
 //         rev.reissueTxs.map((t) => ({
 //           id: t.id,
@@ -371,9 +385,16 @@
 //       mk(
 //         "recharge",
 //         "Card recharges & new cards",
-//         rev.rechargeTxs.length,
-//         rev.rechargeTotal,
+//         storeRecharge.length,
+//         rev.rechargeTotal - onlineTotal,
 //         rechargeB,
+//       ),
+//       mk(
+//         "online",
+//         "Online (app) payments",
+//         onlineRecharge.length,
+//         onlineTotal,
+//         onlineB,
 //       ),
 //       mk(
 //         "direct_sale",
@@ -405,7 +426,7 @@
 //       ),
 //     ].filter((x) => x.count > 0 || x.amount > 0);
 
-//     const all = [rechargeB, reissueB, saleB, packageB, partyB];
+//     const all = [rechargeB, onlineB, reissueB, saleB, packageB, partyB];
 //     const sum = (k: keyof Bucket) => all.reduce((s, b) => s + b[k], 0);
 //     return {
 //       sources,
@@ -422,6 +443,14 @@
 //         cash: r2(partyB.cash),
 //         card: r2(partyB.card),
 //         upi: r2(partyB.upi),
+//       },
+//       // NEW - online (app) money on its own, already inside tender above.
+//       online: {
+//         total: r2(onlineTotal),
+//         count: onlineRecharge.length,
+//         cash: r2(onlineB.cash),
+//         card: r2(onlineB.card),
+//         upi: r2(onlineB.upi),
 //       },
 //     };
 //   }
@@ -1285,6 +1314,7 @@
 //         collection_sources: collection.sources,
 //         // NEW - party money on its own (already inside the tiles above).
 //         party: collection.party,
+//         online: collection.online, // NEW
 //       },
 //       hourly,
 //       // FIXED - genuinely real data now.
@@ -1401,8 +1431,19 @@
 //         todaySplitsByTxId.set(t.id, allSplits[i]),
 //       );
 //     }
+//     // NEW - money that arrived through the app (no cashier). It stays
+//     // inside the totals below (it IS today's branch collection), but is
+//     // also counted on its own so the till can see how much of the Card /
+//     // UPI figure was never swiped or scanned at the counter.
+//     const online = { total: 0, count: 0, cash: 0, card: 0, upi: 0 };
 //     for (const t of todayTxs) {
 //       const amount = parseFloat(t.finalAmount);
+//       if (t.cashierId === null && t.type === "recharge") {
+//         online.total += amount;
+//         online.count += 1;
+//         const k = String(t.paymentMode ?? "").toLowerCase();
+//         if (k === "cash" || k === "card" || k === "upi") online[k] += amount;
+//       }
 //       if (t.paymentMode === "MIXED") {
 //         const splits = todaySplitsByTxId.get(t.id) ?? [];
 //         let splitSum = 0;
@@ -1489,6 +1530,8 @@
 //       recharge: { label: "Recharges & new cards", count: 0, amount: 0 },
 //       package: { label: "Package sales", count: 0, amount: 0 },
 //       reissue_fee: { label: "Card reissue fees", count: 0, amount: 0 },
+//       // NEW - app payments, split out of "Recharges & new cards".
+//       online: { label: "Online (app) payments", count: 0, amount: 0 },
 //       // NEW - the two lines that were missing from the shift.
 //       direct_sale: { label: "Direct sales", count: 0, amount: 0 },
 //       party: { label: "Party payments", count: 0, amount: 0 },
@@ -1498,9 +1541,11 @@
 //       const bucketKey =
 //         t.type === "reissue_fee"
 //           ? "reissue_fee"
-//           : (t as any).packageId
-//             ? "package"
-//             : "recharge";
+//           : t.cashierId === null
+//             ? "online"
+//             : (t as any).packageId
+//               ? "package"
+//               : "recharge";
 //       breakdownBuckets[bucketKey].count += 1;
 //       breakdownBuckets[bucketKey].amount += amount;
 //     }
@@ -1640,6 +1685,14 @@
 //           card: party.byTender.card,
 //           upi: party.byTender.upi,
 //         },
+//         // NEW - app / online money (already inside total / card / upi).
+//         online: {
+//           total: Number(online.total.toFixed(2)),
+//           count: online.count,
+//           cash: Number(online.cash.toFixed(2)),
+//           card: Number(online.card.toFixed(2)),
+//           upi: Number(online.upi.toFixed(2)),
+//         },
 //       },
 //       devices: { online: deviceActive, total: deviceTotal },
 //       flagged: [],
@@ -1769,7 +1822,14 @@ class DashboardService {
     // CHANGED - a payment on a CANCELLED booking (a voided party) is no
     // longer counted as revenue. EOD's net figures already excluded it;
     // the dashboard kept counting it, so the two disagreed.
-    const bookingWhere: any = { tenantId, status: { [Op.ne]: "cancelled" } };
+    // NEW - a cancelled booking whose advance was KEPT (forfeited) still counts.
+    const bookingWhere: any = {
+      tenantId,
+      [Op.or]: [
+        { status: { [Op.ne]: "cancelled" } },
+        { advanceForfeited: true },
+      ],
+    };
     if (locationIds) {
       rechargeWhere.locationId = { [Op.in]: locationIds };
       reissueWhere.locationId = { [Op.in]: locationIds };
@@ -2420,7 +2480,10 @@ class DashboardService {
           model: Booking,
           where: {
             tenantId: creator.tenantId,
-            status: { [Op.ne]: "cancelled" },
+            [Op.or]: [
+              { status: { [Op.ne]: "cancelled" } },
+              { advanceForfeited: true },
+            ],
           },
           attributes: [],
         },

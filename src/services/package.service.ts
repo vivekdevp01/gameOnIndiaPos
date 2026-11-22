@@ -1,3 +1,4 @@
+// // export default new PackageService();
 // import packageRepository from "../repositories/package.repository";
 // import customerPackageRepository from "../repositories/customerPackage.repository";
 // import cardRepository from "../repositories/card.repository";
@@ -199,6 +200,39 @@
 //   // instead - because the database would otherwise silently blank the
 //   // package link on old bookings / parties / payments / wallet entries
 //   // (ON DELETE SET NULL) and rewrite history.
+//   // NEW - superadmin only (the route enforces it, this re-checks). Hides /
+//   // shows a package in the customer app. The POS never filters on this flag.
+//   async setCustomerVisibility(
+//     creator: CreatorContext,
+//     id: string,
+//     show: boolean,
+//   ) {
+//     if (creator.role !== "tenant_super_admin") {
+//       throw new ForbiddenError(
+//         "Only a super admin can change what the customer app shows",
+//       );
+//     }
+//     const existing = await this.findAccessible(creator, id);
+//     const before = existing.showInCustomerApp !== false;
+//     const updated = await packageRepository.updateForTenant(
+//       creator.tenantId,
+//       id,
+//       { showInCustomerApp: show } as any,
+//     );
+//     await auditLogService.log({
+//       tenantId: creator.tenantId,
+//       locationId: existing.locationId,
+//       actorId: creator.userId,
+//       actorRole: creator.role,
+//       action: "update",
+//       entityType: "package",
+//       entityId: id,
+//       summary: `Package "${existing.name}" ${show ? "shown in" : "hidden from"} the customer app`,
+//       meta: { event: "customer_app_visibility", before, after: show },
+//     } as any);
+//     return this.toSummary(updated!);
+//   }
+
 //   async deletePackage(creator: CreatorContext, id: string) {
 //     const existing = await this.findAccessible(creator, id);
 
@@ -340,8 +374,16 @@
 //     const customer = await Customer.findOne({
 //       where: { id: customerId, tenantId },
 //       transaction,
+//       // NEW - lock: a simultaneous superadmin VIP change must not be overwritten.
+//       lock: transaction.LOCK.UPDATE,
 //     });
-//     if (!customer || customer.isVip === shouldBeVip) return;
+//     // NEW - a superadmin override ('on' / 'off') is never touched by the automatic rule.
+//     if (
+//       !customer ||
+//       (customer.vipMode ?? "auto") !== "auto" ||
+//       customer.isVip === shouldBeVip
+//     )
+//       return;
 
 //     await customer.update({ isVip: shouldBeVip }, { transaction });
 //   }
@@ -565,11 +607,14 @@
 //       // NEW
 //       defaultDevices: pkg.defaultDevices ?? [],
 //       status: pkg.status,
+//       showInCustomerApp: pkg.showInCustomerApp !== false,
 //       createdBy: pkg.createdBy,
 //       creatorName: pkg.creator?.name ?? null,
 //     };
 //   }
 // }
+
+// export default new PackageService();
 
 // export default new PackageService();
 import packageRepository from "../repositories/package.repository";
@@ -586,6 +631,7 @@ import {
 } from "../dto/package.dto";
 import {
   BadRequestError,
+  ConflictError,
   ForbiddenError,
   NotFoundError,
 } from "../utils/errors/app.error";
@@ -1010,6 +1056,23 @@ class PackageService {
       }
     }
 
+    // NEW - the same sale attempt must never be applied twice (see
+    // assignPackageSchema.referenceId). Checked before anything is written.
+    const saleReference = data.referenceId
+      ? `package-${data.referenceId}`
+      : null;
+    if (saleReference) {
+      const alreadyDone = await walletTransactionRepository.referenceExists(
+        creator.tenantId,
+        saleReference,
+      );
+      if (alreadyDone) {
+        throw new ConflictError(
+          "This package sale was already processed - not applying it twice",
+        );
+      }
+    }
+
     return sequelize.transaction(async (transaction) => {
       let newMainBalance: string | null = null;
       let newBonusBalance: string | null = null;
@@ -1065,7 +1128,9 @@ class PackageService {
               finalAmount: basePrice.toFixed(2),
               paymentMode: data.splits ? "MIXED" : (data.paymentMode ?? null),
               packageId: pkg.id,
-              referenceId: `package-${pkg.id}-${data.customerId}-${Date.now()}`,
+              referenceId:
+                saleReference ??
+                `package-${pkg.id}-${data.customerId}-${Date.now()}`,
               balanceAfterMain: newMainBalance ?? card.mainBalance,
               balanceAfterBonus: newBonusBalance ?? card.bonusBalance,
               balanceAfterTickets: card.ticketBalance,
