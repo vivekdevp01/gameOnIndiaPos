@@ -26,3 +26,5 @@ backup-out/
 ops/backup/backup-out/
 *.sql.gz
 *.sql.gz.enc
+__pycache__/
+*.pyc
