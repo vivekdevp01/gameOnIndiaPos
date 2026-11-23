@@ -20,6 +20,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - run: npm install --no-audit --no-fund
       - name: TypeScript check
         run: npx tsc --noEmit
