@@ -1,0 +1,47 @@
+# Weekly proof that the newest backup in R2 can really be restored.
+# A backup that was never restored is only a hope.
+name: DB restore verify
+
+on:
+  schedule:
+    - cron: "30 21 * * 0" # every Sunday 03:00 IST
+  workflow_dispatch: # "Run workflow" button for a manual check
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      mysql:
+        # Must match your production major version (yours is MySQL 8.4).
+        # To change it, set a repository VARIABLE named RESTORE_DB_IMAGE.
+        image: ${{ vars.RESTORE_DB_IMAGE || 'mysql:8.4' }}
+        env:
+          MYSQL_ROOT_PASSWORD: restorepass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -prestorepass"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MySQL client
+        run: sudo apt-get update && sudo apt-get install -y mysql-client
+      - name: Restore the newest backup and verify it
+        env:
+          RESTORE_HOST: 127.0.0.1
+          RESTORE_PORT: 3306
+          RESTORE_USER: root
+          RESTORE_PASSWORD: restorepass
+          RESTORE_DB: restore_weekly
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          HC_URL: ${{ secrets.HC_URL_VERIFY }}
+          MAX_AGE_HOURS: 8
+        run: bash ops/backup/restore-verify.sh
