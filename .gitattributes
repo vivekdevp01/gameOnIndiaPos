@@ -1,0 +1,6 @@
+# Files that run on Linux (Railway, GitHub Actions) must always use LF line endings.
+# Windows CRLF breaks them with: "bad interpreter: /bin/bash^M"
+*.sh        text eol=lf
+Dockerfile  text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
