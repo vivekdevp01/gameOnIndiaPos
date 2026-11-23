@@ -1,70 +1,103 @@
-# GameOn Backend - Phase 0: Backup, Restore, DR
+# GameOn Backend - Phase 0: Backup, Restore, Disaster Recovery
+
+Last verified: 2026-11-24. Is file me koi secret nahi hai (sirf naam aur process). Secrets Bitwarden me hain.
 
 ## 0. Kaun si cheez kahan hai
 
-- Asli data: MySQL (Railway volume) + file bucket (S3\_\* variables)
+- Asli data: MySQL (Railway volume `mysql-volume-y0l2`, 50 GB max) + file bucket (`S3_*` variables, Railway bucket).
 - Device: sirf offline cache/queue. Redis: backup nahi chahiye.
-- **Sabse bada risk:** DB backup me `KEYCARD_*` aur `PAYMENT_ENCRYPTION_KEY` se encrypted data hai. Ye keys kho gayi to restore ke baad bhi wo data padha nahi jayega. Inhe password manager me rakho (neeche list).
+- MySQL sirf private network par hai (`mysql.railway.internal`). Public Access kabhi enable mat karo.
+- **Sabse bada risk:** DB me `KEYCARD_*` aur `PAYMENT_ENCRYPTION_KEY` se encrypted data hai. Ye keys kho gayi to restore ke baad bhi wo data padha nahi jayega. `BACKUP_PASSPHRASE` kho gayi to backup khulega hi nahi. Teeno Bitwarden me honi chahiye.
 
-## 1. Repo structure (ye backend repo ka root hai)
+## 1. Data ki 3 copies
+
+| Jagah                                                         | Kya                                                          | Kab                  |
+| ------------------------------------------------------------- | ------------------------------------------------------------ | -------------------- |
+| Railway (live)                                                | MySQL + bucket                                               | hamesha              |
+| Cloudflare R2 `gameon-db-backups`                             | `daily/` (DB dump, encrypted) + `files/<bucket>/` (S3 files) | DB har 6h, files roz |
+| Backblaze B2 `gameon-offsite-k4x9qz` (US West, `us-west-004`) | R2 ki poori copy, alag credentials                           | har Sunday           |
+
+## 2. Repo structure (backend repo ka root)
 
 ```
 .github/workflows/ci.yml                    PR par type-check + safety
-.github/workflows/db-restore-verify.yml     weekly restore test
-.gitattributes                              .sh LF
-.gitignore                                  .env aur backup-out ignore
-ops/README_BACKUP.md
-ops/backup/Dockerfile
-ops/backup/backup.sh            DB backup -> R2
-ops/backup/restore-verify.sh    restore proof
-ops/backup/bucket-sync.sh       S3 bucket files -> R2
-ops/backup/offsite-copy.sh      R2 -> doosra provider (B2 etc.)
-src/ scripts/ ...               tumhara maujooda code (unchanged)
+.github/workflows/db-restore-verify.yml     weekly restore test (Sunday 03:00 IST)
+.gitattributes                              .sh/Dockerfile/yml me LF
+.gitignore
+ops/README_BACKUP.md                        ye file
+ops/backup/Dockerfile                       mysql:8.4 + awscli + rclone
+ops/backup/install_rclone.py                rclone install (browser User-Agent, kyunki Python default UA ko 403 milta tha)
+ops/backup/backup.sh                        DB backup -> R2
+ops/backup/restore-verify.sh                restore proof
+ops/backup/bucket-sync.sh                   S3 bucket files -> R2
+ops/backup/offsite-copy.sh                  R2 -> Backblaze B2
+src/ scripts/ ...                           app code (unchanged)
 ```
 
-Existing app service ko koi change nahi: us repo me root par Dockerfile nahi hai, Railway app ko pehle jaise hi build karega.
+App service ko koi change nahi: repo ke root par Dockerfile nahi hai, Railway app ko pehle jaise hi build karta hai.
 
-## 2. Password manager me ye sab save karo (Railway variables ki list)
+## 3. Railway services (3 backup services, sab me `RAILWAY_DOCKERFILE_PATH=ops/backup/Dockerfile`, Watch Paths `/ops/**`)
 
-JWT*SECRET, JWT_EXPIRES_IN, CUSTOMER_JWT_SECRET, KEYCARD_AES_KEY, KEYCARD_KEY_A, KEYCARD_KEYB_MASTER, PAYMENT_ENCRYPTION_KEY, DB*_, REDIS*URL, R2*_, S3*\*, RESEND*_, TWILIO\__, WHATSAPP\_\*, SENTRY_DSN, APP_BASE_URL, API_PUBLIC_URL, BACKEND_BASE_URL, CORS_ORIGINS, DEFAULT_CUSTOMER_TENANT_SLUG, + BACKUP_PASSPHRASE.
-Railway -> service -> Variables -> "Raw Editor" se poora text copy karke encrypted note me rakho (screenshot nahi).
+| Service          | Start Command                           | Cron (UTC)    | IST            | Healthchecks              |
+| ---------------- | --------------------------------------- | ------------- | -------------- | ------------------------- |
+| `backup-db`      | (default, Dockerfile CMD)               | `0 */6 * * *` | har 6 ghante   | `db-backup` 6h + 1h grace |
+| `backup-files`   | `/bin/bash /opt/backup/bucket-sync.sh`  | `0 2 * * *`   | roz 7:30 AM    | `files-backup` 1d + 2h    |
+| `backup-offsite` | `/bin/bash /opt/backup/offsite-copy.sh` | `0 4 * * 0`   | Sunday 9:30 AM | `offsite-copy` 7d + 1d    |
 
-## 3. Production flags check karo (abhi!)
+GitHub Action "DB restore verify" -> healthchecks `db-restore-verify` 7d + 1d.
 
-`PAYMENT_MOCK_MODE` aur `OTP_DELIVERY_BYPASSED` production me `false` hone chahiye. Value dekhne ke liye aankh wale icon par click karo. `true` hai to payment/OTP asli nahi chal rahe.
+Variables: `backup-db` me `DB_*` + `R2_*` + `BACKUP_PASSPHRASE` + `HC_URL`. `backup-files` me `SRC_*` (app ke `S3_*` ka reference) + `R2_*` (backup-db se reference) + `HC_URL_FILES`. `backup-offsite` me `R2_*` (reference) + `OFF_*` + `HC_URL_OFFSITE`.
+Retention (R2 `daily/`): 3 din tak sab, 30 din tak roz ka 00:00 UTC wala, 12 mahine tak mahine ki 1 tarikh wala. 10 ya kam objects ho to prune nahi hota.
 
-## 4. Setup
+## 4. Bitwarden me kya hona chahiye
 
-1. MySQL version check (`SELECT VERSION();`) -> Dockerfile ka MYSQL_TAG (tumhara 8.4.13, to 8.4).
-2. R2: bucket `gameon-db-backups` + NAYA token (app wale R2\_\* token ko reuse mat karo).
-3. healthchecks.io: 4 checks (db 6h, files 1d, offsite 7d, verify 7d).
-4. Railway service A "backup-db": repo = backend repo, variable `RAILWAY_DOCKERFILE_PATH=ops/backup/Dockerfile`, Cron `0 */6 * * *`, Watch Paths `/ops/**`, restart Never.
-   Variables (app service se reference lo taaki DB wahi rahe):
-   DB_HOST=${{gameOnIndiaPos.DB_HOST}}  DB_PORT=${{gameOnIndiaPos.DB_PORT}} DB_USER=${{gameOnIndiaPos.DB_USER}}  DB_PASSWORD=${{gameOnIndiaPos.DB_PASSWORD}} DB_NAME=${{gameOnIndiaPos.DB_NAME}}
-   R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (naye backup token wale), BACKUP_PASSPHRASE, HC_URL
-   DB_HOST ki value dekho: `*.railway.internal` ho to best. Public proxy host ho to bhi chalega par internal better.
-5. Service B "backup-files": same Dockerfile var, Start Command `/bin/bash /opt/backup/bucket-sync.sh`, Cron `0 2 * * *`.
-   SRC*ENDPOINT=${{gameOnIndiaPos.S3_ENDPOINT}} SRC_BUCKET=${{gameOnIndiaPos.S3_BUCKET}} SRC_ACCESS_KEY_ID=${{gameOnIndiaPos.S3_ACCESS_KEY_ID}} SRC_SECRET_ACCESS_KEY=${{gameOnIndiaPos.S3_SECRET_ACCESS_KEY}} SRC_REGION=${{gameOnIndiaPos.S3_REGION}} + R2*\* (backup) + HC_URL_FILES
-6. Service C "backup-offsite": Start Command `/bin/bash /opt/backup/offsite-copy.sh`, Cron `0 4 * * 0` (weekly). Backblaze B2 (ya koi S3-compatible) bucket + alag key: OFF*ENDPOINT OFF_BUCKET OFF_ACCESS_KEY_ID OFF_SECRET_ACCESS_KEY + R2*\* + HC_URL_OFFSITE.
-7. Teeno "Run now" -> logs me DONE -> R2 aur B2 me files dikhein.
-8. GitHub secrets: R2_ENDPOINT R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY BACKUP_PASSPHRASE DB_NAME HC_URL_VERIFY; variable RESTORE_DB_IMAGE. Actions -> DB restore verify -> Run -> PASS.
-9. Uptime monitor `/health`; Railway disk alert 80%; sab accounts par 2FA.
-   Migration wale deploy se pehle: backup-db "Run now".
+- `GameOn Production Secrets`: JWT_SECRET, CUSTOMER_JWT_SECRET, KEYCARD_AES_KEY, KEYCARD_KEY_A, KEYCARD_KEYB_MASTER, PAYMENT_ENCRYPTION_KEY, R2 keys, BACKUP_PASSPHRASE, healthchecks ping URLs.
+- `Railway Variables Backup`: har service ka Variables -> Raw Editor ka text (screenshot nahi).
+- `Backblaze B2 Offsite Backup`: bucket, endpoint, keyID, applicationKey, ping URLs.
+- `2FA Recovery Codes`: GitHub, Cloudflare, Railway, Backblaze, healthchecks, Bitwarden, Gmail.
 
-## 5. Git workflow
+## 5. Production flags
 
-main par branch protection (PR required, force-push band). Branch -> PR -> CI green -> (staging par test) -> merge -> deploy. Hotfix: main se hotfix/x branch.
+`PAYMENT_MOCK_MODE` aur `OTP_DELIVERY_BYPASSED` production me `false` (checked 2026-11-23: dono false).
 
-## 6. Disaster cases
+## 6. Migration rule
 
-A. Railway crash: naya MySQL -> R2 se latest .sql.gz.enc -> `openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_PASSPHRASE -in X.sql.gz.enc -out X.sql.gz` -> `gunzip -c X.sql.gz | mysql -h H -u U -p DB` -> files `rclone copy` naye bucket me -> app GitHub se deploy + sab env variables (password manager se) -> DNS -> /health.
-B. Hack: app band, sab secrets rotate (JWT/KEYCARD keys ko rotate karne se pehle socho: KEYCARD/PAYMENT keys badli to purana encrypted data nahi padhega, alag plan chahiye), clean time se pehle ka backup scratch DB me restore karke check, phir production.
-C. R2 hack: backup encrypted; offsite copy (B2) alag credentials par.
+App `npm start` par `npm run migrate` chalata hai, to merge ke baad migration seedha production DB par chalti hai.
+PR me migration hai ya nahi: `git diff --name-only origin/main...HEAD | grep -i migrat`.
+Migration wale deploy se pehle:
 
-## 7. RPO / RTO
+1. Latest backup ko local MySQL me restore karke wahan `npm run migrate` chalao.
+2. Production backup lo (`backup-db` -> Cron Runs me "Run now", nahi hai to cron ko temporarily `*/5 * * * *` karke run ke baad wapas `0 */6 * * *`).
+3. R2 `daily/` me naya file ya healthchecks me abhi ka ping dekho, tab deploy karo.
+   Migration me sirf jodna (nayi table/nullable column). Hatana/rename alag deploy me.
 
-RPO ~6h. RTO ~1-2h.
+## 7. Git workflow
 
-## 8. Test status
+main par seedha push nahi: branch -> PR -> CI green -> merge. Hotfix: main se `hotfix/x` branch.
+`.sh` files LF me hi rahengi (`.gitattributes`). Windows CRLF Linux par "bad interpreter ^M" deta hai.
 
-Local pass: backup, encrypted backup, verify, wrong passphrase, corrupt, tamper, stale, DB down, fail-alert, retention. Untested: R2/B2 upload, bucket-sync, offsite-copy, Docker build, ci.yml (tsc errors pehle se ho sakte hain).
+## 8. Disaster cases
+
+**A. Railway crash / DB delete / bad migration**
+
+1. Naya MySQL 8.4 banao (Railway ya kahin bhi).
+2. R2 `daily/` se latest `.sql.gz.enc` download karo.
+3. `openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_PASSPHRASE -in X.sql.gz.enc -out X.sql.gz`
+4. `gunzip -c X.sql.gz | mysql -h HOST -u USER -p DBNAME`
+5. Files: `rclone copy` R2 `files/<bucket>/` -> naya bucket.
+6. App GitHub se deploy + saari env variables (Bitwarden se) + naya `DB_*`.
+7. DNS/domain, phir `/health`.
+   **B. Hack:** app band, DB ko clean time se pehle ke backup se scratch DB me restore karke check, phir production. Saari keys rotate (JWT, R2, B2, API keys). `KEYCARD_*`/`PAYMENT_ENCRYPTION_KEY` rotate karne se pehle socho: badli to purana encrypted data nahi padhega, alag plan chahiye.
+   **C. Cloudflare/R2 loss:** Backblaze me alag credentials par copy hai.
+   **D. Records galat delete (staff):** backup ko scratch DB me restore karke sirf wo rows nikalo.
+   Kabhi nahi: Railway me "Wipe Volume" / "Delete Volume", `mysql-volume-wQLC`, `indexed-parcel` bucket.
+
+## 9. RPO / RTO
+
+RPO ~6h (DB). RTO ~1-2h (abhi estimate; full restore drill ke baad measured number yahan likhna).
+
+## 10. Test status (2026-11-24)
+
+Pass (production par): `backup-db` run + R2 upload, encrypted dump ~3.2 MB, 83 tables ~46k rows. GitHub "DB restore verify" `VERIFY: PASS` (83/83 tables, rows 46427/46426). `backup-files` run OK. `backup-offsite` run OK (~48 MiB B2 me). Healthchecks email alert test OK. Railway volume alert (80/95/100%) on. Local-only tests: wrong passphrase, corrupt/tamper, stale, DB down, fail-alert, retention.
+Baaki: full restore drill (nayi MySQL + backend + files), `backup-db` fail-alert (galat password se), staging environment aur `APP_ENV=staging` guard (staging me real SMS/WhatsApp/payment band), `package-lock.json` fix (alag PR), `mysql-volume-wQLC` aur `mysql-volume-PPuN` me kya hai check karna.
+Mahine me ek baar ek encrypted backup offline (laptop/external drive) download karke rakhna.
