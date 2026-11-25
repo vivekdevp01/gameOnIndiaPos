@@ -29,6 +29,8 @@ const UserLocation = require("../src/db/models/userLocation").default;
 const LoginLog = require("../src/db/models/loginLog").default;
 const RolePermission = require("../src/db/models/rolePermission").default;
 const UserPermission = require("../src/db/models/userPermission").default;
+const AuditLog = require("../src/db/models/auditLog").default;
+const loginLogService = require("../src/services/loginLog.service").default;
 const sequelize = require("../src/db/models/sequelize").default;
 const userService = require("../src/services/user.service").default;
 const permissionsService =
@@ -740,11 +742,150 @@ async function main() {
     e?.statusCode === 403,
   );
 
+  console.log("\n--- audit trail + security view ---");
+  await permissionsService.updateMatrix(
+    T.id,
+    "cashier",
+    ["customers.view"],
+    "tenant_super_admin",
+    owner.id,
+  );
+  const matrixRows = await AuditLog.findAll({
+    where: {
+      tenantId: T.id,
+      action: "permission_change",
+      entityType: "role_permissions",
+    },
+  });
+  check(
+    "role permission change is written to the audit log",
+    matrixRows.length >= 1 &&
+      matrixRows.some(
+        (r: any) => r.actorId === owner.id && Array.isArray(r.meta?.removed),
+      ),
+  );
+  await permissionsService.setUserPermissions(actorOwner, cashA.id, {
+    grants: [],
+    denies: [],
+  });
+  const personWhere = {
+    tenantId: T.id,
+    action: "permission_change",
+    entityType: "user_permissions",
+    entityId: cashA.id,
+  };
+  const before = await AuditLog.count({ where: personWhere });
+  await permissionsService.setUserPermissions(actorOwner, cashA.id, {
+    grants: [],
+    denies: ["customers.view"],
+  });
+  const personRows = await AuditLog.findAll({
+    where: personWhere,
+    order: [["createdAt", "DESC"]],
+  });
+  check(
+    "personal permission change is audited with who/what",
+    personRows.length === before + 1 &&
+      personRows[0].actorId === owner.id &&
+      personRows[0].meta?.denies?.includes("customers.view"),
+  );
+  await permissionsService.setUserPermissions(actorOwner, cashA.id, {
+    grants: [],
+    denies: ["customers.view"],
+  });
+  check(
+    "saving identical permissions writes no duplicate audit row",
+    (await AuditLog.count({ where: personWhere })) === before + 1,
+  );
+  await permissionsService.setUserPermissions(actorOwner, cashA.id, {
+    grants: [],
+    denies: [],
+  });
+  await userService.deactivateUser(actorOwner, cashA.id);
+  await userService.reactivateUser(actorOwner, cashA.id);
+  await userService.unlockUser(actorOwner, cashA.id);
+  const userRows = await AuditLog.findAll({
+    where: { tenantId: T.id, entityType: "user", entityId: cashA.id },
+  });
+  check(
+    "deactivate / reactivate / unlock are audited",
+    ["deactivated", "reactivated", "unlocked"].every((c) =>
+      userRows.some((r: any) => r.meta?.change === c),
+    ),
+  );
+
+  await LoginLog.create({
+    userId: cashA.id,
+    tenantId: T.id,
+    roleName: "cashier",
+    action: "login_failed",
+    reason: "bad_password",
+    ipAddress: "10.0.0.1",
+    userAgent: "chk",
+  });
+  const ownerCtx = {
+    id: owner.id,
+    tenantId: T.id,
+    role: "tenant_super_admin",
+    scopeLevel: "tenant",
+    locationIds: [],
+  };
+  const mgrCtx = {
+    id: mgrA.id,
+    tenantId: T.id,
+    role: "location_admin",
+    scopeLevel: "location",
+    locationIds: [locA.id],
+  };
+  const sec = await loginLogService.list(ownerCtx, { view: "security" });
+  check(
+    "Super Admin sees failed sign-ins in the security view",
+    sec.logs.length >= 1 &&
+      sec.logs.every((l: any) => l.action === "login_failed"),
+  );
+  const act = await loginLogService.list(ownerCtx, {});
+  check(
+    "failed sign-ins stay out of the normal activity list",
+    act.logs.every((l: any) => l.action !== "login_failed"),
+  );
+  e = await throwsWith(() =>
+    loginLogService.list(mgrCtx, { view: "security" }),
+  );
+  check(
+    "a branch manager cannot open the security view",
+    e?.statusCode === 403,
+  );
+
   console.log("\n--- cleanup rules ---");
-  await userService.deleteUser(actorOwner, cashA.id);
+  e = await throwsWith(() => userService.deleteUser(actorOwner, cashA.id));
+  check(
+    "a person with sign-in history cannot be hard-deleted (clear message, not a 500)",
+    e?.statusCode === 400 && /deactivate/i.test(e?.message ?? ""),
+  );
+  const cashGone = await mkUser(T.id, "cashier", `chk-p-gone-${stamp}`, [
+    locA.id,
+  ]);
+  await UserPermission.create({
+    tenantId: T.id,
+    userId: cashGone.id,
+    permissionKey: "customers.view",
+    effect: "deny",
+  });
+  await userService.deleteUser(actorOwner, cashGone.id);
   check(
     "deleting a person also removes their overrides",
-    (await UserPermission.count({ where: { userId: cashA.id } })) === 0,
+    (await UserPermission.count({ where: { userId: cashGone.id } })) === 0,
+  );
+  check(
+    "removal is audited",
+    (await AuditLog.count({
+      where: {
+        tenantId: T.id,
+        action: "delete",
+        entityType: "user",
+        entityId: cashGone.id,
+      },
+    })) === 1,
   );
 }
 
@@ -761,10 +902,15 @@ async function cleanup() {
     );
     if (ids.length) {
       await UserPermission.destroy({ where: { userId: { [Op.in]: ids } } });
+      await AuditLog.destroy({ where: { actorId: { [Op.in]: ids } } });
       await LoginLog.destroy({ where: { userId: { [Op.in]: ids } } });
       await UserLocation.destroy({ where: { userId: { [Op.in]: ids } } });
       await User.destroy({ where: { id: { [Op.in]: ids } }, force: true });
     }
+    if (created.tenants.length)
+      await AuditLog.destroy({
+        where: { tenantId: { [Op.in]: created.tenants } },
+      });
     if (created.tenants.length)
       await RolePermission.destroy({
         where: { tenantId: { [Op.in]: created.tenants } },
