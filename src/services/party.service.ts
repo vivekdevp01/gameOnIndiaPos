@@ -269,7 +269,7 @@
 //       );
 //       if (finalTotal + 0.005 < alreadyPaid) {
 //         throw new BadRequestError(
-//           `₹${alreadyPaid} has already been collected on this booking, so the party total can't be less than that (₹${finalTotal}).`,
+//           `₹${alreadyPaid} advance is already collected, but ${cardCount} card(s) come to only ₹${finalTotal}. The party total can't be below the advance - add more cards, ask a manager to raise the rate, or cancel the booking and refund the advance.`,
 //         );
 //       }
 //     }
@@ -453,6 +453,24 @@
 //       undecommissionedCounts.map((r: any) => [r.partyId, Number(r.count)]),
 //     );
 
+//     // NEW - when each listed party's cards stop working (latest card expiry),
+//     // so the POS can show "time left" on every running party.
+//     const endRows =
+//       partyIds.length > 0
+//         ? ((await Card.findAll({
+//             where: { partyId: { [Op.in]: partyIds } },
+//             attributes: [
+//               "partyId",
+//               [sequelize.fn("MAX", sequelize.col("expires_at")), "endsAt"],
+//             ],
+//             group: ["partyId"],
+//             raw: true,
+//           })) as any[])
+//         : [];
+//     const endsAtByParty = new Map<string, any>(
+//       endRows.map((r: any) => [r.partyId, r.endsAt]),
+//     );
+
 //     // NEW - how much has been collected on each listed party's booking.
 //     const bookingIds = rows.map((p: any) => p.bookingId).filter(Boolean);
 //     const paidRows =
@@ -489,6 +507,9 @@
 //         billingStatus: this.billingStatusOf(p),
 //         settledAt: p.settledAt ?? null,
 //         bookingId: p.bookingId ?? null,
+//         endsAt: endsAtByParty.get(p.id) ?? null,
+//         // NEW - the party's own per-card rate (POS 'add card' uses it)
+//         unitPrice: Number(p.unitPrice),
 //         amountPaid: r2(paidByBooking.get(p.bookingId) ?? 0),
 //         balanceDue: p.bookingId
 //           ? Math.max(
@@ -857,9 +878,14 @@
 //       }
 //     });
 
+//     // NEW - a voided party's cards must stop working. Each card is reset on its
+//     // own, so one jammed card never blocks the rest; failures are reported.
+//     const decommission = await this.decommissionAllCards(creator, party.id);
+
 //     return {
 //       id: party.id,
 //       status: "voided",
+//       decommission,
 //       bookingCancelled,
 //       // >0 only when this party's own auto-created booking is the one
 //       // that got cancelled AND money was actually taken on it - that
@@ -1578,7 +1604,12 @@
 //       },
 //     });
 
-//     return this.getBill(creator, partyId);
+//     // NEW - the event is over and paid for: switch every party card off.
+//     const decommission = await this.decommissionAllCards(creator, partyId);
+
+//     const bill: any = await this.getBill(creator, partyId);
+//     bill.decommission = decommission;
+//     return bill;
 //   }
 
 //   private async findAccessible(creator: CreatorContext, partyId: string) {
@@ -1683,6 +1714,7 @@ import {
 } from "../utils/errors/app.error";
 import { istDayBounds } from "../utils/date.util";
 import { assertDevicesUsable } from "../utils/deviceAccess.util";
+import { isBranchScopedAdmin } from "../constants/roles.registry";
 
 // MUST stay byte-for-byte identical to the prefix CreatePartyModal.jsx
 // writes into a walk-in booking's `notes` field when it auto-creates
@@ -1739,7 +1771,7 @@ class PartyService {
   ) {
     if (discountAmount <= 0.004) return;
     if (creator.role === "tenant_super_admin") return;
-    if (creator.role === "location_admin") {
+    if (isBranchScopedAdmin(creator.role)) {
       const pct = listTotal > 0 ? (discountAmount / listTotal) * 100 : 100;
       if (pct > MANAGER_MAX_DISCOUNT_PCT + 0.0001) {
         throw new ForbiddenError(
@@ -2623,7 +2655,7 @@ class PartyService {
 
   private maxDiscountPctFor(role: string): number {
     if (role === "tenant_super_admin") return 100;
-    if (role === "location_admin") return MANAGER_MAX_DISCOUNT_PCT;
+    if (isBranchScopedAdmin(role)) return MANAGER_MAX_DISCOUNT_PCT;
     return 0;
   }
 
