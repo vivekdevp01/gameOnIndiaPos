@@ -398,14 +398,14 @@ async function main() {
   const wrong = await throwsWith(() => L(shared, "Nope-Nope-000"));
   check(
     "shared username + wrong password -> generic invalid",
-    /invalid username or password/i.test(msg(wrong)),
+    /invalid login id or password/i.test(msg(wrong)),
     msg(wrong),
   );
   const fa = await User.findByPk(raviA.id);
   const fb = await User.findByPk(raviB.id);
   check(
-    "...and the wrong attempt is counted on both candidates",
-    fa.failedLoginCount === 1 && fb.failedLoginCount === 1,
+    "...and the wrong attempt is counted against NEITHER company (no cross-company lockout)",
+    fa.failedLoginCount === 0 && fb.failedLoginCount === 0,
     `${fa.failedLoginCount}/${fb.failedLoginCount}`,
   );
   await L(shared, P1);
@@ -422,7 +422,7 @@ async function main() {
   );
   check(
     "company code A with B's password -> invalid",
-    /invalid username or password/i.test(msg(wrongTenantPw)),
+    /invalid login id or password/i.test(msg(wrongTenantPw)),
     msg(wrongTenantPw),
   );
   const noTenant = await throwsWith(() =>
@@ -430,7 +430,7 @@ async function main() {
   );
   check(
     "unknown company code -> same generic invalid",
-    /invalid username or password/i.test(msg(noTenant)),
+    /invalid login id or password/i.test(msg(noTenant)),
     msg(noTenant),
   );
 
@@ -470,11 +470,16 @@ async function main() {
       await mkUser(t.id, "cashier", crowd, `Crowd-Pass-${i}00`, [l.id]),
     );
   }
-  const crowdErr = await throwsWith(() => L(crowd, "Crowd-Pass-500"));
+  const crowdPick = await L(crowd, "Crowd-Pass-500");
   check(
-    "6 companies share a username -> asks for the company code even with a correct password",
-    /company code/i.test(msg(crowdErr)),
-    msg(crowdErr),
+    "6 companies share a username, password matches only the 6th -> signs in as the 6th",
+    crowdPick.user.id === crowdUsers[5].id,
+  );
+  const crowdBad = await throwsWith(() => L(crowd, "Wrong-Pass-000"));
+  check(
+    "...a wrong password on that shared Login ID -> the normal message (no hint it is shared)",
+    /invalid login id or password/i.test(msg(crowdBad)),
+    msg(crowdBad),
   );
   const crowdOk = await L(crowd, "Crowd-Pass-500", {
     tenant: crowdTenants[5].slug,
@@ -502,6 +507,72 @@ async function main() {
     fiveLeft.user.id === crowdUsers[0].id,
   );
 
+  // remembered company code (hint)
+  const hintA = await L(dupPw, P1, { hint: tA.slug });
+  check(
+    "same Login ID + password in two companies + remembered code A -> signs in to A, no question",
+    hintA.user.id === dA.id,
+  );
+  const hintB = await L(dupPw, P1, { hint: tB.slug.toUpperCase() });
+  check("...remembered code B (any letter case) -> B", hintB.user.id === dB.id);
+  const staleHint = await throwsWith(() =>
+    L(dupPw, P1, { hint: `gone-${stamp}` }),
+  );
+  check(
+    "...a stale/unknown remembered code is ignored -> asks for the company code",
+    /company code/i.test(msg(staleHint)),
+    msg(staleHint),
+  );
+  const hintUnique = await L(owner.username, P1, { hint: tB.slug });
+  check(
+    "a remembered code of ANOTHER company never blocks a unique Login ID",
+    hintUnique.user.id === owner.id,
+  );
+  check(
+    "the question names no reason and no company",
+    msg(staleHint) ===
+      "For your security, please enter your company code to continue.",
+    msg(staleHint),
+  );
+  const noOracle = await throwsWith(() => L(dupPw, "Wrong-Wrong-000"));
+  check(
+    "WRONG password on a Login ID shared by two companies -> normal message, no company-code question (no enumeration)",
+    /invalid login id or password/i.test(msg(noOracle)),
+    msg(noOracle),
+  );
+  // guessing on a shared / unknown Login ID is slowed down the same way
+  const ghostId = `chk-ghost-${stamp}`;
+  let ghostWait = "";
+  for (let i = 0; i < 6; i++) {
+    const e = await throwsWith(() => L(ghostId, `Nope-${i}-xx`));
+    ghostWait = msg(e);
+  }
+  const sharedWait = await (async () => {
+    let m = "";
+    for (let i = 0; i < 6; i++)
+      m = msg(await throwsWith(() => L(dupPw, `Nope-${i}-yy`)));
+    return m;
+  })();
+  check(
+    "unknown Login ID: wait message after repeated wrong tries",
+    /wait/i.test(ghostWait),
+    ghostWait,
+  );
+  check(
+    "shared Login ID: the SAME wait message (indistinguishable from unknown)",
+    /wait/i.test(sharedWait),
+    sharedWait,
+  );
+  const aAfter = await User.findByPk(dA.id);
+  const bAfter = await User.findByPk(dB.id);
+  check(
+    "...and neither real company account was locked by that guessing",
+    aAfter.failedLoginCount === 0 &&
+      bAfter.failedLoginCount === 0 &&
+      !aAfter.lockedUntil &&
+      !bAfter.lockedUntil,
+  );
+
   // platform scope
   const ps = await L(plat.username, P1, { scope: "platform" });
   check(
@@ -511,7 +582,7 @@ async function main() {
   const psBad = await throwsWith(() => L(shared, P1, { scope: "platform" }));
   check(
     "scope=platform + a company user's name -> invalid",
-    /invalid username or password/i.test(msg(psBad)),
+    /invalid login id or password/i.test(msg(psBad)),
     msg(psBad),
   );
   const platNoScope = await L(plat.username, P1);
@@ -527,9 +598,15 @@ async function main() {
   );
   const lockedTry = await throwsWith(() => L(shared, P1));
   check(
-    "locked account + its (correct) password -> 'wait' message, not a sign-in",
-    /wait/i.test(msg(lockedTry)),
+    "locked account is never password-checked: A's correct password, no code -> not signed in",
+    /invalid login id or password/i.test(msg(lockedTry)),
     msg(lockedTry),
+  );
+  const lockedHint = await throwsWith(() => L(shared, P1, { hint: tA.slug }));
+  check(
+    "...with the remembered company code the person gets the clear 'wait' message",
+    /wait/i.test(msg(lockedHint)),
+    msg(lockedHint),
   );
   const otherWhileLocked = await L(shared, P2);
   check(
@@ -538,8 +615,8 @@ async function main() {
   );
   const lockProbe = await throwsWith(() => L(shared, "Nope-Nope-000"));
   check(
-    "wrong password while one candidate is locked -> 'wait' message (no password probing)",
-    /wait/i.test(msg(lockProbe)),
+    "wrong password while one candidate is locked -> the same normal message",
+    /invalid login id or password/i.test(msg(lockProbe)),
     msg(lockProbe),
   );
   await User.update({ lockedUntil: null }, { where: { id: raviA.id } });
@@ -554,7 +631,7 @@ async function main() {
   const inactiveOnly = await throwsWith(() => L(shared, P2));
   check(
     "inactive account's password -> invalid",
-    /invalid username or password/i.test(msg(inactiveOnly)),
+    /invalid login id or password/i.test(msg(inactiveOnly)),
     msg(inactiveOnly),
   );
   await User.update({ isActive: true }, { where: { id: raviB.id } });
@@ -852,19 +929,19 @@ async function main() {
   const idWrongCo = await throwsWith(() => L2(`${shared}@${tA.slug}`, P2));
   check(
     "Login ID A + B's password -> invalid",
-    /invalid username or password/i.test(msg(idWrongCo)),
+    /invalid login id or password/i.test(msg(idWrongCo)),
     msg(idWrongCo),
   );
   const idNoCo = await throwsWith(() => L2(`${shared}@no-such-${stamp}`, P1));
   check(
     "Login ID with unknown company -> generic invalid",
-    /invalid username or password/i.test(msg(idNoCo)),
+    /invalid login id or password/i.test(msg(idNoCo)),
     msg(idNoCo),
   );
   const idNoUser = await throwsWith(() => L2(`nobody-${stamp}@${tA.slug}`, P1));
   check(
     "Login ID with unknown name -> generic invalid",
-    /invalid username or password/i.test(msg(idNoUser)),
+    /invalid login id or password/i.test(msg(idNoUser)),
     msg(idNoUser),
   );
   const idTenantField = await L2(`${shared}@${tA.slug}`, P1, {

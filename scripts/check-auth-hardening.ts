@@ -167,7 +167,7 @@ async function main() {
   check(
     "unknown username -> 401 generic",
     unknown?.statusCode === 401 &&
-      unknown.message === "Invalid username or password",
+      unknown.message === "Invalid Login ID or password",
   );
   for (let i = 1; i <= 4; i++) {
     const e = await bad(cashier.username);
