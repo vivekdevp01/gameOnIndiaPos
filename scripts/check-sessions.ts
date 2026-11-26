@@ -6,6 +6,10 @@
 // a local DB. It also applies the (idempotent) user_sessions migration first.
 //
 //   ALLOW_TEST_DB=yes npx ts-node --transpile-only scripts/check-sessions.ts
+// Phase 3: platform admins now need a code at sign-in. This script is about
+// sessions only, so it switches 2-step off (scripts/check-2fa.ts covers it).
+process.env.TWOFA = "off";
+
 import bcrypt from "bcryptjs";
 import { Op } from "sequelize";
 
