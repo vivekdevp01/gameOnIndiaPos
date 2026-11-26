@@ -7018,7 +7018,7 @@ class UserService {
       return {
         available: false,
         username,
-        reason: "Username must be at least 3 characters",
+        reason: "Login ID must be at least 3 characters",
       };
     }
     if (usernamesAreTenantScoped()) {
@@ -7118,7 +7118,7 @@ class UserService {
     // also tidied (lower-case) and must be simple (letters, numbers, . - _).
     const username = this.prepareStaffUsername(data.username);
     if (await userRepository.usernameTaken(username, creator.tenantId)) {
-      throw new ConflictError(`Username "${username}" is already taken`);
+      throw new ConflictError(`Login ID "${username}" is already taken`);
     }
 
     const role = await roleRepository.findByName(data.role);
@@ -7320,6 +7320,16 @@ class UserService {
   }
 
   async listUsers(creator: CreatorContext, options: ListUsersOptions = {}) {
+    // NEW - what each person types to sign in ("ravi@gameon"), so the owner
+    // or manager can read it off the Staff screen. A legacy username that
+    // already contains "@" (e.g. "aarti@gameon") works as-is, so it is shown
+    // as-is.
+    const tenantRow = await Tenant.findByPk(creator.tenantId, {
+      attributes: ["slug"],
+    });
+    const companyCode = tenantRow?.slug ?? null;
+    const loginIdOf = (username: string) =>
+      username.includes("@") ? username : loginIdFor(username, companyCode);
     if (creator.role === "tenant_super_admin") {
       const page = options.page ?? 1;
       const pageSize = options.pageSize ?? 20;
@@ -7340,6 +7350,7 @@ class UserService {
         username: user.username,
         role: (user as any).Role.name,
         isActive: user.isActive,
+        loginId: loginIdOf(user.username),
         ...lockInfo(user),
       }));
 
@@ -7365,6 +7376,7 @@ class UserService {
       username: user.username,
       role: (user as any).Role.name,
       isActive: user.isActive,
+      loginId: loginIdOf(user.username),
       ...lockInfo(user),
     }));
 
