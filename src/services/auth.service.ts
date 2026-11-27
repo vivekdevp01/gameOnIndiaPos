@@ -21534,6 +21534,8 @@ import {
   idleMinutesFor,
   tokenTtlFor,
 } from "../utils/sessionPolicy";
+import counterGuard from "./counterGuard.service";
+import { isActivationOnly } from "../utils/counterContext";
 import {
   UnauthorizedError,
   NotFoundError,
@@ -21854,6 +21856,40 @@ class AuthService {
     userAgent: string | null,
   ): Promise<AuthResult> {
     const payload = await this.buildTokenPayload(user, role);
+
+    // NEW (counters) - is THIS computer allowed to finish THIS sign-in, and what
+    // kind of session does it become? Throws (403, with a `code`) when not.
+    // With DEVICE_MAPPING=off, or a company in "off" mode, this changes nothing.
+    const gate = await counterGuard.gateLogin({
+      tenantId: user.tenantId,
+      roleName: role.name,
+      kioskLocked: user.kioskLocked,
+      scopeLevel: role.scopeLevel,
+      locationIds: payload.locationIds ?? [],
+      uaClient: describeDevice(userAgent).client,
+    });
+    // "Activate by signing in": the person only proves who they are. No session
+    // and no token are created - the result is used to approve a computer.
+    if (isActivationOnly()) {
+      return {
+        token: "",
+        user: {
+          id: user.id,
+          name: user.name,
+          username: user.username,
+          role: role.name,
+          tenantId: user.tenantId,
+          locationIds: payload.locationIds,
+          kioskLocked: user.kioskLocked,
+          is_internal: false,
+          plan_features: [],
+          companyCode: null,
+          idleMinutes: 0,
+        },
+      } as AuthResult;
+    }
+    if (gate.counter) payload.cid = gate.counter.id;
+
     // NEW (sessions) - every sign-in is one row in user_sessions, and its id
     // travels inside the token. That is what lets "Sign out" really end the
     // session, and lets an owner end someone else's. If the row cannot be
@@ -21864,7 +21900,7 @@ class AuthService {
     if (sid) payload.sid = sid;
     // NEW (phase 4) - the installed desktop app may be given a longer session
     // (env SESSION_TTL_DESKTOP; not set = unchanged).
-    const client = describeDevice(userAgent).client;
+    const client = gate.client;
     let token = signAuthToken(payload, tokenTtlFor(role.name, client));
     if (sid) {
       const opened = await userSessionService.open({
@@ -21875,10 +21911,15 @@ class AuthService {
         token,
         ipAddress,
         userAgent,
+        client,
+        label: gate.counter ? gate.counter.name : undefined,
       });
       if (!opened) {
         delete payload.sid;
+        delete payload.cid;
         token = signAuthToken(payload, tokenTtlFor(role.name, client));
+      } else if (gate.counter) {
+        await counterGuard.bindSession(sid, gate.counter.id);
       }
     }
 
@@ -21915,7 +21956,7 @@ class AuthService {
         // never). The app signs the person out on its own at the same time.
         idleMinutes: idleMinutesFor(role.name, {
           kioskLocked: user.kioskLocked,
-          client: describeDevice(userAgent).client,
+          client,
         }),
       },
     };
@@ -22090,6 +22131,8 @@ class AuthService {
           );
         }
         fresh.sid = payload.sid;
+        // NEW (counters) - the refreshed token stays tied to the same counter
+        if (payload.cid) fresh.cid = payload.cid;
         // a refresh keeps the length that suits the device it was opened on
         const sRow = await userSessionService.getById(payload.sid);
         const token = signAuthToken(fresh, tokenTtlFor(roleName, sRow?.client));
