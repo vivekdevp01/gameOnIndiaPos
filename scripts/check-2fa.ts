@@ -36,6 +36,9 @@ const totp = require("../src/utils/totp");
 const { authenticate } = require("../src/middlewares/authenticate.middleware");
 const { verifyAuthToken } = require("../src/utils/jwt");
 const C = require("../src/controllers/twoFactor.controller");
+const SC = require("../src/controllers/session.controller");
+const SC_TRUSTED_LIST = C.listUserTrustedHandler;
+const SC_TRUSTED_DEL = C.revokeUserTrustedHandler;
 const migration =
   require("../src/db/migrations/20261126201331-add-two-factor").default;
 const migration2 =
@@ -1218,6 +1221,249 @@ async function main() {
     !!ks2.token && !!ks3.token,
   );
   delete process.env.TWOFA;
+
+  // ---------- phase 4: desktop session length, staff remembered devices, lost laptop ----------
+  const ELECTRON_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) GameOn-Cashier/1.7.0 Chrome/120 Electron/30.0 Safari/537.36";
+  const life = (tok: string) => {
+    const d: any = jwt.decode(tok);
+    return d.exp - d.iat;
+  };
+  delete process.env.SESSION_TTL_DESKTOP;
+  const dw0 = await authService.login(cash.username, PW, "1.1.1.1", UA);
+  const dd0 = await authService.login(
+    cash.username,
+    PW,
+    "1.1.1.1",
+    ELECTRON_UA,
+  );
+  check(
+    "desktop session length NOT set: desktop = website (unchanged)",
+    life(dw0.token) === life(dd0.token),
+  );
+  process.env.SESSION_TTL_DESKTOP = "3d";
+  const dw1 = await authService.login(cash.username, PW, "1.1.1.1", UA);
+  const dd1 = await authService.login(
+    cash.username,
+    PW,
+    "1.1.1.1",
+    ELECTRON_UA,
+  );
+  check(
+    "SESSION_TTL_DESKTOP=3d: the desktop app gets 3 days",
+    life(dd1.token) === 3 * 86400,
+  );
+  check("...the website is untouched", life(dw1.token) === life(dw0.token));
+  const sRow = await UserSession.findByPk((jwt.decode(dd1.token) as any).sid);
+  check(
+    "...and the stored session expires with it",
+    !!sRow &&
+      Math.abs(
+        new Date(sRow.expiresAt).getTime() - (Date.now() + 3 * 86400_000),
+      ) < 120_000,
+  );
+  const rf = await authService.refreshToken(dd1.token);
+  check(
+    "...and a refresh keeps the desktop length",
+    life(rf.token) === 3 * 86400,
+  );
+  const rfw = await authService.refreshToken(dw1.token);
+  check(
+    "...while a website refresh stays normal",
+    life(rfw.token) === life(dw0.token),
+  );
+  for (const bad of ["banana", "0d", "999d", "-1d", "3 days", ""]) {
+    process.env.SESSION_TTL_DESKTOP = bad;
+    const t = await authService.login(
+      cash.username,
+      PW,
+      "1.1.1.1",
+      ELECTRON_UA,
+    );
+    if (life(t.token) !== life(dw0.token))
+      check(`a bad SESSION_TTL_DESKTOP (${bad}) is ignored`, false);
+  }
+  check(
+    "bad SESSION_TTL_DESKTOP values are ignored (banana, 0d, 999d, -1d, '3 days', empty)",
+    true,
+  );
+  process.env.SESSION_TTL_DESKTOP = "12h";
+  const d12 = await authService.login(
+    cash.username,
+    PW,
+    "1.1.1.1",
+    ELECTRON_UA,
+  );
+  check("12h works too", life(d12.token) === 12 * 3600);
+  delete process.env.SESSION_TTL_DESKTOP;
+
+  // owner looks after a manager's remembered devices
+  const p4m = await mkUser(
+    t1.id,
+    "location_admin",
+    `p4m${stamp}`,
+    PW,
+    [loc.id],
+    { twofaRequired: true, twofaRequiredBy: "owner" },
+  );
+  const p4mOther = await mkUser(t2.id, "location_admin", `p4o${stamp}`, PW);
+  const p4Owner = actor(owner, "tenant_super_admin");
+  const p4Other = actor(owner2, "tenant_super_admin");
+  const sec = totp.newSecret ? totp.newSecret() : "JBSWY3DPEHPK3PXP";
+  await User.update(
+    { twofaSecret: totp.sealSecret(sec), twofaConfirmedAt: new Date() },
+    { where: { id: p4m.id } },
+  );
+  const p4mFresh = await fresh(p4m.id);
+  const td1 = await tf.createTrustedDevice(
+    p4mFresh,
+    "location_admin",
+    "5.5.5.5",
+    ELECTRON_UA,
+  );
+  const td2 = await tf.createTrustedDevice(
+    p4mFresh,
+    "location_admin",
+    "6.6.6.6",
+    UA,
+  );
+  const l1 = await call(SC_TRUSTED_LIST, {
+    user: p4Owner,
+    params: { userId: p4m.id },
+  });
+  check(
+    "owner lists a manager's remembered devices",
+    !l1.err && l1.data.length === 2,
+    l1.err?.message,
+  );
+  const l2 = await call(SC_TRUSTED_LIST, {
+    user: p4Other,
+    params: { userId: p4m.id },
+  });
+  check(
+    "...another company's owner cannot (not found)",
+    l2.err?.statusCode === 404,
+  );
+  const l3 = await call(SC_TRUSTED_LIST, {
+    user: p4Owner,
+    params: { userId: cash.id },
+  });
+  check(
+    "...cashiers have no remembered devices (clear refusal)",
+    l3.err?.statusCode === 400,
+  );
+  const l4 = await call(SC_TRUSTED_LIST, {
+    user: platUser2,
+    params: { userId: p4m.id },
+  });
+  check("...platform admin can list too", !l4.err && l4.data.length === 2);
+  const stillSkips = await authService.login(p4m.username, PW, "1.1.1.1", UA, {
+    trustedDevice: td1.token,
+  });
+  check(
+    "before removal: the remembered device skips the code",
+    !!stillSkips.token,
+  );
+  const oneId =
+    l1.data.find((d: any) => /desktop/i.test(d.label || ""))?.id ||
+    l1.data[0].id;
+  const rm = await call(SC_TRUSTED_DEL, {
+    user: p4Owner,
+    params: { userId: p4m.id, id: oneId },
+  });
+  check("owner removes ONE remembered device", !rm.err, rm.err?.message);
+  const rm2 = await call(SC_TRUSTED_DEL, {
+    user: p4Owner,
+    params: { userId: p4m.id, id: oneId },
+  });
+  check("...removing it twice is a clean 404", rm2.err?.statusCode === 404);
+  const rm3 = await call(SC_TRUSTED_DEL, {
+    user: p4Other,
+    params: { userId: p4m.id, id: l1.data[0].id },
+  });
+  check("...another company cannot remove it", rm3.err?.statusCode === 404);
+  const after1 = await authService.login(p4m.username, PW, "1.1.1.1", UA, {
+    trustedDevice: td1.token,
+  });
+  const after2 = await authService.login(p4m.username, PW, "1.1.1.1", UA, {
+    trustedDevice: td2.token,
+  });
+  const removedOne =
+    [after1, after2].filter((x: any) => x.twoFactorRequired).length === 1;
+  check("exactly the removed device is asked for a code again", removedOne);
+
+  // "laptop lost"
+  const loginM = await authService.login(p4m.username, PW, "1.1.1.1", UA, {
+    trustedDevice: [td1, td2].find(
+      (t: any, i: number) => [after1, after2][i].token,
+    )!.token,
+  });
+  check("manager is signed in on a remembered device", !!loginM.token);
+  const tv0 = (await fresh(p4m.id)).tokenVersion;
+  const lostOther = await call(SC.lostDeviceHandler, {
+    user: p4Other,
+    params: { userId: p4m.id },
+  });
+  check(
+    "lost device: another company's owner cannot (not found)",
+    lostOther.err?.statusCode === 404,
+  );
+  const lostSelf = await call(SC.lostDeviceHandler, {
+    user: p4Owner,
+    params: { userId: owner.id },
+  });
+  check("...nobody uses it on themselves", lostSelf.err?.statusCode === 400);
+  const lost = await call(SC.lostDeviceHandler, {
+    user: p4Owner,
+    params: { userId: p4m.id },
+  });
+  check(
+    "owner marks the manager's laptop as lost",
+    !lost.err && lost.data.count >= 1,
+    lost.err?.message,
+  );
+  check(
+    "...every token they hold stops working (token version bumped)",
+    (await fresh(p4m.id)).tokenVersion === tv0 + 1,
+  );
+  const liveSess = await UserSession.count({
+    where: { userId: p4m.id, revokedAt: null },
+  });
+  check("...every session is ended", liveSess === 0);
+  const liveTrust = await tf.listTrustedDevices(p4m.id);
+  check("...and every remembered device is gone", liveTrust.length === 0);
+  const afterLost = await authService.login(p4m.username, PW, "1.1.1.1", UA, {
+    trustedDevice: td2.token,
+  });
+  check(
+    "...so the stolen laptop is asked for the code again",
+    !afterLost.token && afterLost.twoFactorRequired,
+  );
+  const lostAudit = await AuditLog.count({
+    where: { actorId: owner.id, entityId: p4m.id },
+  });
+  check("...and it is written to the audit log", lostAudit >= 1);
+  const lostCash = await call(SC.lostDeviceHandler, {
+    user: p4Owner,
+    params: { userId: cash.id },
+  });
+  check(
+    "a cashier's lost laptop works too (sessions end)",
+    !lostCash.err,
+    lostCash.err?.message,
+  );
+  const lostPlat = await call(SC.lostDeviceHandler, {
+    user: p4Owner,
+    params: { userId: plat.id },
+  });
+  check(
+    "an owner cannot touch a platform admin (not found)",
+    lostPlat.err?.statusCode === 404,
+  );
+  check(
+    "the other company's person was never touched",
+    (await fresh(p4mOther.id)).tokenVersion === 0,
+  );
 
   // deleted user rows
   await tf.purgeUser(owner.id);
