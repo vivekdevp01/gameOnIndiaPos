@@ -21862,7 +21862,10 @@ class AuthService {
       ? userSessionService.newSessionId()
       : null;
     if (sid) payload.sid = sid;
-    let token = signAuthToken(payload, tokenTtlFor(role.name));
+    // NEW (phase 4) - the installed desktop app may be given a longer session
+    // (env SESSION_TTL_DESKTOP; not set = unchanged).
+    const client = describeDevice(userAgent).client;
+    let token = signAuthToken(payload, tokenTtlFor(role.name, client));
     if (sid) {
       const opened = await userSessionService.open({
         sid,
@@ -21875,7 +21878,7 @@ class AuthService {
       });
       if (!opened) {
         delete payload.sid;
-        token = signAuthToken(payload, tokenTtlFor(role.name));
+        token = signAuthToken(payload, tokenTtlFor(role.name, client));
       }
     }
 
@@ -22087,7 +22090,9 @@ class AuthService {
           );
         }
         fresh.sid = payload.sid;
-        const token = signAuthToken(fresh, tokenTtlFor(roleName));
+        // a refresh keeps the length that suits the device it was opened on
+        const sRow = await userSessionService.getById(payload.sid);
+        const token = signAuthToken(fresh, tokenTtlFor(roleName, sRow?.client));
         await userSessionService.extend(payload.sid, token);
         return { token };
       }
