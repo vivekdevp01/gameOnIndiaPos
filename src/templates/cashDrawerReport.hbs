@@ -443,12 +443,17 @@
                     </tr>
                     {{#each expenses}}
                     <tr style="{{#if @odd}}background-color:#f8fafc;{{/if}}">
-                      <td style="padding:10px 20px; font-size:13px; color:#475569; white-space:nowrap;">{{this.timeLabel}}</td>
-                      <td style="padding:10px 8px; font-size:13px; color:#475569;">
+                      <td valign="top" style="padding:10px 20px; font-size:13px; color:#475569; white-space:nowrap;">{{this.timeLabel}}</td>
+                      <td valign="top" style="padding:10px 8px; font-size:13px; color:#475569;">
                         <span style="display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; {{#if this.isMain}}background-color:#e0f2fe; color:#0369a1;{{else}}background-color:#fef9c3; color:#854d0e;{{/if}}">{{this.accountLabel}}</span>
                       </td>
-                      <td style="padding:10px 8px; font-size:13px; color:#0f172a; font-weight:600;">{{this.note}}<br/><span style="font-size:11px; font-weight:500; color:#94a3b8;">by {{this.performedByName}}</span></td>
-                      <td align="right" style="padding:10px 20px; font-size:13.5px; font-weight:800; color:#dc2626; white-space:nowrap;">&#8377;{{this.amount}}</td>
+                      <td style="padding:10px 8px; font-size:13px; color:#0f172a; font-weight:600;">{{this.note}}{{#if this.isEdited}} <span style="display:inline-block; padding:1px 7px; border-radius:999px; background-color:#fef3c7; color:#b45309; font-size:10px; font-weight:800; letter-spacing:0.04em; vertical-align:1px;">EDITED</span>{{/if}}<br/><span style="font-size:11px; font-weight:500; color:#94a3b8;">by {{this.performedByName}}</span>
+                        {{#if this.isEdited}}
+                        <div style="margin-top:6px; padding:6px 9px; border-left:3px solid #f59e0b; background-color:#fffbeb; border-radius:0 8px 8px 0; font-size:11px; line-height:1.5; font-weight:500; color:#92400e;">
+                          {{this.editChanges}}{{#if this.editMeta}}<br/><span style="color:#b45309;">{{this.editMeta}}</span>{{/if}}
+                        </div>
+                        {{/if}}</td>
+                      <td align="right" valign="top" style="padding:10px 20px; font-size:13.5px; font-weight:800; color:#dc2626; white-space:nowrap;">&#8377;{{this.amount}}{{#if this.wasAmount}}<br/><span style="font-size:11px; font-weight:500; color:#94a3b8; text-decoration:line-through;">&#8377;{{this.wasAmount}}</span>{{/if}}</td>
                     </tr>
                     {{/each}}
                     <tr style="border-top:1.5px dashed #e2e8f0;">
