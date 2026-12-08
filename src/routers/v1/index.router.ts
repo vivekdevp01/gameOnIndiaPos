@@ -1611,6 +1611,10 @@ import platformRouter from "./platform.router";
 import appStatusRouter from "./appStatus.router";
 import eodRouter from "./eod.router";
 import eodEmailSettingsRouter from "./eodEmailSettings.router";
+import periodicReportRouter from "./periodicReport.router";
+import supportRouter from "./support.router";
+import platformSupportRouter from "./platformSupport.router";
+import notificationRouter from "./notification.router";
 import deviceFirmwareRouter from "./deviceFirmware.router";
 import loginLogRouter from "./loginLog.router";
 import customerSegmentRouter from "./customerSegment.router";
@@ -1627,7 +1631,6 @@ import birthdayWishRouter from "./birthdayWish.router";
 import platformReleaseRouter from "./platformRelease.router";
 import { requireDeploymentMode } from "../../middlewares/requireDeploymentMode.middleware";
 import appUpdateRouter from "./appUpdate.router";
-import periodicReportRouter from "./periodicReport.router";
 // import filesRouter from "./files.router";
 // import customerProfileRouter from "./customerProfile.router";
 // import customerProfileRouter from "./customerprofile.router";
@@ -1699,6 +1702,13 @@ v1Router.use("/app-status", appStatusRouter);
 v1Router.use("/eod", eodRouter);
 v1Router.use("/eod-email-settings", eodEmailSettingsRouter);
 v1Router.use("/periodic-reports", periodicReportRouter);
+v1Router.use("/support", supportRouter);
+v1Router.use("/notifications", notificationRouter);
+v1Router.use(
+  "/platform-support",
+  requireDeploymentMode("internal"),
+  platformSupportRouter,
+);
 v1Router.use("/device-firmware", deviceFirmwareRouter);
 v1Router.use("/login-logs", loginLogRouter);
 v1Router.use("/customer-segments", customerSegmentRouter);
