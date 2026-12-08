@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+</head>
+<body style="margin:0; padding:0; background-color:#e9ebf0;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#e9ebf0; padding:24px 12px;">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px; background-color:#ffffff; border-radius:16px; overflow:hidden; font-family:Helvetica,Arial,sans-serif; color:#131620;">
+
+  <tr><td style="background-color:{{primaryColor}}; background-image:linear-gradient(135deg,{{primaryColor}},{{primaryColorDark}}); padding:26px 28px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td style="vertical-align:middle;">
+        {{#if tenantLogoUrl}}<img src="{{tenantLogoUrl}}" alt="{{tenantName}}" height="34" style="display:block; height:34px; max-width:150px; margin-bottom:10px;">{{else}}<div style="width:34px; height:34px; line-height:34px; text-align:center; border-radius:9px; background-color:rgba(255,255,255,0.22); color:#ffffff; font-weight:800; font-size:17px; margin-bottom:10px;">{{tenantInitial}}</div>{{/if}}
+        <div style="font-size:12px; letter-spacing:1.2px; text-transform:uppercase; color:rgba(255,255,255,0.78); font-weight:700;">{{tenantName}}</div>
+        <div style="font-size:24px; font-weight:800; color:#ffffff; margin-top:4px;">{{title}}</div>
+        <div style="font-size:14px; color:rgba(255,255,255,0.9); margin-top:6px;">{{branchLabel}} &nbsp;&middot;&nbsp; {{periodLabel}}</div>
+      </td>
+    </tr></table>
+  </td></tr>
+
+  <tr><td style="padding:26px 28px 6px;">
+    <div style="font-size:12px; letter-spacing:1px; text-transform:uppercase; color:#7a8294; font-weight:700;">Net collection</div>
+    <div style="font-size:36px; font-weight:800; margin-top:4px;">&#8377;{{netAmount}}</div>
+    {{#if hasGrossDifference}}<div style="font-size:12px; color:#7a8294; margin-top:4px;">Gross &#8377;{{grossAmount}} before reversals</div>{{/if}}
+    {{#if hasComparison}}
+    <div style="margin-top:10px; display:inline-block; padding:6px 12px; border-radius:999px; font-size:12px; font-weight:700; {{#if comparisonUp}}background-color:#e6f7ee; color:#0f7a43;{{else}}background-color:#fdecec; color:#b42318;{{/if}}">{{#if comparisonUp}}&#9650;{{else}}&#9660;{{/if}} {{comparisonPct}}% vs {{previousLabel}}</div>
+    {{/if}}
+  </td></tr>
+
+  {{#if modes}}
+  <tr><td style="padding:18px 28px 4px;">
+    <div style="font-size:13px; font-weight:800; margin-bottom:10px;">Payment mode split</div>
+    {{#each modes}}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:9px;">
+      <tr>
+        <td style="font-size:13px; color:#3b4252; padding-bottom:4px;">{{label}}</td>
+        <td align="right" style="font-size:13px; font-weight:700; padding-bottom:4px;">&#8377;{{amount}}</td>
+      </tr>
+      <tr><td colspan="2" style="background-color:#eef0f5; border-radius:6px; height:8px; font-size:0; line-height:0;">
+        <div style="width:{{pct}}%; height:8px; border-radius:6px; background-color:{{../primaryColor}};">&nbsp;</div>
+      </td></tr>
+    </table>
+    {{/each}}
+  </td></tr>
+  {{/if}}
+
+  <tr><td style="padding:16px 28px 6px;">
+    <div style="font-size:13px; font-weight:800; margin-bottom:10px;">Where it came from</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px;">
+      <tr><td style="padding:8px 0; border-bottom:1px solid #eef0f5; color:#3b4252;">Card sales &amp; recharges</td><td align="right" style="padding:8px 0; border-bottom:1px solid #eef0f5; font-weight:700;">&#8377;{{cardsTotal}}</td></tr>
+      <tr><td style="padding:6px 0 8px 14px; color:#7a8294; font-size:12px;">New cards: {{newCardCount}} &middot; &#8377;{{newCardAmount}}</td><td></td></tr>
+      <tr><td style="padding:0 0 8px 14px; color:#7a8294; font-size:12px; border-bottom:1px solid #eef0f5;">Recharges: {{rechargeCount}} &middot; &#8377;{{rechargeAmount}}</td><td style="border-bottom:1px solid #eef0f5;"></td></tr>
+      {{#if hasDirectSale}}
+      <tr><td style="padding:8px 0; border-bottom:1px solid #eef0f5; color:#3b4252;">Direct sales &amp; fees<div style="color:#7a8294; font-size:12px;">Inventory &#8377;{{inventory}} &middot; Redemption &#8377;{{redemption}} &middot; Re-issue &#8377;{{reissue}}</div></td><td align="right" style="padding:8px 0; border-bottom:1px solid #eef0f5; font-weight:700; vertical-align:top;">&#8377;{{directSaleTotal}}</td></tr>
+      {{/if}}
+      {{#if hasParty}}
+      <tr><td style="padding:8px 0; border-bottom:1px solid #eef0f5; color:#3b4252;">Birthday parties <span style="color:#7a8294; font-size:12px;">({{partyCount}})</span></td><td align="right" style="padding:8px 0; border-bottom:1px solid #eef0f5; font-weight:700;">&#8377;{{partyTotal}}</td></tr>
+      {{/if}}
+      <tr><td style="padding:8px 0; color:#3b4252;">Game plays recorded</td><td align="right" style="padding:8px 0; font-weight:700;">{{plays}}</td></tr>
+    </table>
+  </td></tr>
+
+  {{#if hasReversal}}
+  <tr><td style="padding:10px 28px 0;">
+    <div style="background-color:#fff7e0; border-radius:10px; padding:12px 14px; font-size:12px; color:#7a5900; line-height:1.45;">&#8377;{{reversalAmount}} reversed ({{reversalCount}} transaction{{#if reversalPlural}}s{{/if}}) &mdash; already subtracted from Net Collection above.</div>
+  </td></tr>
+  {{/if}}
+  {{#if hasGameReversal}}
+  <tr><td style="padding:10px 28px 0;">
+    <div style="background-color:#fff1e6; border-radius:10px; padding:12px 14px; font-size:12px; color:#9a3412; line-height:1.45;">{{gameReversalCount}} game session(s) voided &mdash; separate from money reversals.</div>
+  </td></tr>
+  {{/if}}
+  {{#if hasDiscount}}
+  <tr><td style="padding:10px 28px 0;">
+    <div style="background-color:#eef3ff; border-radius:10px; padding:12px 14px; font-size:12px; color:#2b4acb; line-height:1.45;">&#8377;{{discountAmount}} given as discounts across {{discountCount}} sale(s).</div>
+  </td></tr>
+  {{/if}}
+
+  <tr><td style="padding:22px 28px 26px;">
+    <div style="font-size:12px; color:#7a8294; line-height:1.6;">
+      Period: {{rangeLabel}} (India time).{{#if hasPdf}} The full detailed report is attached as a PDF.{{else}} This period was too large to attach a PDF; open End of Day in the app for any shorter range.{{/if}}
+    </div>
+  </td></tr>
+
+  <tr><td style="background-color:#f6f7fa; padding:16px 28px; text-align:center; font-size:11px; color:#98a0ae; line-height:1.6;">
+    Generated automatically by {{tenantName}}.
+    {{#if supportEmail}}<br>{{supportEmail}}{{/if}}
+    {{#if website}}<br>{{websiteLabel}}{{/if}}
+  </td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
