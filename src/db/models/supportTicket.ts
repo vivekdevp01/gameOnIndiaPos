@@ -34,6 +34,8 @@ class SupportTicket extends Model<
   declare lastMessageAt: CreationOptional<Date | null>;
   declare lastClientMessageAt: CreationOptional<Date | null>;
   declare lastSupportMessageAt: CreationOptional<Date | null>;
+  declare clientLastSeenAt: CreationOptional<Date | null>;
+  declare supportLastSeenAt: CreationOptional<Date | null>;
   declare resolvedAt: CreationOptional<Date | null>;
   declare closedAt: CreationOptional<Date | null>;
   declare createdAt: CreationOptional<Date>;
@@ -82,6 +84,8 @@ SupportTicket.init(
     firstResponseAt: { type: DataTypes.DATE, allowNull: true },
     lastMessageAt: { type: DataTypes.DATE, allowNull: true },
     lastClientMessageAt: { type: DataTypes.DATE, allowNull: true },
+    clientLastSeenAt: { type: DataTypes.DATE(3), allowNull: true },
+    supportLastSeenAt: { type: DataTypes.DATE(3), allowNull: true },
     lastSupportMessageAt: { type: DataTypes.DATE, allowNull: true },
     resolvedAt: { type: DataTypes.DATE, allowNull: true },
     closedAt: { type: DataTypes.DATE, allowNull: true },

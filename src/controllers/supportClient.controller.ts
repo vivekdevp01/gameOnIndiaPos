@@ -3,6 +3,8 @@ import { StatusCodes } from "http-status-codes";
 import supportService, { ClientActor } from "../services/support.service";
 import liveAccessService from "../services/liveAccess.service";
 import { BadRequestError } from "../utils/errors/app.error";
+import supportSecretService from "../services/supportSecret.service";
+import { getIceServers } from "../utils/webrtcIce";
 
 const ok = (res: Response, data: unknown, message = "OK"): void => {
   res.status(StatusCodes.OK).json({ message, data, success: true });
@@ -83,6 +85,7 @@ export async function downloadFileHandler(req: Request, res: Response) {
   const { file, stream } = await supportService.openFileForClient(
     actor(req),
     String(req.params.fileId),
+    req.query.download === "1",
   );
   sendFile(res, file, stream, req.query.download === "1");
 }
@@ -136,4 +139,61 @@ export async function liveStopHandler(req: Request, res: Response) {
     await liveAccessService.revoke(actor(req), String(req.params.id)),
     "Live access stopped",
   );
+}
+
+/* ---- Batch 2: seen tick, secure items, live stream ---- */
+export async function seenHandler(req: Request, res: Response) {
+  const a = actor(req);
+  await supportService.visibleTicketForClient(a, String(req.params.id));
+  const at = await supportService.markSeen("client", String(req.params.id));
+  ok(res, { at });
+}
+
+async function secretActor(req: Request) {
+  const ticket = await supportService.visibleTicketForClient(
+    actor(req),
+    String(req.params.id),
+  );
+  return { side: "client" as const, id: req.user!.id, ticket };
+}
+export async function secretsListHandler(req: Request, res: Response) {
+  ok(res, await supportSecretService.list(await secretActor(req)));
+}
+export async function secretsCreateHandler(req: Request, res: Response) {
+  ok(
+    res,
+    await supportSecretService.create(await secretActor(req), req.body),
+    "Shared securely",
+  );
+}
+export async function secretRevealHandler(req: Request, res: Response) {
+  res.set("Cache-Control", "no-store");
+  ok(
+    res,
+    await supportSecretService.reveal(
+      await secretActor(req),
+      String(req.params.sid),
+    ),
+  );
+}
+export async function secretRevokeHandler(req: Request, res: Response) {
+  ok(
+    res,
+    await supportSecretService.revoke(
+      await secretActor(req),
+      String(req.params.sid),
+    ),
+    "Taken back",
+  );
+}
+export async function liveBeginHandler(req: Request, res: Response) {
+  ok(
+    res,
+    await liveAccessService.begin(actor(req), String(req.params.id)),
+    "Sharing started",
+  );
+}
+export async function liveIceHandler(req: Request, res: Response) {
+  res.set("Cache-Control", "no-store");
+  ok(res, { iceServers: getIceServers(req.user!.id) });
 }

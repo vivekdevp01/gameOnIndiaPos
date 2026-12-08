@@ -14,6 +14,13 @@ import {
   liveListHandler,
   liveDecideHandler,
   liveStopHandler,
+  seenHandler,
+  secretsListHandler,
+  secretsCreateHandler,
+  secretRevealHandler,
+  secretRevokeHandler,
+  liveBeginHandler,
+  liveIceHandler,
 } from "../../controllers/supportClient.controller";
 
 /**
@@ -35,6 +42,14 @@ supportRouter.post("/tickets/:id/close", closeHandler);
 supportRouter.post("/tickets/:id/reopen", reopenHandler);
 supportRouter.get("/files/:fileId", downloadFileHandler);
 
+supportRouter.post("/tickets/:id/seen", seenHandler);
+supportRouter.get("/tickets/:id/secrets", secretsListHandler);
+supportRouter.post("/tickets/:id/secrets", secretsCreateHandler);
+supportRouter.post("/tickets/:id/secrets/:sid/reveal", secretRevealHandler);
+supportRouter.delete("/tickets/:id/secrets/:sid", secretRevokeHandler);
+
+supportRouter.get("/live-access/ice", liveIceHandler);
+supportRouter.post("/live-access/:id/begin", liveBeginHandler);
 supportRouter.get("/live-access", liveListHandler);
 supportRouter.post("/live-access/:id/stop", liveStopHandler);
 supportRouter.post("/live-access/:id/:action", liveDecideHandler);

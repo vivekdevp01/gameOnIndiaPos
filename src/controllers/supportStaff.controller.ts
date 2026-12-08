@@ -6,6 +6,9 @@ import supportService, {
 } from "../services/support.service";
 import liveAccessService from "../services/liveAccess.service";
 import { sendFile } from "./supportClient.controller";
+import supportSecretService from "../services/supportSecret.service";
+import supportAuditService from "../services/supportAudit.service";
+import { getIceServers } from "../utils/webrtcIce";
 
 const staff = (req: Request): StaffActor => ({
   id: req.user!.id,
@@ -61,6 +64,8 @@ export async function downloadFileHandler(
 ): Promise<void> {
   const { file, stream } = await supportService.openFileForStaff(
     id(req, "fileId"),
+    staff(req),
+    req.query.download === "1",
   );
   sendFile(res, file, stream, req.query.download === "1");
 }
@@ -84,4 +89,47 @@ export const liveEventsHandler = handle((r) =>
 export const liveAllHandler = handle((r) =>
   liveAccessService.allSessions(r.query),
 );
-export const liveStartHandler = handle(() => liveAccessService.start());
+export const liveStartHandler = handle(
+  (r) => liveAccessService.start(staff(r), id(r, "sid")),
+  "Client notified",
+);
+
+/* ---- Batch 2: seen tick, secure items, audit, ICE ---- */
+export const seenHandler = handle(async (r) => {
+  await supportService.ticketForStaff(id(r));
+  return { at: await supportService.markSeen("support", id(r)) };
+});
+const secretActor = async (r: Request) => ({
+  side: "support" as const,
+  id: r.user!.id,
+  ticket: await supportService.ticketForStaff(id(r)),
+});
+export const secretsListHandler = handle(async (r) =>
+  supportSecretService.list(await secretActor(r)),
+);
+export const secretsCreateHandler = handle(
+  async (r) => supportSecretService.create(await secretActor(r), r.body),
+  "Shared securely",
+  StatusCodes.CREATED,
+);
+export async function secretRevealHandler(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  res.set("Cache-Control", "no-store");
+  const data = await supportSecretService.reveal(
+    await secretActor(req),
+    id(req, "sid"),
+  );
+  res.status(StatusCodes.OK).json({ message: "OK", data, success: true });
+}
+export const secretRevokeHandler = handle(
+  async (r) => supportSecretService.revoke(await secretActor(r), id(r, "sid")),
+  "Taken back",
+);
+export const auditHandler = handle((r) =>
+  supportAuditService.listForTicket(id(r)),
+);
+export const liveIceHandler = handle((r) => ({
+  iceServers: getIceServers(r.user!.id),
+}));
