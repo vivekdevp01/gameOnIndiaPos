@@ -1891,6 +1891,13 @@ class SupportService {
       throw new BadRequestError("Write a message or attach a file.");
     if (internal && files.length)
       throw new BadRequestError("Internal notes can't have attachments.");
+    // A closed ticket is finished: no more messages to the client until it is reopened.
+    // (Internal notes are still fine - the team may want to write down a learning.)
+    if (!internal && t.status === "closed") {
+      throw new BadRequestError(
+        "This ticket is closed. Reopen it first to reply to the client.",
+      );
+    }
     const name = await supportDirectory.getUserName(staff.id);
     const now = new Date();
 
