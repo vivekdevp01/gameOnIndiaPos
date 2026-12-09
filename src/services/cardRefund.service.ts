@@ -14,6 +14,7 @@ import cardRepository from "../repositories/card.repository";
 import walletTransactionRepository from "../repositories/wallettrnasaction.repository";
 import cashDrawerService from "./cashDrawer.service";
 import auditLogService from "./auditLog.service";
+import permissionsService from "./permissions.service";
 import { istTodayISO, istStart, istEnd } from "../utils/date.util";
 import {
   BadRequestError,
@@ -532,6 +533,26 @@ class CardRefundService {
    *   - CASH original, UPI/CARD/BANK paid back => put the cash back (the
    *     drawer hook assumed cash left, but it did not).
    */
+  /**
+   * Recording a pay-back while reversing a sale is part of the refund feature,
+   * so it needs the same permission ("cards.refund"). The owner always passes.
+   * The reversal screen hides the pay-back fields from everyone else; this is
+   * the server-side guard so the API cannot be used to bypass that.
+   */
+  async assertCanRecordPayout(creator: RefundCreator) {
+    if (creator.role === "tenant_super_admin") return;
+    const { permissions } = await permissionsService.getMyPermissions(
+      creator.tenantId,
+      creator.role,
+      creator.userId,
+    );
+    if (!permissions.includes("cards.refund")) {
+      throw new ForbiddenError(
+        'Recording how the money was paid back needs the "cards.refund" permission',
+      );
+    }
+  }
+
   async recordReversalPayout(
     creator: RefundCreator,
     original: WalletTransaction,

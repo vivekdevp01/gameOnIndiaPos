@@ -8458,7 +8458,8 @@ export const PERMISSION_CATALOG: Record<
     },
     {
       key: "cards.refund",
-      label: "Refund a customer's card balance (main balance only)",
+      label:
+        "Refund a customer's card balance, and record how a reversed sale was paid back",
     },
   ],
   // Ticket / bonus / main conversion. Off for everyone except the owner until

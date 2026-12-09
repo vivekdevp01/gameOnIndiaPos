@@ -78935,6 +78935,11 @@ class CardService {
     transactionId: string,
     data: ReverseTransactionDTO,
   ) {
+    // NEW - recording how the money was handed back needs the
+    // "cards.refund" permission. A plain reversal (no payout) is untouched.
+    if ((data as any).payout) {
+      await cardRefundService.assertCanRecordPayout(creator);
+    }
     return sequelize.transaction(async (transaction) => {
       const txn = await walletTransactionRepository.findByIdForTenant(
         creator.tenantId,
@@ -79150,6 +79155,11 @@ class CardService {
     transactionId: string,
     data: ReverseTransactionDTO,
   ) {
+    // NEW - recording how the money was handed back needs the
+    // "cards.refund" permission. A plain reversal (no payout) is untouched.
+    if ((data as any).payout) {
+      await cardRefundService.assertCanRecordPayout(creator);
+    }
     return sequelize.transaction(async (transaction) => {
       const txn = await walletTransactionRepository.findByIdForTenant(
         creator.tenantId,
