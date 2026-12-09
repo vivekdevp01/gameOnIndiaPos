@@ -28,3 +28,6 @@ ops/backup/backup-out/
 *.sql.gz.enc
 __pycache__/
 *.pyc
+
+# local uploads (support files, secrets): never commit
+private-uploads/
