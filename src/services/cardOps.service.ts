@@ -81,19 +81,29 @@ class CardOpsService {
     const like = `%${escLike(q)}%`;
 
     const where: any = { tenantId: creator.tenantId };
-    if (creator.role !== "tenant_super_admin")
-      where.issuedLocationId = { [Op.in]: creator.locationIds ?? [] };
+    // Customer cards are visible to every branch (a customer can recharge /
+    // play anywhere). Party / game cards stay with their own branch.
+    const branchScope =
+      creator.role !== "tenant_super_admin"
+        ? [
+            { cardType: "customer" },
+            { issuedLocationId: { [Op.in]: creator.locationIds ?? [] } },
+          ]
+        : null;
     if (opts.type && opts.type !== "all") {
       where.cardType =
         opts.type === "game" ? { [Op.in]: GAME_CARD_TYPES } : opts.type;
     }
     if (opts.status && opts.status !== "all") where.status = opts.status;
-    where[Op.or as any] = [
+    const textMatch = [
       { rfidUid: { [Op.like]: like } },
       { partyLabel: { [Op.like]: like } },
       { "$Customer.name$": { [Op.like]: like } },
       { "$Customer.phone$": { [Op.like]: like } },
     ];
+    if (branchScope)
+      where[Op.and as any] = [{ [Op.or]: branchScope }, { [Op.or]: textMatch }];
+    else where[Op.or as any] = textMatch;
 
     const rows = await Card.findAll({
       where,

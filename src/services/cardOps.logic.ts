@@ -106,28 +106,30 @@ export function planMerge(i: MergePlanInput): MergePlan {
         `${s.rfidUid} expired on ${s.expireDate} - only the owner/super admin can merge an expired card`,
       );
     if (n(s.mainBalance) < 0 || n(s.bonusBalance) < 0)
-      warnings.push(`${s.rfidUid} has a negative balance - it will be carried over as is`);
+      warnings.push(
+        `${s.rfidUid} has a negative balance - it will be carried over as is`,
+      );
   }
 
   // ---- branches
   const all = [target, ...sources];
   const withCustomer = all.filter((c) => !!c.customerId);
-  if (!isSuper) {
-    for (const c of all)
-      if (!i.allowedLocationIds.includes(c.issuedLocationId))
-        errors.push(`${c.rfidUid} belongs to a branch you don't manage`);
-    const branches = new Set(all.map((c) => c.issuedLocationId));
-    if (branches.size > 1)
-      errors.push("These cards are from different branches - only the owner can merge across branches");
-  }
+  // Customers belong to the whole business: any branch can look them up, recharge
+  // them and so merge their cards. Different branches are only a heads-up.
+  if (new Set(all.map((c) => c.issuedLocationId)).size > 1)
+    warnings.push(
+      "These cards were issued at different branches - they will all be joined on one card",
+    );
 
   // ---- customers / phone
   const customerIds = new Set(withCustomer.map((c) => c.customerId));
   const crossCustomer = customerIds.size > 1;
   let differentPhone = false;
   if (crossCustomer) {
-    const phones = new Set(withCustomer.map((c) => normalizePhone(c.customerPhone)));
-    if (phones.has("") ) {
+    const phones = new Set(
+      withCustomer.map((c) => normalizePhone(c.customerPhone)),
+    );
+    if (phones.has("")) {
       differentPhone = true;
     } else {
       differentPhone = phones.size > 1;
@@ -139,12 +141,18 @@ export function planMerge(i: MergePlanInput): MergePlan {
             "These cards belong to customers with DIFFERENT phone numbers. A manager must tick the confirmation and give a reason.",
           );
         else if (!i.reason || i.reason.trim().length < 5)
-          errors.push("A reason (min 5 characters) is required to merge cards of different phone numbers");
+          errors.push(
+            "A reason (min 5 characters) is required to merge cards of different phone numbers",
+          );
       } else {
-        errors.push("Cards of different phone numbers can only be merged by a manager or the owner");
+        errors.push(
+          "Cards of different phone numbers can only be merged by a manager or the owner",
+        );
       }
     } else {
-      warnings.push("Cards were under separate customer profiles with the same phone - they will be joined under the surviving card's customer");
+      warnings.push(
+        "Cards were under separate customer profiles with the same phone - they will be joined under the surviving card's customer",
+      );
     }
   }
 
@@ -256,14 +264,18 @@ export function planMergeIntoNew(i: MergeIntoNewInput): MergeIntoNewPlan {
     reason: i.reason,
   });
   // planMerge's own "pick at least one" message is replaced by ours.
-  const errors = base.errors.filter((e) => e !== "Pick at least one card to merge away");
+  const errors = base.errors.filter(
+    (e) => e !== "Pick at least one card to merge away",
+  );
   errors.push(...extra);
 
   const rfid = (i.newRfid ?? "").trim();
   if (!rfid) errors.push("Tap or type the new card's number");
   const all = [i.primary, ...i.others];
   if (rfid && all.some((c) => c.rfidUid === rfid))
-    errors.push("The new card must be a different card from the ones being merged");
+    errors.push(
+      "The new card must be a different card from the ones being merged",
+    );
   if (i.newCard) {
     if (i.newCard.status !== "unassigned")
       errors.push(
@@ -291,7 +303,12 @@ export function planMergeIntoNew(i: MergeIntoNewInput): MergeIntoNewPlan {
 
 /* ───────────────────────── replace faulty game card ───────────────────── */
 
-export const REPLACE_REASONS = ["faulty", "damaged", "not_reading", "other"] as const;
+export const REPLACE_REASONS = [
+  "faulty",
+  "damaged",
+  "not_reading",
+  "other",
+] as const;
 export type ReplaceReason = (typeof REPLACE_REASONS)[number];
 
 export interface EntitlementLike {
@@ -324,7 +341,12 @@ export interface ReplacePlan {
   expiresAt: Date | null;
 }
 
-export const GAME_CARD_TYPES = ["party", "master", "technician", "soft_play_exit"];
+export const GAME_CARD_TYPES = [
+  "party",
+  "master",
+  "technician",
+  "soft_play_exit",
+];
 
 export function planReplace(i: ReplacePlanInput): ReplacePlan {
   const errors: string[] = [];
@@ -342,14 +364,23 @@ export function planReplace(i: ReplacePlanInput): ReplacePlan {
       `${o.rfidUid} is a normal customer card - use "Reissue card" for it (that carries the balance)`,
     );
   }
-  if (o.status === "lost") errors.push(`${o.rfidUid} is already replaced / marked lost`);
+  if (o.status === "lost")
+    errors.push(`${o.rfidUid} is already replaced / marked lost`);
   else if (o.status !== "active")
-    errors.push(`${o.rfidUid} is ${o.status} - only an active card can be replaced`);
+    errors.push(
+      `${o.rfidUid} is ${o.status} - only an active card can be replaced`,
+    );
 
-  if (!isSuper && !i.allowedLocationIds.includes(o.issuedLocationId))
+  // a customer's card can be replaced at any branch; party/game cards stay with their own branch
+  if (
+    !isSuper &&
+    o.cardType !== "customer" &&
+    !i.allowedLocationIds.includes(o.issuedLocationId)
+  )
     errors.push("This card belongs to a branch you don't manage");
 
-  if (!i.newRfid || !i.newRfid.trim()) errors.push("Tap or type the new card's number");
+  if (!i.newRfid || !i.newRfid.trim())
+    errors.push("Tap or type the new card's number");
   if (i.newRfid && i.newRfid.trim() === o.rfidUid)
     errors.push("The new card can't be the same card");
 
@@ -367,10 +398,16 @@ export function planReplace(i: ReplacePlanInput): ReplacePlan {
 
   // party: replacing must NEVER touch the bill - but it must be an open party
   if (o.cardType === "party") {
-    if (!o.partyId) warnings.push("This party card isn't linked to a party - only the card will be swapped");
+    if (!o.partyId)
+      warnings.push(
+        "This party card isn't linked to a party - only the card will be swapped",
+      );
     if (i.party) {
       if (i.party.status === "voided") errors.push("This party is voided");
-      if (i.party.settledAt) errors.push("This party is already settled/closed - nothing to replace");
+      if (i.party.settledAt)
+        errors.push(
+          "This party is already settled/closed - nothing to replace",
+        );
     }
   }
 
@@ -378,8 +415,14 @@ export function planReplace(i: ReplacePlanInput): ReplacePlan {
   if (o.expiresAt) {
     expiresAt = new Date(o.expiresAt);
     if (expiresAt.getTime() <= i.now.getTime()) {
-      if (isSuper) warnings.push("This card's time had already expired - the new card gets the same (expired) time");
-      else errors.push("This card has already expired - ask the owner to replace it");
+      if (isSuper)
+        warnings.push(
+          "This card's time had already expired - the new card gets the same (expired) time",
+        );
+      else
+        errors.push(
+          "This card has already expired - ask the owner to replace it",
+        );
     }
   }
 
@@ -416,7 +459,8 @@ export function splitRebootable(
   const ok: RebootCandidate[] = [];
   const skipped: { id: string; name: string; reason: string }[] = [];
   for (const d of devs) {
-    if (!d.deviceId) skipped.push({ id: d.id, name: d.name, reason: "No reader ID yet" });
+    if (!d.deviceId)
+      skipped.push({ id: d.id, name: d.name, reason: "No reader ID yet" });
     else if (opts.onlyActive && d.status !== "active")
       skipped.push({ id: d.id, name: d.name, reason: "Device is disabled" });
     else ok.push(d);
