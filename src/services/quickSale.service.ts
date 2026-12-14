@@ -87,6 +87,8 @@ class QuickSaleService {
       branchName: loc.name,
       isPrivateBranch: !!loc.customersPrivate,
       accountReady: !!account,
+      accountName: account?.customer.name ?? null,
+      accountCustomerId: account?.customer.id ?? null,
       drawerReady: drawerRows > 0,
       canSetup: actor.role === "tenant_super_admin",
     };

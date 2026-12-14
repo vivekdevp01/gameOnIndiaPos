@@ -10549,6 +10549,7 @@ class CardService {
           viewer,
           [owner],
           (c) => c.locationId,
+          (c) => c.id,
         );
         if (visible.length === 0) {
           throw new NotFoundError("No card registered for this RFID yet");
@@ -10619,6 +10620,7 @@ class CardService {
       creator,
       cards as any[],
       (card: any) => card.Customer?.locationId,
+      (card: any) => card.customerId,
     );
 
     return visibleCards.map((card: any) => ({

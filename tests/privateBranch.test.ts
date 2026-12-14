@@ -424,3 +424,75 @@ test("EOD: Outdoor's quick sales show in Outdoor's EOD by mode (and not in Main'
     "Main EOD must not contain Outdoor's sales",
   );
 });
+
+test("TURN OFF: the Walk-in account disappears everywhere (history kept); turning ON brings the SAME one back", async () => {
+  const before = await quick.status(owner(), OUT.id);
+  assert.match(String(before.accountName), /Outdoor - Walk-in Sales/);
+  const acc: any = await Customer.findOne({
+    where: { tenantId: T.id, locationId: OUT.id, isSystemAccount: true },
+  });
+  const accCard: any = await Card.findOne({
+    where: { tenantId: T.id, customerId: acc.id },
+  });
+  const txBefore = await sequelize.query(
+    "SELECT COUNT(*) n FROM wallet_transactions WHERE tenant_id=:t AND card_id=:c",
+    { replacements: { t: T.id, c: accCard.id }, type: "SELECT" as any },
+  );
+
+  await locationService.setCustomersPrivate(owner(), OUT.id, false);
+
+  // gone for everyone, super admin included: list, search, by id, tap
+  for (const who of [owner(), outMgr(), mainMgr()]) {
+    const list = await customerService.listCustomers(who, 1, 500);
+    assert.ok(
+      !list.customers.some((x: any) => x.id === acc.id),
+      "must not be in the list",
+    );
+    assert.ok(
+      !(await customerService.searchCustomers(who, "Walk-in")).some(
+        (x: any) => x.id === acc.id,
+      ),
+    );
+    await rej(customerService.getCustomerById(T.id, acc.id, who), /not found/i);
+    await rej(
+      cardService.lookupByRfid(T.id, accCard.rfidUid, who),
+      /No card registered/,
+    );
+    assert.equal(
+      (await cardOps.searchAnyCard(who, accCard.rfidUid)).items.length,
+      0,
+    );
+  }
+  // and it can't be deleted by hand either (history stays safe)
+  await rej(customerService.deleteCustomer(T.id, acc.id), /cannot be deleted/i);
+  // nothing was deleted: the row, the card and every sale are still there
+  assert.ok(await Customer.findByPk(acc.id));
+  const txAfter = await sequelize.query(
+    "SELECT COUNT(*) n FROM wallet_transactions WHERE tenant_id=:t AND card_id=:c",
+    { replacements: { t: T.id, c: accCard.id }, type: "SELECT" as any },
+  );
+  assert.equal(Number((txAfter as any)[0].n), Number((txBefore as any)[0].n));
+  // ordinary customers are untouched
+  const mc = await mkCustomer("Still Visible", "9800000044", MAIN);
+  assert.ok(
+    (await customerService.listCustomers(mainMgr(), 1, 500)).customers.some(
+      (x: any) => x.id === mc.id,
+    ),
+  );
+
+  // ON again: no new customer, the same one is back
+  await locationService.setCustomersPrivate(owner(), OUT.id, true);
+  const again = await quick.status(outMgr(), OUT.id);
+  assert.equal(again.accountCustomerId, acc.id);
+  assert.ok(
+    (await customerService.listCustomers(outMgr(), 1, 500)).customers.some(
+      (x: any) => x.id === acc.id,
+    ),
+  );
+  assert.equal(
+    await Customer.count({
+      where: { tenantId: T.id, locationId: OUT.id, isSystemAccount: true },
+    }),
+    1,
+  );
+});
