@@ -1176,6 +1176,7 @@ import {
 import Location from "../db/models/location";
 import auditLogService from "./auditLog.service";
 import quickSaleService from "./quickSale.service";
+import { clearRetiredAccountCache } from "./customerVisibility";
 
 const locationRepository = new LocationRepository();
 
@@ -1385,6 +1386,7 @@ class LocationService {
       summary: `Branch "${existing.name}" customers made ${isPrivate ? "PRIVATE" : "shared again"}`,
       meta: { event: "customers_private", before, after: isPrivate },
     } as any);
+    clearRetiredAccountCache(actor.tenantId);
     if (isPrivate) {
       // Auto-create the hidden Walk-in Sales customer so no manual step is needed.
       // Never fail the toggle if this fails - the first sale will retry it.

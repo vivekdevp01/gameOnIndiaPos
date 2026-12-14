@@ -1003,6 +1003,7 @@ import {
   customerLocationWhere,
   filterVisible,
   assertCustomerVisible,
+  retiredCustomerWhere,
 } from "./customerVisibility";
 
 interface CreatorContext {
@@ -1083,7 +1084,12 @@ class CustomerService {
     );
 
     // Private-branch rule (no-op unless a branch is switched to private).
-    let scoped = await filterVisible(creator, customers, (c) => c.locationId);
+    let scoped = await filterVisible(
+      creator,
+      customers,
+      (c) => c.locationId,
+      (c) => c.id,
+    );
 
     if (filters.locationId) {
       scoped = scoped.filter((c) => c.locationId === filters.locationId);
@@ -1137,9 +1143,11 @@ class CustomerService {
     }
     // Private-branch rule (null = no limit, i.e. everything as before).
     const visibleWhere = await customerLocationWhere(creator);
-    if (visibleWhere) {
-      where[Op.and as any] = [{ locationId: visibleWhere }];
-    }
+    const retiredWhere = await retiredCustomerWhere(creator.tenantId);
+    const andParts: any[] = [];
+    if (visibleWhere) andParts.push({ locationId: visibleWhere });
+    if (retiredWhere) andParts.push({ id: retiredWhere });
+    if (andParts.length) where[Op.and as any] = andParts;
 
     const include: any[] = filters.cardStatus
       ? [{ model: Card, where: { status: filters.cardStatus }, required: true }]
@@ -1207,7 +1215,8 @@ class CustomerService {
     if (!customer) {
       throw new NotFoundError("Customer not found");
     }
-    if (viewer) await assertCustomerVisible(viewer, customer.locationId);
+    if (viewer)
+      await assertCustomerVisible(viewer, customer.locationId, customer.id);
     const location = await locationRepository.findByIdForTenant(
       tenantId,
       customer.locationId,
@@ -1229,7 +1238,12 @@ class CustomerService {
       phone,
     );
     if (viewer)
-      customers = await filterVisible(viewer, customers, (c) => c.locationId);
+      customers = await filterVisible(
+        viewer,
+        customers,
+        (c) => c.locationId,
+        (c) => c.id,
+      );
     const locationMap = await this.hydrateLocationNames(tenantId, customers);
     return customers.map((c) =>
       this.toSummaryWithCards(c, locationMap.get(c.locationId)),
@@ -1244,7 +1258,8 @@ class CustomerService {
     if (!customer) {
       throw new NotFoundError("Customer not found");
     }
-    if (viewer) await assertCustomerVisible(viewer, customer.locationId);
+    if (viewer)
+      await assertCustomerVisible(viewer, customer.locationId, customer.id);
     const location = await locationRepository.findByIdForTenant(
       tenantId,
       customer.locationId,
@@ -1288,6 +1303,14 @@ class CustomerService {
     );
     if (!existing) {
       throw new NotFoundError("Customer not found");
+    }
+    // The branch's hidden Walk-in Sales account holds every Quick Sale, so it
+    // can never be deleted (it is hidden automatically when the branch is made
+    // shared again, and comes back when it is made private).
+    if ((existing as any).isSystemAccount) {
+      throw new BadRequestError(
+        "This is a branch's Walk-in Sales account and cannot be deleted. Switch the branch's Private customers off to hide it.",
+      );
     }
     await customerRepository.deleteForTenant(tenantId, customerId);
   }

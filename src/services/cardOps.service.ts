@@ -1181,6 +1181,7 @@ class CardOpsService {
       creator,
       rows as any[],
       (c: any) => c.Customer?.locationId,
+      (c: any) => c.customerId,
     );
     const hasMore = visibleRows.length > limit;
     const page = (visibleRows as typeof rows).slice(0, limit);
@@ -1283,6 +1284,7 @@ class CardOpsService {
       creator,
       rows as any[],
       (c: any) => c.Customer?.locationId,
+      (c: any) => c.customerId,
     );
     const missing = uniq.filter((u) => !seen.some((r: any) => r.rfidUid === u));
     if (missing.length)

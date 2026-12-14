@@ -1580,6 +1580,8 @@ export async function setLocationCustomerVisibilityHandler(
 }
 
 // NEW - superadmin only (route + service). Body: { customersPrivate: boolean }
+import quickSaleService from "../services/quickSale.service";
+
 export async function setLocationCustomersPrivateHandler(
   req: Request,
   res: Response,
@@ -1592,11 +1594,45 @@ export async function setLocationCustomersPrivateHandler(
     req.params.id,
     customersPrivate,
   );
+  // Tell the super admin exactly which customer was created for this branch.
+  let walkIn: {
+    customerId: string;
+    name: string;
+    rfidUid: string;
+    created: boolean;
+  } | null = null;
+  if (customersPrivate) {
+    try {
+      const acc = await quickSaleService.ensureAccountInternal(
+        {
+          tenantId: creator.tenantId,
+          userId: creator.userId,
+          role: creator.role,
+        },
+        req.params.id,
+      );
+      walkIn = {
+        customerId: acc.customerId,
+        name: `${location.name} - Walk-in Sales`,
+        rfidUid: acc.rfidUid,
+        created: acc.created,
+      };
+    } catch (e) {
+      console.error("[private-branch] could not read walk-in account", e);
+    }
+  }
   res.status(StatusCodes.OK).json({
     message: customersPrivate
       ? "This branch's customers are now private to the branch"
       : "This branch's customers are shared again",
-    data: location,
+    // walkIn rides INSIDE data (the web app only keeps body.data) - the branch
+    // fields stay exactly as before, with one extra key.
+    data: {
+      ...(typeof (location as any)?.toJSON === "function"
+        ? (location as any).toJSON()
+        : location),
+      walkIn,
+    },
     success: true,
   });
 }
