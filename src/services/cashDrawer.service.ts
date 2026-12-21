@@ -132002,14 +132002,17 @@ class CashDrawerService {
       return; // CARD / UPI / null - no cash involved
     }
 
-    const already = await CashDrawerLedger.findOne({
-      where: {
-        sourceType: "wallet_transaction",
-        sourceId: tx.id,
-        movementType: "cash_sale",
-      },
+    // FIXED - "already recorded" used to mean "a cash_sale row exists at all".
+    // After Cash -> UPI (sale row + reversal row) and then UPI -> Cash again,
+    // the old sale row was still there, so the second change to Cash was
+    // skipped and the drawer never got the money back. Now it only counts as
+    // already recorded while the NET of this sale's drawer rows is still
+    // positive (i.e. it has not been reversed).
+    const existing = await CashDrawerLedger.findAll({
+      where: { sourceType: "wallet_transaction", sourceId: tx.id },
     });
-    if (already) return;
+    const netInDrawer = existing.reduce((s, r) => s + parseFloat(r.amount), 0);
+    if (netInDrawer > 0.005) return;
 
     try {
       await this.applyCashMovement({
