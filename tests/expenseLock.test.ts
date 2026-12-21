@@ -6,6 +6,7 @@ import test, { before } from "node:test";
 import assert from "node:assert/strict";
 import { Op } from "sequelize";
 import Tenant from "../src/db/models/tenant";
+import { ensureTestUser } from "./_testUser";
 import Location from "../src/db/models/location";
 import Expense from "../src/db/models/expense";
 import CashDrawerLedger from "../src/db/models/cashDrawerLedger";
@@ -47,6 +48,7 @@ const ledgerRows = () =>
 before(async () => {
   registerCashDrawerHooks();
   T = await Tenant.create({ name: "T", slug: "lk" + Date.now() } as any);
+  await ensureTestUser(T.id);
   L = await Location.create({
     tenantId: T.id,
     name: "Test",

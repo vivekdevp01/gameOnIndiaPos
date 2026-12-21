@@ -6,6 +6,7 @@
 import test, { before } from "node:test";
 import assert from "node:assert/strict";
 import Tenant from "../src/db/models/tenant";
+import { ensureTestUser } from "./_testUser";
 import Location from "../src/db/models/location";
 import CashDrawerLedger from "../src/db/models/cashDrawerLedger";
 import CashDrawerDay from "../src/db/models/cashDrawerDay";
@@ -44,6 +45,7 @@ const rows = (where: any) =>
 before(async () => {
   registerCashDrawerHooks();
   T = await Tenant.create({ name: "T", slug: "cdf" + Date.now() } as any);
+  await ensureTestUser(T.id);
   L = await Location.create({
     tenantId: T.id,
     name: "A",

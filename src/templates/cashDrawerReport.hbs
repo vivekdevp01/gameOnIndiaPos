@@ -133,9 +133,15 @@
                     </tr>
                     {{/if}}
                     {{/if}}
+                    {{#if manualMain}}
                     <tr>
-                      <td style="padding:8px 0 16px; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;Transferred to Petty Cash</td>
-                      <td align="right" style="padding:8px 0 16px; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{transferredToPetty}}</td>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">✍️&nbsp;&nbsp;Cash added / removed (manual)</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:{{manualMainColor}};">{{{manualMainSign}}} &#8377;{{manualMain}}</td>
+                    </tr>
+                    {{/if}}
+                    <tr>
+                      <td style="padding:8px 0 16px; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;{{mainTransferLabel}}</td>
+                      <td align="right" style="padding:8px 0 16px; font-size:14px; font-weight:700; color:{{mainTransferColor}};">{{{mainTransferSign}}} &#8377;{{mainTransferAmount}}</td>
                     </tr>
                   </table>
                 </td></tr>
@@ -174,9 +180,15 @@
                       <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#0f172a;">&#8377;{{openingPetty}}</td>
                     </tr>
                     <tr>
-                      <td style="padding:8px 0; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;Received from Main</td>
-                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#059669;">+ &#8377;{{transferredToPetty}}</td>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;{{pettyTransferLabel}}</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:{{pettyTransferColor}};">{{{pettyTransferSign}}} &#8377;{{pettyTransferAmount}}</td>
                     </tr>
+                    {{#if manualPetty}}
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">✍️&nbsp;&nbsp;Cash added / removed (manual)</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:{{manualPettyColor}};">{{{manualPettySign}}} &#8377;{{manualPetty}}</td>
+                    </tr>
+                    {{/if}}
                     <tr>
                       <td style="padding:8px 0 16px; font-size:14px; color:#475569;">🧾&nbsp;&nbsp;Expenses paid from Petty</td>
                       <td align="right" style="padding:8px 0 16px; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{expensesFromPetty}}</td>
@@ -357,9 +369,15 @@
                     </tr>
                     {{/if}}
                     {{/if}}
+                    {{#if manualMain}}
                     <tr>
-                      <td style="padding:8px 0 16px; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;Transferred to Petty Cash</td>
-                      <td align="right" style="padding:8px 0 16px; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{transferredToPetty}}</td>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">✍️&nbsp;&nbsp;Cash added / removed (manual)</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:{{manualMainColor}};">{{{manualMainSign}}} &#8377;{{manualMain}}</td>
+                    </tr>
+                    {{/if}}
+                    <tr>
+                      <td style="padding:8px 0 16px; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;{{mainTransferLabel}}</td>
+                      <td align="right" style="padding:8px 0 16px; font-size:14px; font-weight:700; color:{{mainTransferColor}};">{{{mainTransferSign}}} &#8377;{{mainTransferAmount}}</td>
                     </tr>
                   </table>
                 </td></tr>
@@ -398,9 +416,15 @@
                       <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#0f172a;">&#8377;{{openingPetty}}</td>
                     </tr>
                     <tr>
-                      <td style="padding:8px 0; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;Received from Main</td>
-                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:#059669;">+ &#8377;{{transferredToPetty}}</td>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">🔁&nbsp;&nbsp;{{pettyTransferLabel}}</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:{{pettyTransferColor}};">{{{pettyTransferSign}}} &#8377;{{pettyTransferAmount}}</td>
                     </tr>
+                    {{#if manualPetty}}
+                    <tr>
+                      <td style="padding:8px 0; font-size:14px; color:#475569;">✍️&nbsp;&nbsp;Cash added / removed (manual)</td>
+                      <td align="right" style="padding:8px 0; font-size:14px; font-weight:700; color:{{manualPettyColor}};">{{{manualPettySign}}} &#8377;{{manualPetty}}</td>
+                    </tr>
+                    {{/if}}
                     <tr>
                       <td style="padding:8px 0 16px; font-size:14px; color:#475569;">🧾&nbsp;&nbsp;Expenses paid from Petty</td>
                       <td align="right" style="padding:8px 0 16px; font-size:14px; font-weight:700; color:#dc2626;">&minus; &#8377;{{expensesFromPetty}}</td>
