@@ -280,3 +280,47 @@ test("wallet sale: mode corrected to cash uses the override note", async () => {
   const r = await rows({ sourceType: "wallet_transaction", sourceId: id });
   assert.equal(r[0].note, "Payment mode changed: UPI -> Cash");
 });
+
+test("wallet sale: Cash -> UPI -> Cash again puts the money back in the drawer", async () => {
+  const id = "00000000-0000-4000-8000-0000000000ee";
+  const sale = (note?: string) =>
+    cashDrawerService.recordCashSaleFromTransaction({
+      id,
+      tenantId: T.id,
+      locationId: L.id,
+      type: "recharge",
+      paymentMode: "CASH",
+      finalAmount: "250.00",
+      isReversed: false,
+      cashierId: USER,
+      noteOverride: note,
+    });
+  const net = async () =>
+    (await rows({ sourceType: "wallet_transaction", sourceId: id })).reduce(
+      (s: number, r: any) => s + parseFloat(r.amount),
+      0,
+    );
+
+  await sale(); // paid in cash
+  assert.equal(await net(), 250);
+  await sale(); // duplicate call must NOT double-count
+  assert.equal(await net(), 250);
+  await cashDrawerService.reverseCashSaleForTransaction(
+    id,
+    USER,
+    "Payment mode changed: Cash -> UPI",
+  );
+  assert.equal(await net(), 0); // moved to UPI
+  await sale("Payment mode changed: UPI -> Cash"); // moved back to cash
+  assert.equal(await net(), 250); // <- this was the bug (stayed 0)
+  await sale("Payment mode changed: UPI -> Cash"); // still no double count
+  assert.equal(await net(), 250);
+  await cashDrawerService.reverseCashSaleForTransaction(
+    id,
+    USER,
+    "Payment mode changed: Cash -> CARD",
+  );
+  assert.equal(await net(), 0); // and a 2nd round works too
+  await sale("Payment mode changed: CARD -> Cash");
+  assert.equal(await net(), 250);
+});
